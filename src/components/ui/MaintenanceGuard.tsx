@@ -7,19 +7,29 @@ export function MaintenanceGuard({ children }: { children: React.ReactNode }) {
   const [isMaintenance, setIsMaintenance] = useState(false);
 
   useEffect(() => {
-    // Không áp dụng cho đường dẫn /he-thong (dành cho chủ hệ thống quản lý)
-    if (typeof window !== "undefined") {
+    const isExemptPath = () => {
+      if (typeof window === "undefined") return false;
       const path = window.location.pathname;
-      if (path.startsWith("/he-thong") || path.startsWith("/api/system")) {
-        return;
-      }
+      return (
+        path.startsWith("/he-thong") ||
+        path.startsWith("/api/system") ||
+        path.startsWith("/maintenance")
+      );
+    };
+
+    if (isExemptPath()) {
+      return;
     }
 
     const checkMaintenance = async () => {
+      if (isExemptPath()) {
+        setIsMaintenance(false);
+        return;
+      }
       try {
         const res = await fetch("/api/system/upgrade/status");
         const json = await res.json();
-        if (json.maintenance === true) {
+        if (json.maintenance === true && !isExemptPath()) {
           setIsMaintenance(true);
         } else {
           setIsMaintenance(false);

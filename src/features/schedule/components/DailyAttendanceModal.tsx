@@ -72,7 +72,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
   // Initialize date on mount or when opening modal
   useEffect(() => {
     if (typeof window !== "undefined") {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = getTodayDateStr();
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo/tải dữ liệu một lần khi mount; modal remount bằng `key` mỗi lần mở nên không đồng bộ theo prop.
       setTodayDateStr(today);
       if (!selectedDate) {

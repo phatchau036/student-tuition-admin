@@ -9,7 +9,8 @@
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import { calculateStudentTuition } from "@/lib/tuition";
-import { getSchoolIdFromRequest, requireAdminPermission } from "@/lib/authHelper";
+import { requireAdminPermission, resolveSchoolScopeForAdmin } from "@/lib/authHelper";
+import { getSchoolSettings } from "@/server/settings/schoolSettings";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/reconciliation/summary");
@@ -26,19 +27,23 @@ export async function handleReconciliationSummaryGet(req: Request) {
     const month = url.searchParams.get("month") || new Date().toISOString().slice(0, 7);
 
     const db = getDb();
-    const schoolId =
-      url.searchParams.get("school_id") || getSchoolIdFromRequest(req) || "school-default";
+    const schoolId = await resolveSchoolScopeForAdmin(
+      req,
+      authCheck.admin!,
+      url.searchParams.get("school_id")
+    );
 
-    // 1. Get Base Tuition (Nếu <= 0 thì tự động lấy từ gói tháng 1m hoặc 1.000.000đ)
-    const baseTuitionRes = await db.execute({
-      sql: "SELECT value FROM settings WHERE key = ?",
-      args: ["base_tuition"],
-    });
-    let baseTuition = baseTuitionRes.rows.length > 0 ? Number(baseTuitionRes.rows[0].value) : 0;
+    // 1. Get Base Tuition theo cơ sở (Nếu <= 0 thì tự động lấy từ gói tháng 1m hoặc 1.000.000đ)
+    const schoolSettings = await getSchoolSettings(schoolId);
+    let baseTuition = schoolSettings.base_tuition;
     if (baseTuition <= 0) {
-      const defaultPkgRes = await db.execute(
-        "SELECT amount FROM tuition_packages WHERE cycle_unit = 'month' AND cycle_value = 1 LIMIT 1"
-      );
+      const defaultPkgRes = await db.execute({
+        sql: `SELECT amount FROM tuition_packages
+              WHERE cycle_unit = 'month' AND cycle_value = 1
+                AND (school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default')))
+              LIMIT 1`,
+        args: [schoolId, schoolId],
+      });
       baseTuition = defaultPkgRes.rows.length > 0 ? Number(defaultPkgRes.rows[0].amount) : 1000000;
     }
 

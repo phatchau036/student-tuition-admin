@@ -7,6 +7,7 @@
  * Tu dong tach tu route handler trong Giai doan 2.
  */
 import { NextResponse } from "next/server";
+import crypto from "crypto";
 import { getDb, initDb } from "@/lib/db";
 import { askAiAssistant } from "@/lib/aiBrain";
 import { resolveSchoolIdByHost } from "@/lib/authHelper";
@@ -54,8 +55,8 @@ export async function handleZaloBotWebhookPost(req: Request) {
       }
     }
 
-    // 3. Fallback lấy token bot từ bảng settings toàn cục nếu trường chưa có riêng
-    if (!botToken) {
+    // 3. Chỉ fallback sang bảng settings toàn cục cho cơ sở mặc định
+    if (!botToken && (!targetSchoolId || targetSchoolId === "school-default")) {
       const settingsRes = await db.execute(`
         SELECT key, value FROM settings 
         WHERE key IN ('zalo_bot_token', 'zalo_admin_chat_id', 'zalo_bot_name')
@@ -75,6 +76,18 @@ export async function handleZaloBotWebhookPost(req: Request) {
 
     if (!botToken) {
       return NextResponse.json({ success: false, message: "Bot token not configured" });
+    }
+
+    // Xác thực chữ ký secret_token (md5(botToken) khớp với logic setWebhook)
+    const receivedSecret = req.headers.get("x-bot-api-secret-token")?.trim() || "";
+    const expectedSecret = crypto.createHash("md5").update(botToken).digest("hex");
+    const receivedDigest = crypto.createHash("sha256").update(receivedSecret).digest();
+    const expectedDigest = crypto.createHash("sha256").update(expectedSecret).digest();
+    if (!receivedSecret || !crypto.timingSafeEqual(receivedDigest, expectedDigest)) {
+      return NextResponse.json(
+        { success: false, message: "Xác thực chữ ký Webhook Zalo Bot không hợp lệ!" },
+        { status: 401 }
+      );
     }
 
     const body = await req.json();
@@ -126,6 +139,8 @@ export async function handleZaloBotWebhookPost(req: Request) {
         schoolId: targetSchoolId,
         senderName,
         isZalo: true,
+        isOwner: true,
+        permissions: ["*"],
       });
 
       // Gửi câu trả lời của AI lại Zalo cho Admin

@@ -18,6 +18,10 @@ import {
 import { formatVND } from "@/lib/tuition";
 import { useLanguage } from "@/lib/i18n";
 import { useToast } from "@/components/ui/Toast";
+import { GeneralScheduleTab } from "./tabs/GeneralScheduleTab";
+import { PackagesTab } from "./tabs/PackagesTab";
+import { ReconciliationTab } from "./tabs/ReconciliationTab";
+import { ZaloBotTab, ZaloRecentChatsModal, RecentZaloChat } from "./tabs/ZaloBotTab";
 import { SubjectsTab } from "./tabs/SubjectsTab";
 import { SlotsTab } from "./tabs/SlotsTab";
 import { LevelsTab } from "./tabs/LevelsTab";
@@ -27,31 +31,14 @@ import {
   Clock,
   Layers,
   Percent,
-  Plus,
-  Trash2,
   Save,
-  Calendar,
-  Users,
-  CheckCircle2,
-  Check,
-  GraduationCap,
   KeyRound,
   X,
   Sliders,
-  Sparkles,
   Package,
   CreditCard,
   MessageSquare,
-  Bot,
-  Edit2,
-  Power,
-  RefreshCw,
-  QrCode,
-  Copy,
-  ExternalLink,
   BookOpen,
-  Bell,
-  Send,
 } from "lucide-react";
 
 interface SettingsModalProps {
@@ -207,8 +194,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     initialDefaultMinutesPerSession
   );
   const [isSimulatingSepay, setIsSimulatingSepay] = useState(false);
-  const [_testTransferAmount, _setTestTransferAmount] = useState<number>(1000000);
-  const [_testContent, _setTestContent] = useState<string>("");
 
   // Zalo Reminder settings
   const [zaloReminderMode, setZaloReminderMode] =
@@ -234,9 +219,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [_webhookStatus, setWebhookStatus] = useState<string | null>(null);
   const [isFetchingUpdates, setIsFetchingUpdates] = useState(false);
   const [isSendingAdminTest, setIsSendingAdminTest] = useState(false);
-  const [recentChatsList, setRecentChatsList] = useState<
-    Array<{ chat_id: string; from_name: string; text: string; date: number }>
-  >([]);
+  const [recentChatsList, setRecentChatsList] = useState<RecentZaloChat[]>([]);
   const [showRecentChatsModal, setShowRecentChatsModal] = useState(false);
   const [zaloOaSecretKey] = useState<string>(initialZaloOaSecretKey);
   const [zaloAccessToken] = useState<string>(initialZaloAccessToken);
@@ -274,6 +257,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [presetFormHours, setPresetFormHours] = useState<number>(1.5);
   const [presetFormStartTime, setPresetFormStartTime] = useState("18:00");
 
+  // Helper lấy headers có kèm Authorization token & schoolId
+  const getRequestHeaders = (): Record<string, string> => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    if (schoolId) headers["x-school-id"] = schoolId;
+    return headers;
+  };
+
+  const handleCopyWebhookUrl = (url: string) => {
+    navigator.clipboard.writeText(url);
+    showToast("Đã copy Webhook URL vào bộ nhớ tạm!", "success");
+  };
+
   const handleOpenAddPreset = () => {
     setEditingPresetId(null);
     setPresetFormName("");
@@ -290,6 +287,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setPresetFormHours(p.hours_per_session || 1.5);
     setPresetFormStartTime(p.default_start_time || "18:00");
     setIsEditingPreset(true);
+  };
+
+  const handleCancelPresetEdit = () => {
+    setIsEditingPreset(false);
+    setEditingPresetId(null);
   };
 
   const handleTogglePresetDay = (day: string) => {
@@ -413,13 +415,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
     try {
       setIsChangingPassword(true);
-      const token = localStorage.getItem("admin_token");
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-
       const res = await fetch("/api/admin/change-password", {
         method: "POST",
-        headers,
+        headers: getRequestHeaders(),
         body: JSON.stringify({
           current_password: currentPassword,
           new_password: newPassword,
@@ -443,6 +441,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       showToast("Lỗi kết nối máy chủ!", "error");
     } finally {
       setIsChangingPassword(false);
+    }
+  };
+
+  // Test SePay Webhook simulation
+  const handleSimulateSepay = async () => {
+    try {
+      setIsSimulatingSepay(true);
+      const res = await fetch("/api/sepay/webhook", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: sepayApiKey ? `Apikey ${sepayApiKey}` : "",
+        },
+        body: JSON.stringify({
+          id: Math.floor(100000 + Math.random() * 900000),
+          gateway: sepayBankName || "Vietcombank",
+          transactionDate: new Date().toISOString().slice(0, 19).replace("T", " "),
+          accountNumber: sepayAccountNumber || "1017588888",
+          code: "TESTSEPAY",
+          content: `SEVN HP HS ${new Date().toISOString().slice(5, 7)} test chuyen hoc phi`,
+          transferType: "in",
+          transferAmount: 1000000,
+          referenceCode: `REF${Date.now().toString().slice(-6)}`,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast(`Kiểm thử Webhook SePay thành công: ${data.message}`, "success");
+      } else {
+        showToast(data.message || "Kiểm thử Webhook thất bại", "error");
+      }
+    } catch {
+      showToast("Lỗi khi gửi yêu cầu kiểm thử webhook!", "error");
+    } finally {
+      setIsSimulatingSepay(false);
     }
   };
 
@@ -611,15 +644,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  // Helper lấy headers có kèm Authorization token & schoolId
-  const getRequestHeaders = (): Record<string, string> => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-    if (schoolId) headers["x-school-id"] = schoolId;
-    return headers;
-  };
-
   // Tuition Packages helpers
   const handleCreateOrUpdatePackage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -669,7 +693,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setNewPkgDiscountValue(0);
         setNewPkgBenefits("");
         setIsEditingPkgId(null);
-        onSaved(); // Cập nhật ngay lên Dashboard để các modal khác và thẻ KPI nhận được gói mới
+        onSaved();
       } else {
         showToast(data.message || "Lỗi khi lưu gói học phí!", "error");
       }
@@ -692,6 +716,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         );
         showToast(data.message, "success");
         onSaved();
+      } else {
+        showToast(data.message || "Cập nhật trạng thái gói thất bại!", "error");
       }
     } catch {
       showToast("Lỗi kết nối máy chủ!", "error");
@@ -710,6 +736,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setPackages((prev) => prev.filter((p) => p.id !== pkgId));
         showToast(data.message, "success");
         onSaved();
+      } else {
+        showToast(data.message || "Xóa gói học phí thất bại!", "error");
       }
     } catch {
       showToast("Lỗi kết nối máy chủ!", "error");
@@ -800,7 +828,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const reordered = [...levels];
     const [moved] = reordered.splice(index, 1);
     reordered.splice(targetIndex, 0, moved);
-    // Cập nhật lại sort_order liên tục 1..N
     const updated = reordered.map((l, i) => ({ ...l, sort_order: i + 1 }));
     setLevels(updated);
   };
@@ -1035,7 +1062,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </button>
 
-            {/* TAB MỚI 1: GÓI HỌC PHÍ */}
             <button
               onClick={() => setActiveTab("packages")}
               className={`flex items-center justify-between px-3.5 py-2.5 text-xs font-bold rounded-xl transition shrink-0 md:w-full ${
@@ -1055,7 +1081,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </span>
             </button>
 
-            {/* TAB MỚI 2: ĐỐI SOÁT HỌC PHÍ */}
             <button
               onClick={() => setActiveTab("reconciliation")}
               className={`flex items-center justify-between px-3.5 py-2.5 text-xs font-bold rounded-xl transition shrink-0 md:w-full ${
@@ -1070,7 +1095,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </button>
 
-            {/* TAB MỚI 3: NHẮC HỌC PHÍ QUA ZALO */}
             <button
               onClick={() => setActiveTab("zalo")}
               className={`flex items-center justify-between px-3.5 py-2.5 text-xs font-bold rounded-xl transition shrink-0 md:w-full ${
@@ -1085,7 +1109,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </button>
 
-            {/* TAB MỚI 4: QUẢN LÝ BỘ MÔN / CHƯƠNG TRÌNH HỌC */}
             <button
               onClick={() => setActiveTab("subjects")}
               className={`flex items-center justify-between px-3.5 py-2.5 text-xs font-bold rounded-xl transition shrink-0 md:w-full ${
@@ -1179,1491 +1202,132 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* Right Panel: Scrollable Tab Content */}
           <div className="p-6 overflow-y-auto flex-1 space-y-6">
-            {/* TAB 1: Capacity & Weekly Duration Mode */}
             {activeTab === "general" && (
-              <div className="space-y-6 w-full">
-                {/* QUẢN LÝ THỜI LƯỢNG & KIỂU LỊCH HỌC CƠ SỞ (MA TRẬN TÍNH TOÁN TỰ ĐỘNG) */}
-                <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <Calendar className="w-4 h-4 text-indigo-600" />
-                        <h4 className="text-sm font-black text-slate-900 dark:text-white">
-                          Chế Độ Quản Lý Thời Lượng & Kiểu Lịch Học Cơ Sở
-                        </h4>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">
-                          {schedulePresets.length} kiểu lịch
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                        Cố định các ca học theo lịch chuẩn (tên kiểu, các ngày trong tuần và số
-                        tiếng/buổi) để hệ thống tự động tính ma trận thời lượng tuần.
-                      </p>
-                    </div>
-
-                    {!isEditingPreset && (
-                      <button
-                        type="button"
-                        onClick={handleOpenAddPreset}
-                        className="self-start sm:self-auto flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition shrink-0"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Thêm kiểu lịch mới</span>
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="space-y-4">
-                    {/* FORM THÊM / SỬA KIỂU LỊCH */}
-                    {isEditingPreset && (
-                      <div className="p-4 rounded-2xl border-2 border-indigo-500/80 bg-indigo-50/30 dark:bg-indigo-950/20 space-y-3.5 animate-in fade-in duration-200">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-black text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
-                            <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-                            {editingPresetId ? "Chỉnh sửa kiểu lịch học" : "Tạo kiểu lịch học mới"}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsEditingPreset(false);
-                              setEditingPresetId(null);
-                            }}
-                            className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-white dark:hover:bg-slate-800 transition"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                          {/* Tên kiểu lịch */}
-                          <div className="sm:col-span-2">
-                            <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
-                              Tên kiểu lịch:
-                            </label>
-                            <input
-                              type="text"
-                              value={presetFormName}
-                              onChange={(e) => setPresetFormName(e.target.value)}
-                              placeholder="Ví dụ: Thứ chẵn (2-4-6), Thứ lẻ (3-5-7), Lớp cuối tuần..."
-                              className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
-                            />
-                          </div>
-
-                          {/* Giờ vào lớp mặc định */}
-                          <div>
-                            <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
-                              Giờ vào lớp gợi ý:
-                            </label>
-                            <input
-                              type="text"
-                              value={presetFormStartTime}
-                              onChange={(e) => setPresetFormStartTime(e.target.value)}
-                              placeholder="18:00"
-                              className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 text-center"
-                            />
-                          </div>
-                        </div>
-
-                        {/* Chọn các ngày trong tuần */}
-                        <div>
-                          <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1.5">
-                            Chọn các ngày học trong tuần ({presetFormDays.length} ngày đã chọn):
-                          </label>
-                          <div className="flex flex-wrap gap-1.5">
-                            {WEEKDAYS.map((day) => {
-                              const isChecked = presetFormDays.includes(day);
-                              return (
-                                <button
-                                  type="button"
-                                  key={day}
-                                  onClick={() => handleTogglePresetDay(day)}
-                                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1 ${
-                                    isChecked
-                                      ? "bg-indigo-600 text-white shadow-xs"
-                                      : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                  }`}
-                                >
-                                  {isChecked && <Check className="w-3 h-3" />}
-                                  {day}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* Thời lượng 1 buổi & Ma trận tính toán xem trước */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                          <div>
-                            <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
-                              Thời lượng 1 buổi học:
-                            </label>
-                            <div className="flex items-center gap-2">
-                              <input
-                                type="number"
-                                min="0.5"
-                                max="8"
-                                step="0.5"
-                                value={presetFormHours}
-                                onChange={(e) => setPresetFormHours(Number(e.target.value) || 1)}
-                                className="w-24 px-3 py-2 text-xs font-black text-center rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
-                              />
-                              <span className="text-xs font-bold text-slate-500">tiếng / buổi</span>
-                              <div className="flex gap-1">
-                                {[1, 1.5, 2].map((quickH) => (
-                                  <button
-                                    type="button"
-                                    key={quickH}
-                                    onClick={() => setPresetFormHours(quickH)}
-                                    className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
-                                      presetFormHours === quickH
-                                        ? "bg-indigo-600 text-white border-indigo-600"
-                                        : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50"
-                                    }`}
-                                  >
-                                    {quickH}h
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Card Ma trận tính toán xem trước */}
-                          <div className="p-2.5 rounded-xl bg-indigo-100/70 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-900/60 flex items-center justify-between">
-                            <div>
-                              <span className="text-[10px] font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300 block">
-                                Ma trận tính toán tự động
-                              </span>
-                              <div className="text-xs font-black text-indigo-950 dark:text-indigo-100 mt-0.5">
-                                {presetFormDays.length} buổi × {presetFormHours}h ={" "}
-                                <span className="text-indigo-600 dark:text-indigo-400 text-sm">
-                                  {Math.round(presetFormDays.length * presetFormHours * 10) / 10}{" "}
-                                  tiếng/tuần
-                                </span>
-                              </div>
-                            </div>
-                            <span className="text-[10px] font-bold px-2 py-1 rounded-md bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-2xs">
-                              {Math.round(presetFormDays.length * presetFormHours * 60)} phút/tuần
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Nút hành động của form */}
-                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-indigo-100 dark:border-indigo-900/60">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsEditingPreset(false);
-                              setEditingPresetId(null);
-                            }}
-                            className="px-3 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800 transition"
-                          >
-                            Hủy bỏ
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleSavePresetForm}
-                            className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition"
-                          >
-                            <Save className="w-3.5 h-3.5" />
-                            <span>{editingPresetId ? "Lưu thay đổi kiểu" : "Tạo kiểu này"}</span>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* DANH SÁCH THẺ CÁC KIỂU LỊCH HỌC */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                      {schedulePresets.map((preset) => {
-                        const totalHours =
-                          Math.round(
-                            (preset.days?.length || 0) * (preset.hours_per_session || 1.5) * 10
-                          ) / 10;
-                        const totalMinutes = Math.round(totalHours * 60);
-
-                        return (
-                          <div
-                            key={preset.id}
-                            className={`p-3.5 rounded-2xl border transition relative flex flex-col justify-between ${
-                              preset.is_default
-                                ? "border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30 shadow-xs ring-1 ring-indigo-500/40"
-                                : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300"
-                            }`}
-                          >
-                            <div>
-                              {/* Header thẻ: Tên + Badge mặc định */}
-                              <div className="flex items-start justify-between gap-1.5 mb-1.5">
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                  <Calendar className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                                  <span className="text-xs font-black text-slate-900 dark:text-white truncate">
-                                    {preset.name}
-                                  </span>
-                                </div>
-                                {preset.is_default ? (
-                                  <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-indigo-600 text-white shrink-0">
-                                    Mặc định
-                                  </span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSetDefaultPreset(preset.id)}
-                                    className="text-[10px] font-bold text-slate-400 hover:text-indigo-600 hover:underline shrink-0"
-                                  >
-                                    Đặt mặc định
-                                  </button>
-                                )}
-                              </div>
-
-                              {/* Badges các ngày trong tuần */}
-                              <div className="flex flex-wrap gap-1 my-2">
-                                {(preset.days || []).map((d) => (
-                                  <span
-                                    key={d}
-                                    className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
-                                  >
-                                    {d}
-                                  </span>
-                                ))}
-                              </div>
-
-                              {/* Ma trận tính toán: số buổi × thời lượng = tổng tiếng */}
-                              <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 text-[11px] space-y-0.5">
-                                <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                                  <span>Thời lượng:</span>
-                                  <strong className="text-slate-900 dark:text-white font-mono">
-                                    {preset.hours_per_session}h / buổi
-                                  </strong>
-                                </div>
-                                <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                                  <span>Ma trận tuần:</span>
-                                  <strong className="text-indigo-600 dark:text-indigo-400 font-mono font-black">
-                                    {preset.days?.length || 0} buổi × {preset.hours_per_session}h ={" "}
-                                    {totalHours}h
-                                  </strong>
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Footer: Thao tác sửa / xóa */}
-                            <div className="flex items-center justify-between pt-2.5 mt-2.5 border-t border-slate-100 dark:border-slate-800/80">
-                              <span className="text-[10px] font-mono text-slate-400">
-                                {totalMinutes} phút/tuần
-                              </span>
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenEditPreset(preset)}
-                                  className="p-1 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-                                  title="Chỉnh sửa kiểu lịch"
-                                >
-                                  <Edit2 className="w-3.5 h-3.5" />
-                                </button>
-                                {schedulePresets.length > 1 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeletePreset(preset.id)}
-                                    className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
-                                    title="Xóa kiểu lịch"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Class Capacity & Crowded Threshold Card */}
-                <div className="bg-amber-50/50 dark:bg-amber-950/20 p-5 rounded-2xl border border-amber-200/80 dark:border-amber-900/40 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                        <Users className="w-4 h-4 text-amber-600" />
-                        Cấu Hình Sĩ Số Ca & Cảnh Báo Lớp Đông Khi Học Bù
-                      </h4>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Lựa chọn cơ chế kiểm soát giới hạn học sinh để bảo vệ chất lượng giảng dạy
-                      </p>
-                    </div>
-                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300">
-                      Bảo vệ lớp học
-                    </span>
-                  </div>
-
-                  {/* 2 LỰA CHỌN CƠ CHẾ: THEO LỚP/GIỜ MỞ CỬA vs THEO GIÁO VIÊN */}
-                  <div>
-                    <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-2">
-                      Cơ chế tính sĩ số & kiểm soát hết suất:
-                    </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {/* Option 1: Theo Lớp / Giờ Mở Cửa */}
-                      <div
-                        onClick={() => setCapacityMode("by_slot")}
-                        className={`p-3.5 rounded-2xl border-2 transition cursor-pointer flex flex-col justify-between ${
-                          capacityMode === "by_slot"
-                            ? "border-amber-500 bg-white dark:bg-slate-900 shadow-xs"
-                            : "border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 opacity-70 hover:opacity-100"
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <Clock className="w-4 h-4 text-amber-600" />
-                            <span className="text-xs font-bold text-slate-900 dark:text-white">
-                              1. Theo Lớp / Giờ Mở Cửa
-                            </span>
-                          </div>
-                          {capacityMode === "by_slot" && (
-                            <div className="w-4 h-4 rounded-full bg-amber-500 text-white flex items-center justify-center">
-                              <Check className="w-3 h-3 stroke-[3]" />
-                            </div>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                          Sĩ số tính chung theo khung giờ mở cửa của cơ sở. Khi ca đạt giới hạn tối
-                          đa sẽ tự động khóa và hiển thị &quot;Hết suất&quot;.
-                        </p>
-                      </div>
-
-                      {/* Option 2: Theo Giáo Viên Đứng Lớp */}
-                      <div
-                        onClick={() => setCapacityMode("by_teacher")}
-                        className={`p-3.5 rounded-2xl border-2 transition cursor-pointer flex flex-col justify-between ${
-                          capacityMode === "by_teacher"
-                            ? "border-indigo-600 bg-white dark:bg-slate-900 shadow-xs"
-                            : "border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 opacity-70 hover:opacity-100"
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <GraduationCap className="w-4 h-4 text-indigo-600" />
-                            <span className="text-xs font-bold text-slate-900 dark:text-white">
-                              2. Theo Giáo Viên Đứng Lớp
-                            </span>
-                          </div>
-                          {capacityMode === "by_teacher" && (
-                            <div className="w-4 h-4 rounded-full bg-indigo-600 text-white flex items-center justify-center">
-                              <Check className="w-3 h-3 stroke-[3]" />
-                            </div>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                          Sĩ số tính riêng theo từng giáo viên (cấu hình trong mục Giáo viên: GV
-                          nhận tối đa bao nhiêu học sinh, làm ca nào, tuần làm mấy buổi...).
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-                    <div>
-                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                        {capacityMode === "by_teacher"
-                          ? "Sĩ số chuẩn tối đa mặc định của Giáo viên"
-                          : "Sĩ số tối đa trong một ca / lớp"}
-                      </label>
-                      <div className="relative">
-                        <input
-                          type="number"
-                          min="1"
-                          max="100"
-                          value={maxStudents}
-                          onChange={(e) => setMaxStudents(Number(e.target.value) || 10)}
-                          className="w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 outline-none focus:ring-2 focus:ring-amber-500"
-                        />
-                        <span className="absolute right-3 top-2 text-xs text-slate-400 font-semibold">
-                          {capacityMode === "by_teacher" ? "học sinh / GV" : "học sinh / ca"}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                        Ngưỡng cảnh báo Lớp Đông (%)
-                      </label>
-                      <div className="relative">
-                        <input
-                          type="number"
-                          min="10"
-                          max="99"
-                          value={crowdedThreshold}
-                          onChange={(e) => setCrowdedThreshold(Number(e.target.value) || 80)}
-                          className="w-full px-3 py-2 text-sm font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 outline-none focus:ring-2 focus:ring-amber-500"
-                        />
-                        <span className="absolute right-3 top-2 text-xs text-slate-400 font-bold">
-                          %
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* ⭐ VÍ GIỜ HỌC: Thời lượng 1 buổi học mặc định */}
-                  <div className="pt-3 mt-3 border-t border-slate-200 dark:border-slate-800">
-                    <label className="text-xs font-black text-indigo-700 dark:text-indigo-400 uppercase tracking-wider block mb-1.5 flex items-center gap-1.5">
-                      ⏱️ Ví Giờ Học — Thời lượng 1 buổi mặc định
-                    </label>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2">
-                      Số phút được cấp vào ví khi học sinh đóng tiền 1 buổi học. Giờ trừ theo phút
-                      học thật (điểm danh).
-                    </p>
-                    <div className="relative max-w-xs">
-                      <input
-                        type="number"
-                        min="15"
-                        max="480"
-                        step="5"
-                        value={defaultMinutesPerSession}
-                        onChange={(e) => setDefaultMinutesPerSession(Number(e.target.value) || 90)}
-                        className="w-full px-3 py-2 text-sm font-bold rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/40 dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 outline-none focus:ring-2 focus:ring-indigo-500"
-                      />
-                      <span className="absolute right-3 top-2 text-xs text-indigo-400 font-bold">
-                        phút / buổi
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 mt-2 flex-wrap">
-                      {[45, 60, 90, 120].map((min) => (
-                        <button
-                          key={min}
-                          type="button"
-                          onClick={() => setDefaultMinutesPerSession(min)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                            defaultMinutesPerSession === min
-                              ? "bg-indigo-600 text-white border-indigo-600"
-                              : "bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-indigo-400"
-                          }`}
-                        >
-                          {min} phút
-                        </button>
-                      ))}
-                      <span className="text-[10px] text-slate-400 ml-1">
-                        ={" "}
-                        {(defaultMinutesPerSession / 60).toFixed(
-                          defaultMinutesPerSession % 60 === 0 ? 0 : 1
-                        )}{" "}
-                        tiếng/buổi
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <GeneralScheduleTab
+                weekdays={WEEKDAYS}
+                schedulePresets={schedulePresets}
+                isEditingPreset={isEditingPreset}
+                editingPresetId={editingPresetId}
+                presetFormName={presetFormName}
+                presetFormDays={presetFormDays}
+                presetFormHours={presetFormHours}
+                presetFormStartTime={presetFormStartTime}
+                onOpenAddPreset={handleOpenAddPreset}
+                onOpenEditPreset={handleOpenEditPreset}
+                onCancelPresetEdit={handleCancelPresetEdit}
+                onPresetFormNameChange={setPresetFormName}
+                onPresetFormStartTimeChange={setPresetFormStartTime}
+                onPresetFormHoursChange={setPresetFormHours}
+                onTogglePresetDay={handleTogglePresetDay}
+                onSavePresetForm={handleSavePresetForm}
+                onSetDefaultPreset={handleSetDefaultPreset}
+                onDeletePreset={handleDeletePreset}
+                capacityMode={capacityMode}
+                onCapacityModeChange={setCapacityMode}
+                maxStudents={maxStudents}
+                onMaxStudentsChange={setMaxStudents}
+                crowdedThreshold={crowdedThreshold}
+                onCrowdedThresholdChange={setCrowdedThreshold}
+                defaultMinutesPerSession={defaultMinutesPerSession}
+                onDefaultMinutesPerSessionChange={setDefaultMinutesPerSession}
+              />
             )}
 
-            {/* TAB 1.1: GÓI HỌC PHÍ (TUITION PACKAGES) */}
             {activeTab === "packages" && (
-              <div className="space-y-6 w-full">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                      <Package className="w-5 h-5 text-indigo-600" />
-                      <span>Danh Mục Gói Học Phí Cơ Sở</span>
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Tạo gói theo tháng (1 tháng, 3 tháng...) hoặc theo tuần (24 tuần...) để gán
-                      cho học sinh
-                    </p>
-                  </div>
-                </div>
-
-                {/* Form Tạo / Sửa gói */}
-                <form
-                  onSubmit={handleCreateOrUpdatePackage}
-                  className="p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 space-y-4 shadow-xs"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-black uppercase tracking-wider text-indigo-600 flex items-center gap-1.5">
-                      {isEditingPkgId ? (
-                        <Edit2 className="w-4 h-4" />
-                      ) : (
-                        <Plus className="w-4 h-4" />
-                      )}
-                      {isEditingPkgId ? "Chỉnh Sửa Gói Học Phí" : "Thêm Gói Học Phí Mới"}
-                    </span>
-                    {isEditingPkgId && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsEditingPkgId(null);
-                          setNewPkgName("");
-                          setNewPkgAmount(1000000);
-                          setNewPkgCycleUnit("month");
-                          setNewPkgCycleValue(1);
-                        }}
-                        className="text-xs font-bold text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                      >
-                        Hủy sửa
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                    <div className="sm:col-span-2">
-                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-1">
-                        Tên gói học phí *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={newPkgName}
-                        onChange={(e) => setNewPkgName(e.target.value)}
-                        placeholder="VD: Theo quý - 3 tháng, Khóa 6 tháng..."
-                        className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-indigo-500 outline-none"
-                      />
-                    </div>
-
-                    <div className="sm:col-span-1">
-                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-1">
-                        Đơn vị chu kỳ *
-                      </label>
-                      <select
-                        value={newPkgCycleUnit}
-                        onChange={(e) => setNewPkgCycleUnit(e.target.value as "month" | "week")}
-                        className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-indigo-500 outline-none"
-                      >
-                        <option value="month">Tháng (Khóa theo tháng/quý)</option>
-                        <option value="week">Tuần (Khóa theo tuần)</option>
-                      </select>
-                    </div>
-
-                    <div className="sm:col-span-1">
-                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-1">
-                        Số {newPkgCycleUnit === "month" ? "Tháng" : "Tuần"} *
-                      </label>
-                      <input
-                        type="number"
-                        min="1"
-                        max="200"
-                        required
-                        value={newPkgCycleValue}
-                        onChange={(e) => {
-                          const val = Number(e.target.value) || 1;
-                          setNewPkgCycleValue(val);
-                          // Auto estimate original amount based on base tuition
-                          if (baseTuition > 0 && newPkgCycleUnit === "month") {
-                            const autoOrig = baseTuition * val;
-                            setNewPkgOriginalAmount(autoOrig);
-                            if (newPkgDiscountType === "percent" && newPkgDiscountValue > 0) {
-                              setNewPkgAmount(
-                                Math.round(autoOrig * (1 - newPkgDiscountValue / 100))
-                              );
-                            } else if (newPkgDiscountType === "amount" && newPkgDiscountValue > 0) {
-                              setNewPkgAmount(Math.max(0, autoOrig - newPkgDiscountValue));
-                            } else {
-                              setNewPkgAmount(autoOrig);
-                            }
-                          }
-                        }}
-                        className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-indigo-500 outline-none"
-                      />
-                    </div>
-
-                    {/* Giá gốc ban đầu */}
-                    <div className="sm:col-span-2">
-                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-1">
-                        Giá gốc ban đầu (VNĐ)
-                      </label>
-                      <div className="relative">
-                        <input
-                          type="number"
-                          min="0"
-                          step="any"
-                          value={newPkgOriginalAmount === 0 ? "" : newPkgOriginalAmount}
-                          onChange={(e) => {
-                            const val = e.target.value === "" ? 0 : Number(e.target.value);
-                            setNewPkgOriginalAmount(val);
-                            if (newPkgDiscountType === "percent" && newPkgDiscountValue > 0) {
-                              setNewPkgAmount(Math.round(val * (1 - newPkgDiscountValue / 100)));
-                            } else if (newPkgDiscountType === "amount" && newPkgDiscountValue > 0) {
-                              setNewPkgAmount(Math.max(0, val - newPkgDiscountValue));
-                            } else if (newPkgDiscountType === "none") {
-                              setNewPkgAmount(val);
-                            }
-                          }}
-                          className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-indigo-500 outline-none"
-                        />
-                        <span className="absolute right-3 top-2 text-[10px] font-bold text-slate-400">
-                          {formatVND(newPkgOriginalAmount)}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Loại ưu đãi */}
-                    <div className="sm:col-span-1">
-                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-1">
-                        Ưu đãi / Giảm giá
-                      </label>
-                      <select
-                        value={newPkgDiscountType}
-                        onChange={(e) => {
-                          const dt = e.target.value as "none" | "percent" | "amount";
-                          setNewPkgDiscountType(dt);
-                          if (dt === "none") {
-                            setNewPkgDiscountValue(0);
-                            setNewPkgAmount(newPkgOriginalAmount);
-                          } else if (dt === "percent") {
-                            const disc = 10;
-                            setNewPkgDiscountValue(disc);
-                            setNewPkgAmount(Math.round(newPkgOriginalAmount * (1 - disc / 100)));
-                          } else if (dt === "amount") {
-                            const disc = 200000;
-                            setNewPkgDiscountValue(disc);
-                            setNewPkgAmount(Math.max(0, newPkgOriginalAmount - disc));
-                          }
-                        }}
-                        className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-indigo-500 outline-none"
-                      >
-                        <option value="none">Không giảm</option>
-                        <option value="percent">Giảm theo %</option>
-                        <option value="amount">Giảm tiền mặt (VNĐ)</option>
-                      </select>
-                    </div>
-
-                    {/* Giá trị giảm */}
-                    <div className="sm:col-span-1">
-                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-1">
-                        Mức giảm {newPkgDiscountType === "percent" ? "(%)" : "(VNĐ)"}
-                      </label>
-                      <input
-                        type="number"
-                        min="0"
-                        disabled={newPkgDiscountType === "none"}
-                        value={newPkgDiscountValue}
-                        onChange={(e) => {
-                          const val = Number(e.target.value) || 0;
-                          setNewPkgDiscountValue(val);
-                          if (newPkgDiscountType === "percent") {
-                            setNewPkgAmount(Math.round(newPkgOriginalAmount * (1 - val / 100)));
-                          } else if (newPkgDiscountType === "amount") {
-                            setNewPkgAmount(Math.max(0, newPkgOriginalAmount - val));
-                          }
-                        }}
-                        className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-indigo-500 outline-none disabled:opacity-50"
-                      />
-                    </div>
-
-                    {/* Số tiền thực thu (Sau ưu đãi) */}
-                    <div className="sm:col-span-2">
-                      <label className="text-[10px] font-black uppercase tracking-wider text-emerald-600 block mb-1 flex items-center justify-between">
-                        <span>Số tiền thực thu (Sau ưu đãi) *</span>
-                        {newPkgOriginalAmount > newPkgAmount && (
-                          <span className="text-rose-500 font-bold">
-                            Tiết kiệm: {formatVND(newPkgOriginalAmount - newPkgAmount)}
-                          </span>
-                        )}
-                      </label>
-                      <div className="relative">
-                        <input
-                          type="number"
-                          min="0"
-                          step="any"
-                          required
-                          value={newPkgAmount === 0 ? "" : newPkgAmount}
-                          onChange={(e) =>
-                            setNewPkgAmount(e.target.value === "" ? 0 : Number(e.target.value))
-                          }
-                          className="w-full px-3 py-2 text-xs font-black text-emerald-600 dark:text-emerald-400 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/30 dark:bg-emerald-950/20 focus:ring-2 focus:ring-emerald-500 outline-none"
-                        />
-                        <span className="absolute right-3 top-2 text-[10px] font-bold text-slate-400">
-                          {formatVND(newPkgAmount)}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Quyền lợi / Ưu đãi tặng kèm */}
-                    <div className="sm:col-span-2">
-                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-1">
-                        Ưu đãi & Quà tặng kèm (Tùy chọn)
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={newPkgBenefits}
-                          onChange={(e) => setNewPkgBenefits(e.target.value)}
-                          placeholder="VD: Tặng 1 buổi học bù + Bộ giáo trình chuyên sâu"
-                          className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-indigo-500 outline-none"
-                        />
-                        <button
-                          type="submit"
-                          className="px-4 py-2 text-xs font-black uppercase tracking-wider text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-sm shadow-indigo-600/25 transition shrink-0"
-                        >
-                          {isEditingPkgId ? "Cập Nhật" : "Thêm Gói"}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </form>
-
-                {/* Danh sách các gói hiện có */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                  {packages.map((pkg) => (
-                    <div
-                      key={pkg.id}
-                      className={`p-4 rounded-2xl border transition flex flex-col justify-between space-y-3 ${
-                        pkg.is_active === 1
-                          ? "bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800 shadow-xs"
-                          : "bg-slate-100/60 dark:bg-slate-850/40 border-slate-200 dark:border-slate-800 opacity-60"
-                      }`}
-                    >
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="font-extrabold text-sm text-slate-900 dark:text-white leading-snug">
-                            {pkg.name}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase shrink-0 ${
-                              pkg.is_active === 1
-                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
-                                : "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
-                            }`}
-                          >
-                            {pkg.is_active === 1 ? "Hoạt động" : "Tạm tắt"}
-                          </span>
-                        </div>
-
-                        <div className="mt-2 flex items-baseline gap-2 flex-wrap">
-                          <span className="text-lg font-black text-emerald-600 dark:text-emerald-400">
-                            {formatVND(pkg.amount)}
-                          </span>
-                          {pkg.original_amount && pkg.original_amount > pkg.amount && (
-                            <span className="text-xs font-semibold text-slate-400 line-through">
-                              {formatVND(pkg.original_amount)}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                          <span className="text-xs text-slate-500 font-medium">
-                            Chu kỳ:{" "}
-                            <strong>
-                              {pkg.cycle_value} {pkg.cycle_unit === "month" ? "Tháng" : "Tuần"}
-                            </strong>
-                          </span>
-                          {pkg.discount_type === "percent" &&
-                          pkg.discount_value &&
-                          pkg.discount_value > 0 ? (
-                            <span className="px-1.5 py-0.2 rounded text-[10px] font-black bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300">
-                              -{pkg.discount_value}%
-                            </span>
-                          ) : pkg.discount_type === "amount" &&
-                            pkg.discount_value &&
-                            pkg.discount_value > 0 ? (
-                            <span className="px-1.5 py-0.2 rounded text-[10px] font-black bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300">
-                              -{formatVND(pkg.discount_value)}
-                            </span>
-                          ) : null}
-                        </div>
-
-                        {pkg.benefits && (
-                          <div className="mt-2 p-2 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/40 text-[11px] text-indigo-800 dark:text-indigo-300">
-                            <span className="font-bold block text-[10px] uppercase text-indigo-500">
-                              Ưu đãi tặng kèm:
-                            </span>
-                            <p className="mt-0.5 leading-relaxed">{pkg.benefits}</p>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-                        <button
-                          type="button"
-                          onClick={() => handleTogglePackageActive(pkg.id)}
-                          className="text-[11px] font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 flex items-center gap-1"
-                        >
-                          <Power className="w-3.5 h-3.5" />
-                          <span>{pkg.is_active === 1 ? "Tắt gói" : "Bật lại"}</span>
-                        </button>
-
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsEditingPkgId(pkg.id);
-                              setNewPkgName(pkg.name);
-                              setNewPkgAmount(pkg.amount);
-                              setNewPkgOriginalAmount(pkg.original_amount || pkg.amount);
-                              setNewPkgCycleUnit(pkg.cycle_unit);
-                              setNewPkgCycleValue(pkg.cycle_value);
-                              setNewPkgDiscountType(pkg.discount_type || "none");
-                              setNewPkgDiscountValue(pkg.discount_value || 0);
-                              setNewPkgBenefits(pkg.benefits || "");
-                            }}
-                            className="p-1 text-slate-400 hover:text-indigo-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition"
-                            title="Sửa thông tin gói"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeletePackage(pkg.id)}
-                            className="p-1 text-rose-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition"
-                            title="Xóa gói này"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-
-                  {packages.length === 0 && (
-                    <div className="col-span-full py-12 text-center text-xs text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
-                      Chưa có gói học phí nào. Vui lòng thêm gói học phí ở form trên.
-                    </div>
-                  )}
-                </div>
-              </div>
+              <PackagesTab
+                packages={packages}
+                baseTuition={baseTuition}
+                newPkgName={newPkgName}
+                newPkgAmount={newPkgAmount}
+                newPkgOriginalAmount={newPkgOriginalAmount}
+                newPkgCycleUnit={newPkgCycleUnit}
+                newPkgCycleValue={newPkgCycleValue}
+                newPkgDiscountType={newPkgDiscountType}
+                newPkgDiscountValue={newPkgDiscountValue}
+                newPkgBenefits={newPkgBenefits}
+                isEditingPkgId={isEditingPkgId}
+                onNewPkgNameChange={setNewPkgName}
+                onNewPkgAmountChange={setNewPkgAmount}
+                onNewPkgOriginalAmountChange={setNewPkgOriginalAmount}
+                onNewPkgCycleUnitChange={setNewPkgCycleUnit}
+                onNewPkgCycleValueChange={setNewPkgCycleValue}
+                onNewPkgDiscountTypeChange={setNewPkgDiscountType}
+                onNewPkgDiscountValueChange={setNewPkgDiscountValue}
+                onNewPkgBenefitsChange={setNewPkgBenefits}
+                onCancelEditPackage={() => {
+                  setIsEditingPkgId(null);
+                  setNewPkgName("");
+                  setNewPkgAmount(1000000);
+                  setNewPkgCycleUnit("month");
+                  setNewPkgCycleValue(1);
+                }}
+                onStartEditPackage={(pkg) => {
+                  setIsEditingPkgId(pkg.id);
+                  setNewPkgName(pkg.name);
+                  setNewPkgAmount(pkg.amount);
+                  setNewPkgOriginalAmount(pkg.original_amount || pkg.amount);
+                  setNewPkgCycleUnit(pkg.cycle_unit);
+                  setNewPkgCycleValue(pkg.cycle_value);
+                  setNewPkgDiscountType(pkg.discount_type || "none");
+                  setNewPkgDiscountValue(pkg.discount_value || 0);
+                  setNewPkgBenefits(pkg.benefits || "");
+                }}
+                onSubmit={handleCreateOrUpdatePackage}
+                onToggleActive={handleTogglePackageActive}
+                onDelete={handleDeletePackage}
+                formatMoney={formatVND}
+              />
             )}
 
-            {/* TAB 1.2: CÀI ĐẶT ĐỐI SOÁT (RECONCILIATION SETTINGS) */}
             {activeTab === "reconciliation" && (
-              <div className="space-y-6 w-full">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                    <CreditCard className="w-5 h-5 text-indigo-600" />
-                    <span>Cài Đặt Chế Độ Đối Soát Học Phí</span>
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Chọn phương thức đối soát học phí đã đóng hoặc cần đóng tiền
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {/* Option 1: Thủ công */}
-                  <div
-                    onClick={() => setReconciliationMode("manual")}
-                    className={`p-5 rounded-2xl border-2 transition cursor-pointer flex flex-col justify-between ${
-                      reconciliationMode === "manual"
-                        ? "border-indigo-600 bg-indigo-50/40 dark:bg-indigo-950/30 shadow-xs"
-                        : "border-slate-200 dark:border-slate-700/80 bg-slate-50/50 dark:bg-slate-800/40 hover:border-slate-300"
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-[11px] font-black uppercase tracking-wider text-indigo-600">
-                          Chế Độ 1
-                        </span>
-                        {reconciliationMode === "manual" && (
-                          <div className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                          </div>
-                        )}
-                      </div>
-                      <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                        Đối Soát Thủ Công (Manual)
-                      </h4>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                        Admin tự bấm tích chọn học sinh đã đóng theo gói 1 tháng hoặc gói khóa nhiều
-                        tháng. Hệ thống tự động duy trì trạng thái &quot;Đã đóng&quot; suốt thời hạn
-                        gói và chỉ chuyển sang &quot;Cần đóng tiền&quot; khi hết chu kỳ.
-                      </p>
-                    </div>
-                    <div className="mt-4 pt-3 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center gap-2 text-xs font-bold text-indigo-600">
-                      <span>
-                        {reconciliationMode === "manual" ? "Đang được chọn" : "Bấm để chọn"}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Option 2: Tự động SePay Webhook */}
-                  <div
-                    onClick={() => setReconciliationMode("auto")}
-                    className={`p-5 rounded-2xl border-2 transition cursor-pointer flex flex-col justify-between ${
-                      reconciliationMode === "auto"
-                        ? "border-emerald-600 bg-emerald-50/40 dark:bg-emerald-950/30 shadow-xs"
-                        : "border-slate-200 dark:border-slate-700/80 bg-slate-50/50 dark:bg-slate-800/40 hover:border-slate-300"
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-[11px] font-black uppercase tracking-wider text-emerald-600">
-                          Chế Độ 2 (Tự Động)
-                        </span>
-                        {reconciliationMode === "auto" && (
-                          <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                          </div>
-                        )}
-                      </div>
-                      <h4 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                        <span>Đối Soát Tự Động SePay</span>
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300">
-                          Khuyên dùng
-                        </span>
-                      </h4>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                        Tự động nhận thông báo biến động số dư ngân hàng (Vietcombank, MB, ACB,
-                        Techcombank...) qua <strong>SePay Webhook</strong>. Khớp mã học sinh hoặc
-                        SĐT để tự gạch nợ và đổi trạng thái Đã đóng ngay lập tức.
-                      </p>
-                    </div>
-                    <div className="mt-4 pt-3 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center gap-2 text-xs font-bold text-emerald-600">
-                      <span>
-                        {reconciliationMode === "auto" ? "Đang được chọn" : "Bấm để chọn"}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* CẤU HÌNH CHI TIẾT SEPAY */}
-                <div className="p-5 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/40 bg-emerald-50/30 dark:bg-emerald-950/20 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold">
-                        <QrCode className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <h4 className="text-sm font-black text-slate-900 dark:text-white">
-                          Cấu Hình Tích Hợp SePay Webhook
-                        </h4>
-                        <p className="text-xs text-slate-500">
-                          Xem hướng dẫn tạo Webhook tại{" "}
-                          <a
-                            href="https://docs.sepay.vn/tich-hop-webhooks.html"
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-emerald-600 font-bold underline inline-flex items-center gap-0.5"
-                          >
-                            docs.sepay.vn <ExternalLink className="w-3 h-3" />
-                          </a>
-                        </p>
-                      </div>
-                    </div>
-
-                    <span className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300 font-bold">
-                      docs.sepay.vn
-                    </span>
-                  </div>
-
-                  {/* Webhook URL Display */}
-                  <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-slate-700 dark:text-slate-300">
-                        Webhook URL cần dán vào SePay Platform:
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const origin =
-                            typeof window !== "undefined"
-                              ? window.location.origin
-                              : "http://localhost:3000";
-                          const fullUrl = `${origin}/api/sepay/webhook`;
-                          navigator.clipboard.writeText(fullUrl);
-                          showToast("Đã copy Webhook URL vào bộ nhớ tạm!", "success");
-                        }}
-                        className="text-emerald-600 font-bold hover:underline flex items-center gap-1"
-                      >
-                        <Copy className="w-3.5 h-3.5" /> Copy URL
-                      </button>
-                    </div>
-                    <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800 font-mono text-xs text-indigo-600 dark:text-indigo-400 break-all select-all">
-                      {typeof window !== "undefined"
-                        ? `${window.location.origin}/api/sepay/webhook`
-                        : "https://your-domain.com/api/sepay/webhook"}
-                    </div>
-                  </div>
-
-                  {/* Inputs Form */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
-                        API Key SePay (Authentication Header)
-                      </label>
-                      <input
-                        type="password"
-                        value={sepayApiKey}
-                        onChange={(e) => setSepayApiKey(e.target.value)}
-                        placeholder="Ví dụ: SEPAY_API_KEY_abc123"
-                        className="w-full px-3 py-2 text-xs font-mono font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
-                      />
-                      <span className="text-[10px] text-slate-400 mt-0.5 block">
-                        Nhập nếu bạn thiết lập kiểu xác thực API Key trên SePay
-                      </span>
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
-                        Cú Pháp / Tiền Tố Nhận Diện (Prefix)
-                      </label>
-                      <input
-                        type="text"
-                        value={sepayPrefix}
-                        onChange={(e) => setSepayPrefix(e.target.value.toUpperCase())}
-                        placeholder="Mặc định: HP"
-                        className="w-full px-3 py-2 text-xs font-mono font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
-                      />
-                      <span className="text-[10px] text-slate-400 mt-0.5 block">
-                        Cú pháp khuyên dùng khi phụ huynh chuyển:{" "}
-                        <strong>{sepayPrefix || "HP"} [MãHS hoặc SĐT]</strong>
-                      </span>
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
-                        Số Tài Khoản Ngân Hàng Nhận Tiền
-                      </label>
-                      <input
-                        type="text"
-                        value={sepayAccountNumber}
-                        onChange={(e) => setSepayAccountNumber(e.target.value)}
-                        placeholder="Ví dụ: 09012345678"
-                        className="w-full px-3 py-2 text-xs font-mono font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
-                        Tên Ngân Hàng
-                      </label>
-                      <input
-                        type="text"
-                        value={sepayBankName}
-                        onChange={(e) => setSepayBankName(e.target.value)}
-                        placeholder="Ví dụ: Vietcombank, MBBank, ACB, ..."
-                        className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Test Webhook Tool */}
-                  <div className="pt-3 border-t border-emerald-200/60 dark:border-emerald-900/60 flex flex-col sm:flex-row items-center justify-between gap-3">
-                    <div className="text-xs text-slate-600 dark:text-slate-400">
-                      <span className="font-bold text-slate-800 dark:text-slate-200">
-                        Công cụ kiểm thử đối soát:
-                      </span>{" "}
-                      Bấm giả lập một biến động số dư SePay gửi đến Webhook để xác minh quy trình tự
-                      động.
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          setIsSimulatingSepay(true);
-                          const res = await fetch("/api/sepay/webhook", {
-                            method: "POST",
-                            headers: {
-                              "Content-Type": "application/json",
-                              Authorization: sepayApiKey ? `Apikey ${sepayApiKey}` : "",
-                            },
-                            body: JSON.stringify({
-                              id: Math.floor(100000 + Math.random() * 900000),
-                              gateway: sepayBankName || "Vietcombank",
-                              transactionDate: new Date()
-                                .toISOString()
-                                .slice(0, 19)
-                                .replace("T", " "),
-                              accountNumber: sepayAccountNumber || "1017588888",
-                              code: "TESTSEPAY",
-                              content: `SEVN HP HS ${new Date().toISOString().slice(5, 7)} test chuyen hoc phi`,
-                              transferType: "in",
-                              transferAmount: 1000000,
-                              referenceCode: `REF${Date.now().toString().slice(-6)}`,
-                            }),
-                          });
-                          const data = await res.json();
-                          if (data.success) {
-                            showToast(
-                              `Kiểm thử Webhook SePay thành công: ${data.message}`,
-                              "success"
-                            );
-                          } else {
-                            showToast(data.message || "Kiểm thử Webhook thất bại", "error");
-                          }
-                        } catch {
-                          showToast("Lỗi khi gửi yêu cầu kiểm thử webhook!", "error");
-                        } finally {
-                          setIsSimulatingSepay(false);
-                        }
-                      }}
-                      disabled={isSimulatingSepay}
-                      className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition flex items-center gap-1.5 shrink-0"
-                    >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 ${isSimulatingSepay ? "animate-spin" : ""}`}
-                      />
-                      <span>{isSimulatingSepay ? "Đang gửi..." : "Thử Nghiệm Gửi Webhook"}</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <ReconciliationTab
+                reconciliationMode={reconciliationMode}
+                onReconciliationModeChange={setReconciliationMode}
+                sepayApiKey={sepayApiKey}
+                onSepayApiKeyChange={setSepayApiKey}
+                sepayPrefix={sepayPrefix}
+                onSepayPrefixChange={setSepayPrefix}
+                sepayAccountNumber={sepayAccountNumber}
+                onSepayAccountNumberChange={setSepayAccountNumber}
+                sepayBankName={sepayBankName}
+                onSepayBankNameChange={setSepayBankName}
+                isSimulatingSepay={isSimulatingSepay}
+                onSimulateSepay={handleSimulateSepay}
+                onCopyWebhookUrl={handleCopyWebhookUrl}
+              />
             )}
 
-            {/* TAB 1.3: NHẮC HỌC PHÍ QUA ZALO */}
             {activeTab === "zalo" && (
-              <div className="space-y-6 w-full">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                    <MessageSquare className="w-5 h-5 text-blue-600" />
-                    <span>Cấu Hình Phương Thức Nhắc Học Phí Qua Zalo</span>
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Lựa chọn hình thức gửi thông báo học phí đến phụ huynh và học sinh
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {/* Option B: Nhắc học phí thủ công (Active) */}
-                  <div
-                    onClick={() => setZaloReminderMode("manual")}
-                    className={`p-5 rounded-2xl border-2 transition cursor-pointer flex flex-col justify-between ${
-                      zaloReminderMode === "manual"
-                        ? "border-blue-600 bg-blue-50/40 dark:bg-blue-950/30 shadow-xs"
-                        : "border-slate-200 dark:border-slate-700/80 bg-slate-50/50 dark:bg-slate-800/40 hover:border-slate-300"
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-[11px] font-black uppercase tracking-wider text-blue-600">
-                          Phương Thức B (Khuyên dùng)
-                        </span>
-                        {zaloReminderMode === "manual" && (
-                          <div className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                          </div>
-                        )}
-                      </div>
-                      <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                        Nhắc Học Phí Thủ Công (Manual Assist)
-                      </h4>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                        Khi bấm vào học sinh, hệ thống mở cửa sổ mẫu tin nhắn nhắc học phí chuẩn
-                        soạn sẵn. Có sẵn <strong>Nút Copy</strong> và <strong>Nút Mở Zalo</strong>{" "}
-                        chuyển thẳng vào phòng chat với phụ huynh.
-                      </p>
-                    </div>
-                    <div className="mt-4 pt-3 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center gap-2 text-xs font-bold text-blue-600">
-                      <span>Đang kích hoạt</span>
-                    </div>
-                  </div>
-
-                  {/* Option A: Tích hợp Bot Zalo Platform (Hoạt động) */}
-                  <div
-                    onClick={() => setZaloReminderMode("bot")}
-                    className={`p-5 rounded-2xl border-2 transition cursor-pointer flex flex-col justify-between ${
-                      zaloReminderMode === "bot"
-                        ? "border-blue-600 bg-blue-50/40 dark:bg-blue-950/30 shadow-xs"
-                        : "border-slate-200 dark:border-slate-700/80 bg-slate-50/50 dark:bg-slate-800/40 hover:border-slate-300"
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-[11px] font-black uppercase tracking-wider text-blue-600">
-                          Phương Thức A (Zalo Bot API)
-                        </span>
-                        {zaloReminderMode === "bot" && (
-                          <div className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                          </div>
-                        )}
-                      </div>
-                      <h4 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                        <Bot className="w-4 h-4 text-blue-600" />
-                        <span>Tích Hợp Zalo Bot Tự Động</span>
-                      </h4>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                        Sử dụng nền tảng <strong>Zalo Bot Platform</strong> (bot-api.zapps.me). Tự
-                        động gửi tin nhắn nhắc nợ học phí vào Zalo của phụ huynh khi đến hạn qua
-                        lệnh sendMessage.
-                      </p>
-
-                      {/* Form cấu hình Zalo Bot */}
-                      <div className="space-y-3 mt-3 pt-3 border-t border-slate-200 dark:border-slate-800 text-left">
-                        <div>
-                          <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
-                            Zalo Bot Token *
-                          </label>
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="text"
-                              placeholder="Nhập Bot Token từ Zalo Bot Creator..."
-                              value={zaloBotToken}
-                              onChange={(e) => setZaloBotToken(e.target.value)}
-                              className="w-full px-3 py-1.5 text-xs font-mono font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500"
-                            />
-                            <button
-                              type="button"
-                              disabled={isTestingBot}
-                              onClick={handleTestBotConnection}
-                              className="px-3 py-1.5 text-[11px] font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white shrink-0 transition disabled:opacity-50"
-                            >
-                              {isTestingBot ? "Đang thử..." : "Test Bot"}
-                            </button>
-                          </div>
-                        </div>
-
-                        {zaloBotName && (
-                          <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-[11px] text-emerald-800 dark:text-emerald-300 font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                              <span>Đã kết nối: {zaloBotName}</span>
-                            </div>
-                            {zaloBotAccountName && (
-                              <a
-                                href={`https://zalo.me/${zaloBotAccountName}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-700 underline font-semibold"
-                                title="Mở ứng dụng Zalo để chat ngay với Bot"
-                              >
-                                <span>Mở Chat Bot (@{zaloBotAccountName})</span>
-                                <ExternalLink className="w-3 h-3" />
-                              </a>
-                            )}
-                          </div>
-                        )}
-
-                        {/* KHU VỰC WEBHOOK URL & NÚT KÍCH HOẠT TỰ ĐỘNG */}
-                        <div className="p-3 rounded-2xl bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60 space-y-2">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-black uppercase tracking-wider text-blue-900 dark:text-blue-200 flex items-center gap-1.5">
-                              <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                              <span>Webhook URL Zalo Bot (Đồng bộ tức thì)</span>
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const url = getZaloWebhookUrl();
-                                  navigator.clipboard.writeText(url);
-                                  showToast("Đã copy Webhook URL vào bộ nhớ tạm!", "success");
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 border border-blue-300 dark:border-blue-700 hover:bg-blue-50 transition shadow-2xs"
-                                title="Copy URL để dán vào Bot Zalo"
-                              >
-                                <Copy className="w-3 h-3" />
-                                <span>Copy URL</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isSettingWebhook || !zaloBotToken.trim()}
-                                onClick={handleAutoSetWebhook}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition shadow-2xs disabled:opacity-50"
-                                title="Tự động gọi setWebhook qua API của Zalo"
-                              >
-                                <RefreshCw
-                                  className={`w-3 h-3 ${isSettingWebhook ? "animate-spin" : ""}`}
-                                />
-                                <span>
-                                  {isSettingWebhook ? "Đang gắn..." : "Kích Hoạt Tự Động"}
-                                </span>
-                              </button>
-                            </div>
-                          </div>
-                          <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-blue-200/80 dark:border-blue-900/40 font-mono text-[11px] text-blue-800 dark:text-blue-300 break-all select-all">
-                            {typeof window !== "undefined"
-                              ? getZaloWebhookUrl()
-                              : "https://domain.com/api/zalo-bot/webhook"}
-                          </div>
-                          <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                            💡 <strong>Cách dùng đơn giản:</strong> Bấm{" "}
-                            <strong>&quot;Kích Hoạt Tự Động&quot;</strong> để hệ thống tự đăng ký
-                            Webhook với Zalo Bot. Hoặc bấm <strong>&quot;Copy URL&quot;</strong> rồi
-                            gửi lệnh <code>/setwebhook &lt;url&gt;</code> cho Bot trong Zalo.
-                          </p>
-                        </div>
-
-                        {/* Hướng dẫn tạo bot theo chuẩn tài liệu zaloplatforms */}
-                        <div className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-[11px] text-slate-600 dark:text-slate-400 space-y-1">
-                          <span className="font-bold text-slate-700 dark:text-slate-200 block text-[10px] uppercase">
-                            Hướng dẫn kết nối Bot Zalo (3 bước nhanh):
-                          </span>
-                          <p>
-                            1. Mở app Zalo, tìm kiếm <strong>&quot;Zalo Bot Manager&quot;</strong>.
-                          </p>
-                          <p>
-                            2. Chọn <strong>&quot;Tạo bot&quot;</strong>, đặt tên bot có tiền tố{" "}
-                            <em>Bot</em> (VD: <em>BotTrungTamHongAn</em>).
-                          </p>
-                          <p>
-                            3. Dán mã <strong>Bot Token</strong> vào ô trên ➔ Bấm{" "}
-                            <strong>&quot;Test Bot&quot;</strong> ➔ Bấm{" "}
-                            <strong>&quot;Kích Hoạt Tự Động&quot;</strong> là xong!
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="mt-3 pt-2 flex items-center gap-1.5 text-xs font-bold text-blue-600">
-                      <span>Hỗ trợ gửi tin nhắn tự động 1-click qua Bot</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* PHẦN MỚI: KÊNH THÔNG BÁO TỰ ĐỘNG VỀ ZALO CHO QUẢN LÝ / ADMIN */}
-                <div className="p-5 rounded-2xl border-2 border-indigo-200 dark:border-indigo-900/60 bg-gradient-to-br from-indigo-50/50 via-white to-blue-50/40 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950/40 shadow-xs space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-indigo-100 dark:border-indigo-900/60 pb-3">
-                    <div>
-                      <h4 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                        <Bell className="w-4 h-4 text-indigo-600" />
-                        <span>Kênh Thông Báo Tự Động Về Zalo Cho Quản Lý / Admin</span>
-                      </h4>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        Bot sẽ tự động gửi tin nhắn báo cáo tức thì về Zalo cá nhân của bạn khi có
-                        biến động tại trung tâm
-                      </p>
-                    </div>
-                    <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300 self-start sm:self-auto">
-                      Thời gian thực
-                    </span>
-                  </div>
-
-                  {/* Ô nhập Chat ID & nút Lấy Chat ID */}
-                  <div className="space-y-2">
-                    <label className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
-                      Zalo Chat ID của Quản lý / Admin nhận thông báo *
-                    </label>
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                      <input
-                        type="text"
-                        placeholder="Ví dụ: 123456789 (nhập mã hoặc bấm Lấy Chat ID)"
-                        value={zaloAdminChatId}
-                        onChange={(e) => setZaloAdminChatId(e.target.value)}
-                        className="flex-1 px-3.5 py-2 text-xs font-mono font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
-                      />
-                      <button
-                        type="button"
-                        disabled={isFetchingUpdates}
-                        onClick={handleFetchRecentChats}
-                        className="flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shrink-0 transition shadow-xs disabled:opacity-50"
-                        title="Lấy danh sách người vừa nhắn tin cho Bot để chọn nhanh Chat ID"
-                      >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${isFetchingUpdates ? "animate-spin" : ""}`}
-                        />
-                        <span>{isFetchingUpdates ? "Đang dò tìm..." : "Lấy Chat ID gần đây"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isSendingAdminTest || !zaloAdminChatId.trim()}
-                        onClick={handleTestAdminMessage}
-                        className="flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shrink-0 transition shadow-xs disabled:opacity-50"
-                        title="Gửi 1 tin nhắn thử nghiệm tới Zalo Admin để kiểm tra chuông"
-                      >
-                        <Send
-                          className={`w-3.5 h-3.5 ${isSendingAdminTest ? "animate-spin" : ""}`}
-                        />
-                        <span>{isSendingAdminTest ? "Đang gửi..." : "Gửi Thử Tin Nhắn"}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Hướng dẫn 3 bước ngắn gọn */}
-                  <div className="p-3.5 rounded-xl bg-slate-100/80 dark:bg-slate-800/80 text-xs text-slate-600 dark:text-slate-300 space-y-1.5 border border-slate-200/60 dark:border-slate-700/60">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-800 dark:text-slate-200 block text-[10px] uppercase tracking-wider">
-                        Cách kết nối Zalo Admin trong 10 giây:
-                      </span>
-                      {zaloBotAccountName && (
-                        <a
-                          href={`https://zalo.me/${zaloBotAccountName}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-bold inline-flex items-center gap-1"
-                        >
-                          <span>Mở Zalo nhắn cho Bot</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                      )}
-                    </div>
-                    <p>
-                      • <strong>Bước 1:</strong> Mở app Zalo trên điện thoại, tìm bot{" "}
-                      <strong className="text-indigo-600 dark:text-indigo-400">
-                        {zaloBotName || "của trung tâm"}{" "}
-                        {zaloBotAccountName ? `(@${zaloBotAccountName})` : ""}
-                      </strong>{" "}
-                      và nhắn tin chữ <em>&quot;Hi&quot;</em>.
-                    </p>
-                    <p>
-                      • <strong>Bước 2:</strong> Bấm nút{" "}
-                      <strong>&quot;Lấy Chat ID gần đây&quot;</strong> ở trên, hệ thống sẽ hiện tên
-                      bạn và tự động điền Chat ID.
-                    </p>
-                    <p>
-                      • <strong>Bước 3:</strong> Bấm <strong>&quot;Gửi Thử Tin Nhắn&quot;</strong>,
-                      điện thoại của bạn sẽ ting ting nhận tin nhắn xác nhận ngay lập tức!
-                    </p>
-                  </div>
-
-                  {/* 4 Checkbox lựa chọn nhận thông báo */}
-                  <div className="pt-2">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-2">
-                      Tùy chọn sự kiện nhận thông báo trên Zalo:
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <label className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 cursor-pointer hover:border-indigo-400 transition">
-                        <input
-                          type="checkbox"
-                          checked={zaloNotifyPayment}
-                          onChange={(e) => setZaloNotifyPayment(e.target.checked)}
-                          className="w-4 h-4 text-indigo-600 rounded-md focus:ring-indigo-500"
-                        />
-                        <div className="text-xs">
-                          <span className="font-bold text-slate-800 dark:text-slate-200 block">
-                            💰 Tiền học phí về tài khoản (SePay)
-                          </span>
-                          <span className="text-[11px] text-slate-400">
-                            Báo khi nhận chuyển khoản và gạch nợ thành công
-                          </span>
-                        </div>
-                      </label>
-
-                      <label className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 cursor-pointer hover:border-indigo-400 transition">
-                        <input
-                          type="checkbox"
-                          checked={zaloNotifyStudentAbsence}
-                          onChange={(e) => setZaloNotifyStudentAbsence(e.target.checked)}
-                          className="w-4 h-4 text-indigo-600 rounded-md focus:ring-indigo-500"
-                        />
-                        <div className="text-xs">
-                          <span className="font-bold text-slate-800 dark:text-slate-200 block">
-                            🏥 Học sinh nộp đơn báo nghỉ học
-                          </span>
-                          <span className="text-[11px] text-slate-400">
-                            Báo khi phụ huynh gửi báo nghỉ trực tuyến
-                          </span>
-                        </div>
-                      </label>
-
-                      <label className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 cursor-pointer hover:border-indigo-400 transition">
-                        <input
-                          type="checkbox"
-                          checked={zaloNotifyTeacherLeave}
-                          onChange={(e) => setZaloNotifyTeacherLeave(e.target.checked)}
-                          className="w-4 h-4 text-indigo-600 rounded-md focus:ring-indigo-500"
-                        />
-                        <div className="text-xs">
-                          <span className="font-bold text-slate-800 dark:text-slate-200 block">
-                            👨‍🏫 Giáo viên gửi đơn xin nghỉ dạy
-                          </span>
-                          <span className="text-[11px] text-slate-400">
-                            Báo khi giáo viên xin nghỉ và đề xuất người dạy thay
-                          </span>
-                        </div>
-                      </label>
-
-                      <label className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 cursor-pointer hover:border-indigo-400 transition">
-                        <input
-                          type="checkbox"
-                          checked={zaloNotifyParentFeedback}
-                          onChange={(e) => setZaloNotifyParentFeedback(e.target.checked)}
-                          className="w-4 h-4 text-indigo-600 rounded-md focus:ring-indigo-500"
-                        />
-                        <div className="text-xs">
-                          <span className="font-bold text-slate-800 dark:text-slate-200 block">
-                            ⭐ Phụ huynh gửi góp ý / đánh giá
-                          </span>
-                          <span className="text-[11px] text-slate-400">
-                            Báo khi nhận được nhận xét chất lượng giảng dạy
-                          </span>
-                        </div>
-                      </label>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <ZaloBotTab
+                zaloReminderMode={zaloReminderMode}
+                onZaloReminderModeChange={setZaloReminderMode}
+                zaloBotToken={zaloBotToken}
+                onZaloBotTokenChange={setZaloBotToken}
+                zaloBotName={zaloBotName}
+                zaloBotAccountName={zaloBotAccountName}
+                zaloAdminChatId={zaloAdminChatId}
+                onZaloAdminChatIdChange={setZaloAdminChatId}
+                zaloNotifyPayment={zaloNotifyPayment}
+                onZaloNotifyPaymentChange={setZaloNotifyPayment}
+                zaloNotifyStudentAbsence={zaloNotifyStudentAbsence}
+                onZaloNotifyStudentAbsenceChange={setZaloNotifyStudentAbsence}
+                zaloNotifyTeacherLeave={zaloNotifyTeacherLeave}
+                onZaloNotifyTeacherLeaveChange={setZaloNotifyTeacherLeave}
+                zaloNotifyParentFeedback={zaloNotifyParentFeedback}
+                onZaloNotifyParentFeedbackChange={setZaloNotifyParentFeedback}
+                isTestingBot={isTestingBot}
+                isSettingWebhook={isSettingWebhook}
+                isFetchingUpdates={isFetchingUpdates}
+                isSendingAdminTest={isSendingAdminTest}
+                webhookUrl={getZaloWebhookUrl()}
+                onTestBotConnection={handleTestBotConnection}
+                onAutoSetWebhook={handleAutoSetWebhook}
+                onFetchRecentChats={handleFetchRecentChats}
+                onTestAdminMessage={handleTestAdminMessage}
+                onCopyWebhookUrl={handleCopyWebhookUrl}
+              />
             )}
-            {/* TAB MỚI: QUẢN LÝ BỘ MÔN / CHƯƠNG TRÌNH HỌC */}
+
             {activeTab === "subjects" && (
               <SubjectsTab
                 subjects={subjects}
@@ -2688,7 +1352,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               />
             )}
 
-            {/* TAB 3: Level Surcharges */}
             {activeTab === "levels" && (
               <LevelsTab
                 levels={levels}
@@ -2702,7 +1365,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               />
             )}
 
-            {/* TAB 4: Discounts */}
             {activeTab === "discounts" && (
               <DiscountsTab
                 discounts={discounts}
@@ -2712,7 +1374,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               />
             )}
 
-            {/* TAB 5: Change Password for Admin */}
             {activeTab === "password" && (
               <PasswordTab
                 currentPassword={currentPassword}
@@ -2750,77 +1411,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       </div>
 
       {/* POPUP CHỌN CHAT ID TỪ TIN NHẮN GẦN ĐÂY VỚI BOT */}
-      {showRecentChatsModal && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-3 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden animate-in zoom-in-95 duration-150 flex flex-col max-h-[85vh]">
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <div>
-                <h4 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                  <Users className="w-4 h-4 text-indigo-600" />
-                  <span>Chọn Tài Khoản Zalo Của Bạn</span>
-                </h4>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Danh sách những người vừa nhắn tin cho Bot gần đây
-                </p>
-              </div>
-              <button
-                onClick={() => setShowRecentChatsModal(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-4 flex-1 overflow-y-auto space-y-2">
-              {recentChatsList.map((chat) => (
-                <div
-                  key={chat.chat_id}
-                  className="p-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/50 flex items-center justify-between gap-3 hover:border-indigo-400 transition"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-sm text-slate-900 dark:text-white">
-                        {chat.from_name}
-                      </span>
-                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
-                        ID: {chat.chat_id}
-                      </span>
-                    </div>
-                    {chat.text && (
-                      <p className="text-xs text-slate-500 truncate mt-0.5">
-                        Tin nhắn: &quot;{chat.text}&quot;
-                      </p>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setZaloAdminChatId(chat.chat_id);
-                      setShowRecentChatsModal(false);
-                      showToast(`Đã chọn Chat ID của ${chat.from_name}!`, "success");
-                    }}
-                    className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shrink-0 transition"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Chọn ID này</span>
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowRecentChatsModal(false)}
-                className="px-4 py-1.5 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-              >
-                Đóng
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ZaloRecentChatsModal
+        isOpen={showRecentChatsModal}
+        recentChatsList={recentChatsList}
+        onClose={() => setShowRecentChatsModal(false)}
+        onSelectChat={(chatId, fromName) => {
+          setZaloAdminChatId(chatId);
+          setShowRecentChatsModal(false);
+          showToast(`Đã chọn Chat ID của ${fromName}!`, "success");
+        }}
+      />
     </div>
   );
 };

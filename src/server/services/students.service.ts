@@ -19,6 +19,7 @@ import {
   resolveSchoolScopeForAdmin,
 } from "@/lib/authHelper";
 import { syncPendingMakeupsToWallet } from "@/lib/wallet";
+import { getSchoolSettings } from "@/server/settings/schoolSettings";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/students");
@@ -95,16 +96,14 @@ export async function handleStudentsGet(req: Request) {
       };
     }
 
-    // Get Base Tuition (Nếu chưa cấu hình hoặc = 0 thì lấy từ gói tháng 1m hoặc mặc định 1.000.000đ)
-    const baseTuitionRes = await db.execute({
-      sql: "SELECT value FROM settings WHERE key = ?",
-      args: ["base_tuition"],
-    });
-    let baseTuition = baseTuitionRes.rows.length > 0 ? Number(baseTuitionRes.rows[0].value) : 0;
+    // Get Base Tuition theo đúng cơ sở (nguồn sự thật: bảng schools via schoolSettings)
+    const schoolCfg = await getSchoolSettings(finalSchoolId);
+    let baseTuition = schoolCfg.base_tuition;
     if (baseTuition <= 0) {
-      const defaultPkgRes = await db.execute(
-        "SELECT amount FROM tuition_packages WHERE cycle_unit = 'month' AND cycle_value = 1 LIMIT 1"
-      );
+      const defaultPkgRes = await db.execute({
+        sql: "SELECT amount FROM tuition_packages WHERE school_id = ? AND cycle_unit = 'month' AND cycle_value = 1 LIMIT 1",
+        args: [finalSchoolId],
+      });
       baseTuition = defaultPkgRes.rows.length > 0 ? Number(defaultPkgRes.rows[0].amount) : 1000000;
     }
 
@@ -238,8 +237,11 @@ export async function handleStudentsGet(req: Request) {
       scheduledMakeupMap[String(row.student_id)] = Number(row.scheduled || 0);
     }
 
-    // Lấy toàn bộ danh sách giáo viên để đối chiếu tên khi suy luận từ lớp
-    const teachersListRes = await db.execute("SELECT id, name FROM teachers WHERE is_active = 1");
+    // Lấy toàn bộ danh sách giáo viên của cơ sở để đối chiếu tên khi suy luận từ lớp
+    const teachersListRes = await db.execute({
+      sql: "SELECT id, name FROM teachers WHERE is_active = 1 AND school_id = ?",
+      args: [finalSchoolId],
+    });
     const teachersList = teachersListRes.rows.map((t) => ({
       id: String(t.id),
       name: String(t.name),
@@ -465,9 +467,7 @@ export async function handleStudentsPost(req: Request) {
     } = body;
 
     // Ghi dữ liệu vào phạm vi cơ sở đáng tin cậy của tài khoản đang đăng nhập.
-    const targetSchoolId = school_id
-      ? await resolveSchoolScopeForAdmin(req, scopeAdmin)
-      : scopeAdmin.school_id;
+    const targetSchoolId = await resolveSchoolScopeForAdmin(req, scopeAdmin, school_id);
 
     if (!name || !level_id) {
       return NextResponse.json(
@@ -478,11 +478,11 @@ export async function handleStudentsPost(req: Request) {
 
     const id = `stu-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
 
-    // Tự sinh mã học viên kế tiếp có dạng HS01, HS02, HS03...
+    // Tự sinh mã học viên kế tiếp có dạng HS01, HS02, HS03... (cô lập theo targetSchoolId)
     let studentCode = "";
     try {
       const allCodesRes = await db.execute({
-        sql: "SELECT student_code FROM students WHERE school_id = ? OR school_id = 'school-default'",
+        sql: "SELECT student_code FROM students WHERE school_id = ?",
         args: [targetSchoolId],
       });
       let maxNum = 0;

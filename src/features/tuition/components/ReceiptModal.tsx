@@ -13,13 +13,13 @@ const log = createLogger("ui/ReceiptModal");
 interface ReceiptModalProps {
   isOpen: boolean;
   onClose: () => void;
-  student: Student | null;
+  student: (Pick<Student, "id" | "name"> & { class_name?: string; level_name?: string }) | null;
   paymentRecord: StudentPayment | null;
   monthFormat?: MonthFormat;
   centerInfo?: {
-    name: string;
-    address: string;
-    phone: string;
+    name?: string;
+    address?: string;
+    phone?: string;
   };
 }
 
@@ -29,12 +29,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   student,
   paymentRecord,
   monthFormat = "vietnamese",
-  centerInfo = {
-    name: "Trung Tâm Âm Nhạc TpTeam",
-    address: "123 Đường Điện Biên Phủ, TP.HCM",
-    phone: "0909.123.456",
-  },
+  centerInfo,
 }) => {
+  const centerName = centerInfo?.name?.trim() || "Trung Tâm Đào Tạo";
+  const centerAddress = centerInfo?.address?.trim() || "";
+  const centerPhone = centerInfo?.phone?.trim() || "";
   const { showToast } = useToast();
   const receiptRef = useRef<HTMLDivElement>(null);
   const [isDownloading, setIsDownloading] = useState(false);
@@ -79,13 +78,14 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     }
   };
 
+  const startDisplay = formatMonthDisplay(paymentRecord.start_period, monthFormat);
+  const endDisplay = formatMonthDisplay(paymentRecord.end_period, monthFormat);
   const periodDesc =
     paymentRecord.start_period === paymentRecord.end_period
-      ? `Tháng ${formatMonthDisplay(paymentRecord.start_period, monthFormat)}`
-      : `${formatMonthDisplay(paymentRecord.start_period, monthFormat)} đến ${formatMonthDisplay(
-          paymentRecord.end_period,
-          monthFormat
-        )}`;
+      ? startDisplay.toLowerCase().startsWith("tháng")
+        ? startDisplay
+        : `Tháng ${startDisplay}`
+      : `${startDisplay} đến ${endDisplay}`;
 
   return (
     <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
@@ -124,16 +124,20 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 </div>
               </div>
               <h2 className="text-[17px] font-black tracking-tight text-indigo-900">
-                {centerInfo.name}
+                {centerName}
               </h2>
-              <div className="flex items-center justify-center gap-1 text-[10px] text-slate-500 mt-1">
-                <MapPin className="w-3 h-3" />
-                <span>{centerInfo.address}</span>
-              </div>
-              <div className="flex items-center justify-center gap-1 text-[10px] text-slate-500 mt-0.5">
-                <Phone className="w-3 h-3" />
-                <span>Hotline: {centerInfo.phone}</span>
-              </div>
+              {centerAddress && (
+                <div className="flex items-center justify-center gap-1 text-[10px] text-slate-500 mt-1">
+                  <MapPin className="w-3 h-3" />
+                  <span>{centerAddress}</span>
+                </div>
+              )}
+              {centerPhone && (
+                <div className="flex items-center justify-center gap-1 text-[10px] text-slate-500 mt-0.5">
+                  <Phone className="w-3 h-3" />
+                  <span>Hotline: {centerPhone}</span>
+                </div>
+              )}
             </div>
 
             {/* Success Icon */}

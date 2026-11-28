@@ -943,7 +943,7 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
                     className={`p-4 rounded-2xl border transition-all duration-200 flex flex-col gap-3 shadow-2xs ${
                       isCurrentEditing
                         ? "border-amber-400 bg-amber-50/40 dark:bg-amber-950/20 ring-2 ring-amber-400/50"
-                        : "border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-850 hover:border-indigo-300 dark:hover:border-slate-700"
+                        : "border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-300 dark:hover:border-slate-700"
                     }`}
                   >
                     {/* Header Card: Tên lớp, Phòng, Nút sửa/xóa */}

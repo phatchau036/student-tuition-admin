@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { Student, StudentStatus } from "@/lib/types";
+import { getTodayDateStr } from "@/lib/tuition";
 import { X } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
 
@@ -22,7 +23,7 @@ export const ChangeStatusModal: React.FC<ChangeStatusModalProps> = ({
 }) => {
   const { showToast } = useToast();
   const [actionType, setActionType] = useState<"reserve" | "drop" | "resume">("reserve");
-  const [effectiveDate, setEffectiveDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [effectiveDate, setEffectiveDate] = useState<string>(() => getTodayDateStr());
   const [returnDate, setReturnDate] = useState<string>("");
   const [reason, setReason] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);

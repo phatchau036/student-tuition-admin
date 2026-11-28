@@ -63,7 +63,10 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
 
   const getAuthHeaders = (): Record<string, string> => {
     const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
+    return {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(schoolId ? { "x-school-id": schoolId } : {}),
+    };
   };
 
   const [selectedMonth, setSelectedMonth] = useState<string>(initialMonth);
@@ -79,6 +82,7 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
   const [customMessage, setCustomMessage] = useState<string>("");
   const [isSendingBotSingle, setIsSendingBotSingle] = useState<string | null>(null);
   const [isSendingBotBatch, setIsSendingBotBatch] = useState<boolean>(false);
+  const [confirmBatchSend, setConfirmBatchSend] = useState<boolean>(false);
 
   // Sync initial month
   useEffect(() => {
@@ -361,16 +365,10 @@ ${schoolName} xin trân trọng cảm ơn!`;
     const candidates = filteredStudents.filter((st) => st.zalo_chat_id);
     if (candidates.length === 0) {
       showToast("Không có học sinh nào trong danh sách hiện tại có Zalo Chat ID!", "info");
+      setConfirmBatchSend(false);
       return;
     }
-
-    if (
-      !confirm(
-        `Bạn có chắc chắn muốn gửi tin nhắn Zalo Bot tự động cho ${candidates.length} học sinh có Chat ID trong danh sách này không?`
-      )
-    ) {
-      return;
-    }
+    setConfirmBatchSend(false);
 
     try {
       setIsSendingBotBatch(true);
@@ -603,20 +601,40 @@ ${schoolName} xin trân trọng cảm ơn!`;
               )}
             </div>
 
-            {stats.botAvailableCount > 0 && (
-              <button
-                type="button"
-                onClick={handleSendBotBatch}
-                disabled={isSendingBotBatch}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900 shrink-0 transition disabled:opacity-50"
-                title="Gửi tin nhắn qua Zalo Bot cho tất cả các em có Chat ID"
-              >
-                <Bot className="w-3.5 h-3.5 text-blue-600" />
-                <span>
-                  {isSendingBotBatch ? "Đang gửi..." : `Gửi Bot (${stats.botAvailableCount} em)`}
-                </span>
-              </button>
-            )}
+            {stats.botAvailableCount > 0 &&
+              (confirmBatchSend ? (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleSendBotBatch}
+                    disabled={isSendingBotBatch}
+                    className="px-2.5 py-1.5 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white transition disabled:opacity-50"
+                  >
+                    {isSendingBotBatch ? "Đang gửi..." : `Xác nhận (${stats.botAvailableCount} em)`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBatchSend(false)}
+                    disabled={isSendingBotBatch}
+                    className="px-2.5 py-1.5 text-xs font-bold rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition"
+                  >
+                    Hủy
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmBatchSend(true)}
+                  disabled={isSendingBotBatch}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900 shrink-0 transition disabled:opacity-50"
+                  title="Gửi tin nhắn qua Zalo Bot cho tất cả các em có Chat ID"
+                >
+                  <Bot className="w-3.5 h-3.5 text-blue-600" />
+                  <span>
+                    {isSendingBotBatch ? "Đang gửi..." : `Gửi Bot (${stats.botAvailableCount} em)`}
+                  </span>
+                </button>
+              ))}
           </div>
         </div>
 

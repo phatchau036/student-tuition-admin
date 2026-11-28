@@ -1,93 +1,68 @@
-# HỆ THỐNG QUẢN TRỊ TRUNG TÂM / TRƯỜNG HỌC & ĐỐI SOÁT HỌC PHÍ THÔNG MINH
+# Student Tuition Admin
 
-Ứng dụng web quản trị giáo dục đa cơ sở (Multi-Tenant Educational Management Platform) được xây dựng trên nền tảng **Next.js 16**, **React 19**, **TypeScript**, **Tailwind CSS v4** và **SQLite (`@libsql/client`)**.
+Nền tảng quản trị trung tâm đào tạo & đối soát học phí đa cơ sở (**Multi-Tenant Education & Tuition Platform**) xây dựng trên **Next.js 16 (App Router)**, **React 19**, **TypeScript strict**, **Tailwind CSS v4** và **SQLite nhúng (`@libsql/client`)**.
 
 ---
 
-## 🚀 CÁC PHÂN HỆ CỦA HỆ THỐNG
+## 1. Phân hệ Chức năng Chính
 
 1. **Cổng Phụ Huynh (`/` hoặc `/phu-huynh`):**
-   - Đăng nhập nhanh bằng số điện thoại.
-   - Xem lịch học, gói học phí, mức học phí cần thanh toán.
-   - Báo nghỉ học trực tuyến (+1 suất học bù).
-   - Tự chọn ca học bù trực tiếp có kiểm tra sĩ số và cảnh báo lớp đông / khóa ca hết chỗ.
-
+   - Đăng nhập bằng số điện thoại đăng ký (HMAC token TTL 7 ngày).
+   - Tra cứu lịch học cố định, sổ học tập (đánh giá sao, nhận xét, bài tập), học phí và biên lai điện tử.
+   - Báo nghỉ trực tuyến tích lũy Ví Giờ Học bù và tự chọn ca bù trống chỗ theo sĩ số thời gian thực.
 2. **Cổng Giáo Viên (`/giao-vien`):**
-   - Đăng nhập bằng số điện thoại giáo viên (tối ưu hóa cho điện thoại di động).
-   - Xem lịch dạy, danh sách học sinh theo ca.
-   - Tự động nhận diện và gắn nhãn `[HỌC BÙ]` cho học sinh học bù.
-   - Nâng cấp Level / Grade cho học sinh trực tiếp.
-
-3. **Cổng Quản Trị Cơ Sở (`/admin`):**
-   - Bảng điều khiển SaaS chuyên nghiệp, thống kê KPI doanh thu theo tháng.
-   - Quản lý học sinh, phân công giáo viên, chọn giờ học chuẩn 24H theo ca mở cửa.
-   - Quản lý gói học phí (tháng, quý, khóa, tuần) và đối soát công nợ (`Đã đóng` / `Cần đóng tiền`).
-   - Quản lý trạng thái học tập: **Đang học**, **Bảo lưu** (có ngày dự kiến học lại), **Nghỉ học**, và **Học tiếp**.
-   - Xem lịch sử biến động tổng hợp (Log biến động học sinh theo tháng và giờ).
-   - Tích hợp gửi tin nhắn nhắc học phí Zalo 1-Click (mẫu tin nhắn soạn sẵn + nút Copy + mở chat Zalo).
-   - Báo nghỉ và xếp lịch học bù, kiểm soát sức chứa lớp học.
-
-4. **Cổng Quản Trị Hệ Thống Toàn Cục (`/he-thong`):**
-   - Giới hạn bảo mật: chỉ cho phép truy cập từ máy chủ nội bộ (`localhost` / `127.0.0.1`), từ mạng ngoài sẽ báo 404 không tồn tại.
-   - Quản lý các trường học, trung tâm và chi nhánh.
-   - Bộ sinh tài khoản Admin thông minh theo cấu trúc: `TT-[Tên]-[Đường]-[Tỉnh]-[ChiNhánh]-QTVn`.
-   - Sinh mật khẩu mạnh ngẫu nhiên 10 ký tự, có tính năng xem lại mật khẩu.
-   - Cấu hình khóa IP Whitelist bảo vệ từng cơ sở.
+   - Thiết kế Mobile-First; đăng nhập bằng SĐT + mật khẩu bắt buộc.
+   - Xem lịch dạy theo ca, danh sách lớp phụ trách, nhận diện học sinh `[HỌC BÙ]`, điểm danh & nhận xét 2 chiều và gửi đơn xin nghỉ.
+3. **Bảng Điều Khiển Quản Trị Cơ Sở (`/admin`):**
+   - Phân quyền nhân viên chi tiết (RBAC), chuyển chi nhánh trong cùng tổ chức, bảo vệ bằng IP Whitelist & Custom Domain.
+   - Quản lý học viên, gói học phí đa chu kỳ, công nợ & nợ dồn, Ví Giờ Học (`hour_ledger`), đối soát ngân hàng tự động SePay Webhook, hàng đợi nhắc học phí Zalo / Zalo Bot, ma trận ca học 7 ngày, Smart Excel Import/Export và Trợ lý AI vận hành.
 
 ---
 
-## 📖 HỆ THỐNG TÀI LIỆU KỸ THUẬT & HƯỚNG DẪN AI AGENT
-Toàn bộ tài liệu kỹ thuật chuyên sâu được quy hoạch tại thư mục **`docs/`**:
-- **Bản đồ điều hướng toàn diện:** 👉 [docs/INDEX.md](./docs/INDEX.md) (Quy định chi tiết việc nào đọc doc nào).
-- **Điều phối AI Subagents:** 👉 [AGENTS.md](./AGENTS.md) (Hướng dẫn 13 subagents và 5 luồng phát triển).
-- **Đặc tả nghiệp vụ 100%:** 👉 [docs/DOCUMENTATION.md](./docs/DOCUMENTATION.md).
-- **Quy tắc an toàn Git & Database:** 👉 [docs/GIT_WORKFLOW_RULES.md](./docs/GIT_WORKFLOW_RULES.md).
-- **Kiến trúc hệ thống & Quyết định (ADR):** 👉 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) & [docs/DECISIONS.md](./docs/DECISIONS.md).
-- **Cơ sở dữ liệu SQLite & API:** 👉 [docs/DATABASE.md](./docs/DATABASE.md) & [docs/API_REFERENCE.md](./docs/API_REFERENCE.md).
+## 2. Yêu cầu Hệ thống & Cài đặt Nhanh (Quickstart)
 
----
+- **Node.js `>= 22.18.0`** (khuyên dùng **Node 24 LTS** để tương thích CI và native TypeScript test runner).
+- **Hạ tầng chạy:** Máy chủ Windows/Linux LAN hoặc VPS có filesystem bền vững để lưu `data/admin.db`.
 
-## 🛠 HƯỚNG DẪN CÀI ĐẶT & CHẠY DỰ ÁN
-
-### 1. Yêu cầu hệ thống
-- **Node.js:** phiên bản 18 trở lên (khuyên dùng Node 20+).
-- **npm** hoặc **yarn** / **pnpm**.
-
-### 2. Cài đặt các gói phụ thuộc
 ```bash
+# 1. Cài dependencies (tự động kích hoạt Husky hooks nếu có Git)
 npm install
-```
 
-### 3. Cấu hình file môi trường `.env`
-Đảm bảo file `.env` tồn tại trong thư mục gốc với các thông tin:
-```env
-PORT=3000
-SYSTEM_ADMIN_USER=systemadmin
-SYSTEM_ADMIN_PASSWORD=your_secure_password_here
-JWT_SECRET=your_jwt_secret_key
-```
+# 2. Tạo file biến môi trường cục bộ từ mẫu chuẩn
+cp .env.example .env
 
-### 4. Khởi chạy môi trường phát triển (Development)
-```bash
+# 3. Khởi chạy môi trường phát triển
 npm run dev
 ```
-Truy cập ứng dụng tại [http://localhost:3000](http://localhost:3000).
 
-### 5. Build và khởi chạy môi trường sản xuất (Production)
-```bash
-# 1. Build ứng dụng
-npm run build
-
-# 2. Khởi chạy server mở cho toàn bộ mạng nội bộ (LAN)
-npx next start -H 0.0.0.0 -p 3000
-```
-- Truy cập từ máy tính khác trong mạng LAN: `http://[ĐỊA_CHỈ_IP_MÁY_CHỦ]:3000`.
+Mở [http://localhost:3000](http://localhost:3000). Dữ liệu SQLite được khởi tạo tự động tại `data/admin.db` (tệp `.env` và `data/*.db` được `.gitignore` chặn tuyệt đối).
 
 ---
 
-## 📦 CÔNG NGHỆ SỬ DỤNG
-- **Framework:** Next.js 16 (App Router) & React 19.
-- **Ngôn ngữ:** TypeScript.
-- **Styling:** Tailwind CSS v4 & Lucide Icons.
-- **Database:** SQLite (`@libsql/client`), lưu trữ tại `data/admin.db`.
-- **Triển khai:** Hỗ trợ Docker, VPS, Vercel, Node.js Server.
+## 3. Lệnh Vận hành & Kiểm tra Chất lượng
+
+| Lệnh | Mục đích |
+|---|---|
+| `npm run dev` | Chạy server phát triển |
+| `npm run format` | Chuẩn hóa code bằng Prettier |
+| `npm run check` | Chạy `format:check` + `typecheck` + `lint` + `check:guardrails` + `test` |
+| `npm run verify` | Chạy toàn bộ `check` + `build` (**bắt buộc PASS trước mọi PR/release**) |
+| `npm run build` | Biên dịch bản sản xuất (Next.js Turbopack) |
+| `npm start` | Chạy server production mở lắng nghe mạng LAN (`0.0.0.0:3000`) |
+
+---
+
+## 4. Bản đồ Tài liệu Kỹ thuật
+
+- **Bắt đầu trong 30 phút:** [docs/ONBOARDING.md](./docs/ONBOARDING.md)
+- **Engineering Handbook (13 file chuẩn):** [docs/INDEX.md](./docs/INDEX.md)
+- **Điều phối AI Agent & Subagents:** [AGENTS.md](./AGENTS.md) · [CLAUDE.md](./CLAUDE.md)
+- **Mẫu Pull Request:** [.github/PULL_REQUEST_TEMPLATE.md](./.github/PULL_REQUEST_TEMPLATE.md)
+
+---
+
+## 5. Ngăn xếp Công nghệ
+
+- **Frontend / Full-stack:** Next.js 16.4.6 (App Router), React 19.3.0, TypeScript 5, Tailwind CSS v4, Lucide Icons, `html2canvas`, `xlsx`.
+- **Database:** SQLite qua `@libsql/client` (`data/admin.db`), in-code idempotent migration tại `src/server/db/`.
+- **Quality & CI Harness:** Prettier, ESLint v9 (`no-console`, `no-alert`, `no-debugger`), `scripts/check-guardrails.js`, `node --test`, Husky + `lint-staged`, GitHub Actions CI (Node 24).

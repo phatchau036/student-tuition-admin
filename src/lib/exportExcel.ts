@@ -3,6 +3,11 @@ import { Student } from "./types";
 import { formatVND } from "./tuition";
 import type { DbRow } from "@/lib/types";
 
+function sanitizeExcelText(val: unknown): string {
+  const s = String(val ?? "");
+  return /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+}
+
 export function exportStudentsToExcel(
   students: Student[],
   month: string,
@@ -26,19 +31,21 @@ export function exportStudentsToExcel(
 
     return {
       STT: index + 1,
-      "Mã Học Viên": s.student_code || "",
-      "Họ Và Tên": s.name,
-      "Số Điện Thoại": s.phone,
-      "Môn Học": s.subject_name || "Chưa phân môn",
-      "Trình Độ / Level": s.level_name || "",
+      "Mã Học Viên": sanitizeExcelText(s.student_code || ""),
+      "Họ Và Tên": sanitizeExcelText(s.name),
+      "Số Điện Thoại": sanitizeExcelText(s.phone),
+      "Môn Học": sanitizeExcelText(s.subject_name || "Chưa phân môn"),
+      "Trình Độ / Level": sanitizeExcelText(s.level_name || ""),
       "Phụ Thu Level": s.level_surcharge || 0,
-      "Giáo Viên": s.teacher_name || "Chưa gán GV",
-      "Lịch Học Tuần": s.study_time_detail || s.registered_days || "",
-      "Gói Học Phí": s.tuition_package_name || "Học phí chuẩn",
+      "Giáo Viên": sanitizeExcelText(s.teacher_name || "Chưa gán GV"),
+      "Lịch Học Tuần": sanitizeExcelText(s.study_time_detail || s.registered_days || ""),
+      "Gói Học Phí": sanitizeExcelText(s.tuition_package_name || "Học phí chuẩn"),
       "Chiết Khấu (%)": s.discount_percent || 0,
-      "Lý Do Giảm": s.discount_reason || "",
+      "Lý Do Giảm": sanitizeExcelText(s.discount_reason || ""),
       "Học Phí Tháng": s.current_tuition || 0,
-      "Phụ Thu / Giảm Trừ Phát Sinh": breakdownStr || s.monthly_override?.note || "",
+      "Phụ Thu / Giảm Trừ Phát Sinh": sanitizeExcelText(
+        breakdownStr || s.monthly_override?.note || ""
+      ),
       "Trạng Thái Đóng Tiền":
         s.payment_status === "paid"
           ? "Đã nộp"
@@ -49,7 +56,7 @@ export function exportStudentsToExcel(
       "Tổng Tiền Cần Thu": s.total_tuition_due || 0,
       "Trạng Thái Học":
         s.status === "studying" ? "Đang học" : s.status === "reserved" ? "Bảo lưu" : "Nghỉ học",
-      "Ghi Chú": s.status_note || "",
+      "Ghi Chú": sanitizeExcelText(s.status_note || ""),
     };
   });
 
@@ -84,7 +91,12 @@ export function exportStudentsToExcel(
   XLSX.utils.book_append_sheet(workbook, worksheet, `Tháng ${month}`);
 
   // Tên file xuất ra: Danh_Sach_Hoc_Vien_Thang_YYYY-MM.xlsx
-  const safeSchoolName = schoolName.replace(/[^a-zA-Z0-9]/g, "_");
+  const safeSchoolName =
+    schoolName
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-zA-Z0-9]+/g, "_")
+      .replace(/^_|_$/g, "") || "Trung_Tam";
   const fileName = `Danh_Sach_Hoc_Vien_${safeSchoolName}_${month}.xlsx`;
 
   XLSX.writeFile(workbook, fileName);

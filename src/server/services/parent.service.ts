@@ -10,7 +10,8 @@ import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import { calculateStudentTuition, getPreviousMonthStr } from "@/lib/tuition";
 import { syncPendingMakeupsToWallet } from "@/lib/wallet";
-import { resolveSchoolIdByHost } from "@/lib/authHelper";
+import { getParentFromRequest, resolveSchoolIdByHost } from "@/lib/authHelper";
+import { createParentToken } from "@/lib/sessionToken";
 import { createLogger } from "@/lib/logger";
 import { getSchoolSettings } from "@/server/settings/schoolSettings";
 
@@ -22,6 +23,21 @@ export async function handleParentPost(req: Request) {
     const db = getDb();
     const body = await req.json();
     const { action, phone } = body;
+
+    // 0. Đăng xuất khỏi Cổng Phụ Huynh
+    if (action === "logout") {
+      const response = NextResponse.json({
+        success: true,
+        message: "Đã đăng xuất khỏi Cổng Phụ Huynh!",
+      });
+      response.cookies.set("parent_session_token", "", {
+        httpOnly: true,
+        path: "/",
+        maxAge: 0,
+        expires: new Date(0),
+      });
+      return response;
+    }
 
     // 1. Phụ huynh / Học sinh đăng nhập bằng Số điện thoại HOẶC Mã học viên (HS01, HS02...)
     if (action === "login") {
@@ -36,7 +52,7 @@ export async function handleParentPost(req: Request) {
       const cleanPhone = inputIdentifier.replace(/\D/g, "");
       const isStudentCodeCandidate = /^HS[-_]?\d+/i.test(inputIdentifier) || cleanPhone.length < 8;
 
-      // Cô lập tên miền (Domain Isolation): nếu truy cập qua domain riêng / subdomain cơ sở
+      // Cô lập tên miền (Domain Isolation): không fallback chéo sang school-default
       const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
       const domainSchoolId = await resolveSchoolIdByHost(rawHost);
 
@@ -59,7 +75,7 @@ export async function handleParentPost(req: Request) {
           LEFT JOIN teachers tc ON s.teacher_id = tc.id
           LEFT JOIN tuition_packages pkg ON s.tuition_package_id = pkg.id
           WHERE (UPPER(s.student_code) = UPPER(?) OR s.id = ?)
-            ${domainSchoolId ? "AND (s.school_id = ? OR s.school_id = 'school-default')" : ""}
+            ${domainSchoolId ? "AND s.school_id = ?" : ""}
           ORDER BY s.created_at DESC
         `;
         args = domainSchoolId
@@ -82,7 +98,7 @@ export async function handleParentPost(req: Request) {
           LEFT JOIN tuition_packages pkg ON s.tuition_package_id = pkg.id
           WHERE ((replace(replace(replace(s.phone, ' ', ''), '.', ''), '-', '') LIKE ? AND ? != '')
              OR UPPER(s.student_code) = UPPER(?))
-             ${domainSchoolId ? "AND (s.school_id = ? OR s.school_id = 'school-default')" : ""}
+             ${domainSchoolId ? "AND s.school_id = ?" : ""}
           ORDER BY s.created_at DESC
         `;
         args = domainSchoolId
@@ -286,7 +302,7 @@ export async function handleParentPost(req: Request) {
           zalo_chat_id: st.zalo_chat_id ? String(st.zalo_chat_id) : undefined,
           school_name: String(st.school_name || "Trung Tâm Đào Tạo"),
           school_address: String(st.school_address || ""),
-          school_phone: String(st.school_phone || "0909123456"),
+          school_phone: String(st.school_phone || ""),
           level_name: String(st.level_name || "Chưa phân loại"),
           teacher_name: st.teacher_name ? String(st.teacher_name) : "Chưa phân công",
           teacher_phone: st.teacher_phone ? String(st.teacher_phone) : "",
@@ -357,8 +373,15 @@ export async function handleParentPost(req: Request) {
         });
       }
 
-      return NextResponse.json({
+      const parentToken = createParentToken({
+        identifier: inputIdentifier,
+        schoolId: resolvedSchoolId,
+        studentIds: allStudentIds,
+      });
+
+      const response = NextResponse.json({
         success: true,
+        token: parentToken,
         data: {
           students: studentsData,
           month_format: monthFormat,
@@ -375,10 +398,31 @@ export async function handleParentPost(req: Request) {
           },
         },
       });
+
+      response.cookies.set("parent_session_token", parentToken, {
+        httpOnly: true,
+        secure: false,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 7,
+      });
+
+      return response;
     }
 
-    // 2. Cập nhật Zalo Chat ID cho học sinh từ Cổng Phụ Huynh
+    // 2. Cập nhật Zalo Chat ID cho học sinh từ Cổng Phụ Huynh (bắt buộc phiên hợp lệ & đúng con của phụ huynh)
     if (action === "update_student_zalo_chat_id") {
+      const parent = await getParentFromRequest(req);
+      if (!parent) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Phiên đăng nhập Cổng Phụ Huynh không hợp lệ hoặc đã hết hạn!",
+          },
+          { status: 401 }
+        );
+      }
+
       const { student_id, zalo_chat_id } = body;
       if (!student_id) {
         return NextResponse.json(
@@ -386,6 +430,14 @@ export async function handleParentPost(req: Request) {
           { status: 400 }
         );
       }
+
+      if (!parent.student_ids.includes(String(student_id))) {
+        return NextResponse.json(
+          { success: false, message: "Không có quyền cập nhật hồ sơ của học sinh khác!" },
+          { status: 403 }
+        );
+      }
+
       const val = zalo_chat_id ? String(zalo_chat_id).trim() : null;
       await db.execute({
         sql: "UPDATE students SET zalo_chat_id = ? WHERE id = ?",

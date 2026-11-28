@@ -2,7 +2,13 @@
 
 import React, { useState, useEffect } from "react";
 import { Student, MonthFormat, TuitionPackage, StudentPayment, DbRow } from "@/lib/types";
-import { formatVND, formatMonthDisplay, getPreviousMonthStr, getNextMonthStr } from "@/lib/tuition";
+import {
+  formatVND,
+  formatMonthDisplay,
+  getPreviousMonthStr,
+  getNextMonthStr,
+  getTodayDateStr,
+} from "@/lib/tuition";
 import { useToast } from "@/components/ui/Toast";
 import { ReceiptModal } from "@/features/tuition/components/ReceiptModal";
 import {
@@ -25,6 +31,11 @@ interface QuickAuditModalProps {
   selectedMonth: string;
   monthFormat?: MonthFormat;
   tuitionPackages: TuitionPackage[];
+  centerInfo?: {
+    name?: string;
+    address?: string;
+    phone?: string;
+  };
   onSuccess: () => void;
 }
 
@@ -35,13 +46,18 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
   selectedMonth,
   monthFormat = "vietnamese",
   tuitionPackages,
+  centerInfo,
   onSuccess,
 }) => {
   const { showToast } = useToast();
 
   const getAuthHeaders = (): Record<string, string> => {
     const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
+    const schoolId = student?.school_id;
+    return {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(schoolId ? { "x-school-id": schoolId } : {}),
+    };
   };
 
   // Mode: "current_month" (Chọn nhanh Đã đóng/Chưa đóng cho tháng này hoặc khóa) | "multi_months" (Tick chọn từng tháng)
@@ -58,6 +74,7 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
   // Trạng thái modal e-receipt
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
   const [currentPaymentRecord, setCurrentPaymentRecord] = useState<StudentPayment | null>(null);
+  const [hasMultiMonthPayment, setHasMultiMonthPayment] = useState(false);
 
   // Danh sách 9 tháng (4 trước → 4 sau quanh tháng đang chọn), khởi tạo một lần khi mount.
   const [monthsList] = useState<string[]>(() => {
@@ -93,6 +110,14 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
 
       if (json.success && Array.isArray(json.data)) {
         const payments = json.data;
+        setHasMultiMonthPayment(
+          payments.some(
+            (p: DbRow) =>
+              p.status === "paid" &&
+              p.start_period !== p.end_period &&
+              months.some((m) => m >= String(p.start_period) && m <= String(p.end_period))
+          )
+        );
         for (const m of months) {
           const isCovered = payments.some(
             (p: DbRow) => p.status === "paid" && m >= p.start_period && m <= p.end_period
@@ -100,6 +125,7 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
           statusMap[m] = isCovered;
         }
       } else {
+        setHasMultiMonthPayment(false);
         // Fallback: tháng hiện tại lấy theo payment_status
         for (const m of months) {
           statusMap[m] = m === selectedMonth ? student?.payment_status === "paid" : false;
@@ -109,6 +135,7 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
       setMonthStatusMap(statusMap);
       setOriginalMonthStatusMap(statusMap);
     } catch {
+      setHasMultiMonthPayment(false);
       const statusMap: Record<string, boolean> = {};
       for (const m of months) {
         statusMap[m] = m === selectedMonth ? student?.payment_status === "paid" : false;
@@ -146,7 +173,7 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
 
         // Mở popup biên lai điện tử
         if (data.data?.payment_id) {
-          const nowStr = new Date().toISOString().slice(0, 10);
+          const nowStr = getTodayDateStr();
           setCurrentPaymentRecord({
             id: data.data.payment_id,
             student_id: student.id,
@@ -513,6 +540,13 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
                   và bấm Lưu để hệ thống cập nhật đồng loạt.
                 </p>
               </div>
+              {hasMultiMonthPayment && (
+                <div className="p-3 rounded-2xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-300/80 dark:border-amber-800/70 text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed">
+                  <strong className="block mb-0.5">Lưu ý gói nhiều tháng đang hiệu lực:</strong>
+                  Nếu bỏ tick một tháng nằm trong gói dài hạn, hệ thống sẽ tự động co ngắn hoặc tách
+                  chu kỳ thanh toán và tính lại số tiền + hoàn giờ tương ứng theo tỷ lệ tháng.
+                </div>
+              )}
 
               {/* Grid 9 Tháng */}
               <div className="grid grid-cols-3 gap-2.5">
@@ -617,6 +651,7 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
         student={student}
         paymentRecord={currentPaymentRecord}
         monthFormat={monthFormat}
+        centerInfo={centerInfo}
       />
     </div>
   );

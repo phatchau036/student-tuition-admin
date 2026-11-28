@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { createPortal } from "react-dom";
 import {
   Student,
   TimeSlot,
@@ -13,14 +12,13 @@ import {
   Subject,
   SchedulePreset,
   DbRow,
+  AppLanguage,
+  ClassRoom,
+  SchoolAdmin,
+  ReconciliationMode,
+  ZaloReminderMode,
 } from "@/lib/types";
-import {
-  formatVND,
-  formatMonthDisplay,
-  getCurrentMonthStr,
-  formatTimeSlotLabel,
-  detectStudentPresetName,
-} from "@/lib/tuition";
+import { formatMonthDisplay, getCurrentMonthStr, getTodayDateStr } from "@/lib/tuition";
 import { useToast } from "@/components/ui/Toast";
 import { SettingsModal } from "@/features/settings/components/SettingsModal";
 import { StudentFormModal } from "@/features/students/components/StudentFormModal";
@@ -31,56 +29,7 @@ import { ZaloReminderModal } from "@/features/tuition/components/ZaloReminderMod
 import { StudentDetailModal } from "@/features/students/components/StudentDetailModal";
 import { ChangeStatusModal } from "@/features/students/components/ChangeStatusModal";
 import { StatusLogModal } from "@/features/students/components/StatusLogModal";
-import {
-  Users,
-  Search,
-  Filter,
-  Plus,
-  Settings,
-  Edit2,
-  Trash2,
-  Calendar,
-  DollarSign,
-  Send,
-  Sparkles,
-  Layers,
-  Clock,
-  CheckCircle2,
-  BookOpen,
-  GraduationCap,
-  CalendarCheck,
-  Hourglass,
-  Building2,
-  ExternalLink,
-  ShieldCheck,
-  LogOut,
-  ChevronRight,
-  ChevronDown,
-  AlertCircle,
-  AlertTriangle,
-  RefreshCw,
-  Phone,
-  Package,
-  History,
-  MessageSquare,
-  PauseCircle,
-  UserX,
-  BarChart3,
-  Info,
-  Globe,
-  Sun,
-  Moon,
-  MoreHorizontal,
-  SlidersHorizontal,
-  X,
-  Download,
-  Upload,
-  UserCheck,
-  ArrowUpDown,
-  ArrowUp,
-  ArrowDown,
-} from "lucide-react";
-import Link from "next/link";
+import { Calendar, Trash2, RefreshCw, PauseCircle, UserX, X, UserCheck } from "lucide-react";
 import { MonthlySummaryModal } from "@/features/tuition/components/MonthlySummaryModal";
 import { AppInfoModal } from "@/features/dashboard/components/AppInfoModal";
 import { SmartExcelImportModal } from "@/features/students/components/SmartExcelImportModal";
@@ -96,18 +45,17 @@ import { CreateBranchModal } from "@/features/dashboard/components/CreateBranchM
 import { exportStudentsToExcel } from "@/lib/exportExcel";
 import { useLanguage } from "@/lib/i18n";
 import { useTheme } from "@/lib/ThemeContext";
-import {
-  AppLanguage,
-  ClassRoom,
-  SchoolAdmin,
-  ReconciliationMode,
-  ZaloReminderMode,
-} from "@/lib/types";
 import { createLogger } from "@/lib/logger";
 import { IpBlockedScreen } from "@/features/dashboard/components/IpBlockedScreen";
 import { DashboardLoadingScreen } from "@/features/dashboard/components/DashboardLoadingScreen";
 import { AdminLoginScreen } from "@/features/dashboard/components/AdminLoginScreen";
 import { DashboardKpiCards } from "@/features/dashboard/components/DashboardKpiCards";
+import {
+  DashboardHeader,
+  DashboardSchoolBranch,
+} from "@/features/dashboard/components/DashboardHeader";
+import { DashboardFilterBar } from "@/features/dashboard/components/DashboardFilterBar";
+import { StudentTable } from "@/features/dashboard/components/StudentTable";
 
 const log = createLogger("ui/Dashboard");
 
@@ -150,7 +98,7 @@ export default function Dashboard() {
   } | null>(null);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Đồng bộ state khi mở modal hoặc nạp dữ liệu; sẽ chuyển sang pattern key-remount ở Giai đoạn 2.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Đồng bộ tháng mặc định phía client để tránh hydration mismatch SSR.
     setSelectedMonth(getCurrentMonthStr());
   }, []);
 
@@ -173,7 +121,6 @@ export default function Dashboard() {
   // Helper kiểm tra quyền hạn (Role-Based Access Control)
   const hasPerm = (permKey: string): boolean => {
     if (!adminUser) return false;
-    // Chủ cơ sở (is_owner = 1) hoặc có quyền wildcard "*" luôn có toàn quyền
     if (adminUser.is_owner === 1 || adminUser.permissions?.includes("*")) return true;
     return Boolean(adminUser.permissions?.includes(permKey));
   };
@@ -206,7 +153,6 @@ export default function Dashboard() {
   const [isMonthlyModalOpen, setIsMonthlyModalOpen] = useState(false);
   const [studentForMonthly, setStudentForMonthly] = useState<Student | null>(null);
 
-  // New Modals: Zalo reminder, Student detail, Change status, Status log
   const [isZaloModalOpen, setIsZaloModalOpen] = useState(false);
   const [studentForZalo, setStudentForZalo] = useState<Student | null>(null);
 
@@ -240,26 +186,8 @@ export default function Dashboard() {
   const [tuitionPackages, setTuitionPackages] = useState<TuitionPackage[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [schedulePresets, setSchedulePresets] = useState<SchedulePreset[]>([]);
-  const [currentSchool, setCurrentSchool] = useState<{
-    id: string;
-    name: string;
-    code: string;
-    address?: string;
-    phone?: string;
-    active_student_count?: number;
-  } | null>(null);
-  const [availableSchools, setAvailableSchools] = useState<
-    Array<{
-      id: string;
-      name: string;
-      code: string;
-      address?: string;
-      phone?: string;
-      active_student_count?: number;
-      teacher_count?: number;
-    }>
-  >([]);
-  const [isBranchDropdownOpen, setIsBranchDropdownOpen] = useState(false);
+  const [currentSchool, setCurrentSchool] = useState<DashboardSchoolBranch | null>(null);
+  const [availableSchools, setAvailableSchools] = useState<DashboardSchoolBranch[]>([]);
   const [isCreateBranchModalOpen, setIsCreateBranchModalOpen] = useState(false);
 
   // Settings
@@ -306,7 +234,7 @@ export default function Dashboard() {
     "all"
   );
 
-  // Sorting state (Giống Google Sheets: Hỗ trợ Sort theo Level, Tên, Trạng thái, Học phí, GV)
+  // Sorting state
   const [sortField, setSortField] = useState<
     "default" | "name" | "level" | "status" | "teacher" | "tuition"
   >("level");
@@ -316,7 +244,6 @@ export default function Dashboard() {
     if (sortField === field) {
       if (sortOrder === "asc") setSortOrder("desc");
       else {
-        // Toggle về default
         setSortField("default");
         setSortOrder("asc");
       }
@@ -326,36 +253,10 @@ export default function Dashboard() {
     }
   };
 
-  // Modern UI states: Active Row Action Menu & Quick Manage Dropdown
-  const [openRowActionStudent, setOpenRowActionStudent] = useState<Student | null>(null);
-  const [actionMenuPosition, setActionMenuPosition] = useState<{
-    top: number;
-    right: number;
-    openUpward: boolean;
-  } | null>(null);
-  const [isManagementMenuOpen, setIsManagementMenuOpen] = useState(false);
-  const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
-  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
-
-  // Close action menu on scroll or resize
-  useEffect(() => {
-    if (!openRowActionStudent) return;
-    const handleCloseMenu = () => {
-      setOpenRowActionStudent(null);
-      setActionMenuPosition(null);
-    };
-    window.addEventListener("scroll", handleCloseMenu, true);
-    window.addEventListener("resize", handleCloseMenu);
-    return () => {
-      window.removeEventListener("scroll", handleCloseMenu, true);
-      window.removeEventListener("resize", handleCloseMenu);
-    };
-  }, [openRowActionStudent]);
-
-  // Main Dashboard View Mode: "table" (Bảng danh sách) | "schedule_matrix" (Sơ đồ lớp học ma trận theo Thứ & Giờ)
+  // Main Dashboard View Mode
   const [mainViewMode, setMainViewMode] = useState<"table" | "schedule_matrix">("table");
 
-  // Bulk Selection States (Chọn hàng loạt)
+  // Bulk Selection States
   const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
   const [isBulkOperating, setIsBulkOperating] = useState(false);
   const [bulkConfirmModal, setBulkConfirmModal] = useState<{
@@ -401,7 +302,7 @@ export default function Dashboard() {
           setIsAuthenticated(true);
           setAdminUser(json.admin);
 
-          let initialSchool = {
+          let initialSchool: DashboardSchoolBranch = {
             id: json.admin.school_id,
             name: json.admin.school_name,
             code: json.admin.school_code,
@@ -412,7 +313,6 @@ export default function Dashboard() {
             const bJson = await bRes.json();
             if (bJson.success && Array.isArray(bJson.data) && bJson.data.length > 0) {
               setAvailableSchools(bJson.data);
-              // Chỉ sử dụng lastSchoolId nếu nó nằm trong danh sách chi nhánh được cấp phép của chính tài khoản này
               const lastSchoolId = localStorage.getItem("admin_last_school_id");
               if (lastSchoolId) {
                 const matched = bJson.data.find((s: DbRow) => s.id === lastSchoolId);
@@ -421,6 +321,8 @@ export default function Dashboard() {
                     id: matched.id,
                     name: matched.name,
                     code: matched.code,
+                    address: matched.address,
+                    phone: matched.phone,
                   };
                 }
               } else {
@@ -430,6 +332,8 @@ export default function Dashboard() {
                     id: matchedCurrent.id,
                     name: matchedCurrent.name,
                     code: matchedCurrent.code,
+                    address: matchedCurrent.address,
+                    phone: matchedCurrent.phone,
                   };
                 }
               }
@@ -452,7 +356,7 @@ export default function Dashboard() {
     initializePortal();
   }, []);
 
-  // Tự động làm mới quyền hạn: áp dụng ngay khi Chủ cơ sở đổi phân quyền mà nhân viên không cần đăng xuất
+  // Tự động làm mới quyền hạn định kỳ và khi tab được focus lại
   useEffect(() => {
     if (!isAuthenticated) return;
     let cancelled = false;
@@ -477,7 +381,6 @@ export default function Dashboard() {
             setSelectedPaymentFilter("all");
           }
         } else if (res.status === 401 || res.status === 403) {
-          // Tài khoản bị khóa / xóa / phiên hết hạn -> đăng xuất ngay
           localStorage.removeItem("admin_token");
           setIsAuthenticated(false);
           setAdminUser(null);
@@ -530,7 +433,7 @@ export default function Dashboard() {
         setIsAuthenticated(true);
         setAdminUser(data.admin);
 
-        let schoolObj = {
+        let schoolObj: DashboardSchoolBranch = {
           id: data.admin.school_id,
           name: data.admin.school_name,
           code: data.admin.school_code,
@@ -540,8 +443,6 @@ export default function Dashboard() {
           Authorization: `Bearer ${data.token}`,
         };
 
-        // Khi vừa đăng nhập thành công một tài khoản mới:
-        // Đặt mặc định phiên làm việc đúng cơ sở school_id được cấp của tài khoản đó
         if (typeof window !== "undefined") {
           localStorage.setItem("admin_last_school_id", data.admin.school_id);
         }
@@ -557,6 +458,8 @@ export default function Dashboard() {
                 id: matchedCurrent.id,
                 name: matchedCurrent.name,
                 code: matchedCurrent.code,
+                address: matchedCurrent.address,
+                phone: matchedCurrent.phone,
               };
             }
           }
@@ -575,8 +478,7 @@ export default function Dashboard() {
     }
   };
 
-  const handleSwitchBranch = (school: { id: string; name: string; code: string }) => {
-    setIsBranchDropdownOpen(false);
+  const handleSwitchBranch = (school: DashboardSchoolBranch) => {
     if (currentSchool?.id === school.id) return;
     setCurrentSchool(school);
     if (typeof window !== "undefined") {
@@ -585,13 +487,7 @@ export default function Dashboard() {
     showToast(`Đã chuyển sang chi nhánh "${school.name}" (${school.code})`, "success");
   };
 
-  const handleBranchCreated = (newBranch: {
-    id: string;
-    name: string;
-    code: string;
-    address?: string;
-    phone?: string;
-  }) => {
+  const handleBranchCreated = (newBranch: DashboardSchoolBranch) => {
     setAvailableSchools((prev) => {
       const exists = prev.some((s) => s.id === newBranch.id);
       if (exists) return prev;
@@ -624,6 +520,16 @@ export default function Dashboard() {
     showToast("Đã đăng xuất khỏi cổng Quản trị cơ sở", "success");
   };
 
+  // Helper lấy headers có kèm Authorization token & schoolId
+  const getAuthHeaders = (overrideSchoolId?: string): Record<string, string> => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
+    const headers: Record<string, string> = {};
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    const sid = overrideSchoolId || currentSchool?.id;
+    if (sid) headers["x-school-id"] = sid;
+    return headers;
+  };
+
   // Đổi ngôn ngữ giao diện & lưu vào cài đặt cơ sở
   const handleLanguageChange = (newL: AppLanguage) => {
     setLanguage(newL);
@@ -640,20 +546,13 @@ export default function Dashboard() {
       method: "POST",
       headers: { "Content-Type": "application/json", ...getAuthHeaders() },
       body: JSON.stringify({
+        school_id: currentSchool?.id || undefined,
         app_language: newL,
         month_format: newMonthFmt,
       }),
+    }).catch((err) => {
+      log.debug("Bỏ qua lỗi lưu ngôn ngữ Dashboard", { error: err });
     });
-  };
-
-  // Helper lấy headers có kèm Authorization token
-  const getAuthHeaders = (overrideSchoolId?: string): Record<string, string> => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
-    const headers: Record<string, string> = {};
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-    const sid = overrideSchoolId || currentSchool?.id;
-    if (sid) headers["x-school-id"] = sid;
-    return headers;
   };
 
   // Load Settings
@@ -717,7 +616,10 @@ export default function Dashboard() {
         setSepayPrefix(json.data.sepay_prefix || "HP");
         if (
           json.data.current_school &&
-          (!currentSchool || currentSchool.id !== json.data.current_school.id)
+          (!currentSchool ||
+            currentSchool.id !== json.data.current_school.id ||
+            currentSchool.address !== json.data.current_school.address ||
+            currentSchool.phone !== json.data.current_school.phone)
         ) {
           setCurrentSchool(json.data.current_school);
         }
@@ -761,7 +663,7 @@ export default function Dashboard() {
     }
   };
 
-  // Load Students for Selected Month (Hỗ trợ silent refresh giữ nguyên vị trí cuộn trang)
+  // Load Students for Selected Month
   const loadStudents = async (month: string, schoolId?: string, silent: boolean = false) => {
     try {
       if (!silent) setIsLoading(true);
@@ -781,7 +683,6 @@ export default function Dashboard() {
         setBaseTuition(json.data.base_tuition);
         setPeriodRevenue(json.data.period_revenue || null);
       } else if (!silent) {
-        // Chỉ thông báo khi không phải silent refresh và có thông báo lỗi cụ thể
         showToast(json.message || "Không thể tải danh sách học sinh", "error");
       }
     } catch {
@@ -795,7 +696,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (!isAuthenticated || !currentSchool?.id) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- Đồng bộ state khi mở modal hoặc nạp dữ liệu; sẽ chuyển sang pattern key-remount ở Giai đoạn 2.
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Xóa sạch state cơ sở cũ khi chưa đăng nhập hoặc chuyển chi nhánh.
       setStudents([]);
       setClasses([]);
       setTeachers([]);
@@ -811,7 +712,7 @@ export default function Dashboard() {
       return;
     }
     loadStudents(selectedMonth, currentSchool.id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component, chỉ gọi khi mở modal/mount; thêm vào deps sẽ gây gọi lại vô hạn. Sẽ chuyển sang useCallback ở Giai đoạn 2.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Các hàm tải sử dụng getAuthHeaders hiện hành theo bộ phụ thuộc trên.
   }, [isAuthenticated, currentSchool?.id, selectedMonth, isRangeMode, periodFrom, periodTo]);
 
   // Refresh all
@@ -873,7 +774,16 @@ export default function Dashboard() {
     }
   };
 
-  // Filtered & Sorted Students (Sort thông minh theo Level, Thứ tự cài đặt, Tên, Học phí...)
+  const handleOpenQuickAudit = (student: Student) => {
+    if (!hasPerm("tuition.audit")) {
+      showToast("Bạn không có quyền thu học phí / đối soát công nợ!", "error");
+      return;
+    }
+    setStudentForQuickAudit(student);
+    setIsQuickAuditModalOpen(true);
+  };
+
+  // Filtered & Sorted Students
   const filteredStudents = useMemo(() => {
     const list = students.filter((s) => {
       const matchSearch =
@@ -908,17 +818,14 @@ export default function Dashboard() {
       return list;
     }
 
-    // Tạo bản sao để sort
     return [...list].sort((a, b) => {
       let cmp = 0;
       if (sortField === "level") {
-        // Ưu tiên 1: level_sort_order do người dùng kéo thả sắp xếp trong Cài Đặt
         const orderA = a.level_sort_order ?? 999;
         const orderB = b.level_sort_order ?? 999;
         if (orderA !== orderB) {
           cmp = orderA - orderB;
         } else {
-          // Dự phòng so sánh tên level dạng text
           cmp = (a.level_name || "").localeCompare(b.level_name || "", "vi", {
             sensitivity: "base",
             numeric: true,
@@ -955,7 +862,6 @@ export default function Dashboard() {
     return filteredStudents.reduce((sum, s) => sum + (s.current_tuition || 0), 0);
   }, [filteredStudents]);
 
-  // Kỳ học phí hiển thị: theo tháng hoặc khoảng ngày tùy chỉnh
   const isRangeValid =
     isRangeMode && Boolean(periodFrom) && Boolean(periodTo) && periodFrom <= periodTo;
   const periodDisplayLabel = isRangeValid
@@ -969,12 +875,8 @@ export default function Dashboard() {
     return filteredStudents.filter((s) => Boolean(s.monthly_override)).length;
   }, [filteredStudents]);
 
-  // ⭐ VÍ GIỜ HỌC: Đếm học sinh cần xử lý (số dư âm hoặc chưa có ví giờ vì chưa đóng tháng)
   const totalPendingMakeups = useMemo(() => {
-    return students.filter((s) => {
-      const avail = Number(s.available_minutes ?? 0);
-      return avail < 0; // Số dư khả dụng âm = đã học/xếp bù quá số giờ được cấp
-    }).length;
+    return students.filter((s) => Number(s.available_minutes ?? 0) < 0).length;
   }, [students]);
 
   // Bulk Selection Helpers
@@ -985,11 +887,9 @@ export default function Dashboard() {
 
   const handleToggleSelectAll = () => {
     if (isAllFilteredSelected) {
-      // Bỏ chọn tất cả học sinh đang hiển thị
       const filteredIdSet = new Set(filteredStudents.map((s) => s.id));
       setSelectedStudentIds((prev) => prev.filter((id) => !filteredIdSet.has(id)));
     } else {
-      // Chọn tất cả học sinh đang hiển thị
       const allFilteredIds = filteredStudents.map((s) => s.id);
       setSelectedStudentIds((prev) => [...new Set([...prev, ...allFilteredIds])]);
     }
@@ -1011,7 +911,7 @@ export default function Dashboard() {
         body: JSON.stringify({
           action,
           student_ids: selectedStudentIds,
-          effective_date: new Date().toISOString().slice(0, 10),
+          effective_date: getTodayDateStr(),
         }),
       });
 
@@ -1031,17 +931,25 @@ export default function Dashboard() {
     }
   };
 
-  // 0. IP Blocked: Cơ sở bật IP Whitelist và IP hiện tại không được phép truy cập
+  const schoolCenterInfo = currentSchool
+    ? {
+        name: currentSchool.name,
+        address: currentSchool.address,
+        phone: currentSchool.phone,
+      }
+    : undefined;
+
+  // 0. IP Blocked
   if (ipStatus.checked && !ipStatus.allowed) {
     return <IpBlockedScreen clientIp={ipStatus.client_ip} schoolName={ipStatus.school_name} />;
   }
 
-  // 1. Màn hình chờ xác thực phiên quản trị
+  // 1. Loading auth
   if (isAuthenticated === null) {
     return <DashboardLoadingScreen />;
   }
 
-  // 2. Chưa đăng nhập: màn hình đăng nhập Quản trị cơ sở
+  // 2. Unauthenticated login screen
   if (!isAuthenticated) {
     return (
       <AdminLoginScreen
@@ -1057,584 +965,48 @@ export default function Dashboard() {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex flex-col font-sans">
-      {/* Top SaaS Header */}
-      <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 shadow-xs">
-        <div className="max-w-[1600px] mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2 sm:gap-4">
-          {/* Logo & School Badge */}
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 to-indigo-500 flex items-center justify-center text-white shadow-md shadow-indigo-600/25 shrink-0">
-              <BookOpen className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <h1 className="hidden sm:block text-base font-black text-slate-900 dark:text-white tracking-tight whitespace-nowrap">
-                  {t.school_portal}
-                </h1>
-                {currentSchool && (
-                  <div className="relative min-w-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsBranchDropdownOpen(!isBranchDropdownOpen);
-                        setIsManagementMenuOpen(false);
-                        setIsAccountMenuOpen(false);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-xs font-black bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/80 transition cursor-pointer shadow-2xs group max-w-[190px] sm:max-w-none"
-                      title="Bấm để chuyển đổi chi nhánh hoặc tạo thêm chi nhánh mới"
-                    >
-                      <Building2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                      <span className="max-w-[90px] sm:max-w-[170px] truncate">
-                        {currentSchool.name}
-                      </span>
-                      <span className="hidden sm:inline font-mono text-[10px] bg-indigo-200/60 dark:bg-indigo-900 px-1.5 py-0.2 rounded-md font-bold shrink-0">
-                        {currentSchool.code}
-                      </span>
-                      <ChevronDown
-                        className={`w-3 h-3 text-indigo-400 group-hover:text-indigo-600 transition-transform shrink-0 ${isBranchDropdownOpen ? "rotate-180" : ""}`}
-                      />
-                    </button>
-
-                    {/* Branch Switcher Dropdown Menu */}
-                    {isBranchDropdownOpen && (
-                      <div
-                        className="absolute left-0 top-full mt-2 w-72 sm:w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl z-50 p-2 space-y-1.5 animate-in fade-in zoom-in-95"
-                        onMouseLeave={() => setIsBranchDropdownOpen(false)}
-                      >
-                        <div className="px-3 py-1.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                          <span className="text-[11px] font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                            <Building2 className="w-3.5 h-3.5 text-indigo-500" />
-                            Mạng Lưới Chi Nhánh ({availableSchools.length || 1})
-                          </span>
-                          <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/80 px-2 py-0.5 rounded-md">
-                            Dùng chung tài khoản
-                          </span>
-                        </div>
-
-                        {/* List of branches */}
-                        <div className="max-h-60 overflow-y-auto space-y-1 pr-0.5">
-                          {(availableSchools.length > 0
-                            ? availableSchools
-                            : currentSchool
-                              ? [currentSchool]
-                              : []
-                          ).map((school) => {
-                            const isCurrent = currentSchool.id === school.id;
-                            return (
-                              <button
-                                key={school.id}
-                                type="button"
-                                onClick={() => handleSwitchBranch(school)}
-                                className={`w-full flex items-center justify-between p-2.5 rounded-xl text-left transition cursor-pointer ${
-                                  isCurrent
-                                    ? "bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800/80 text-indigo-900 dark:text-indigo-200 font-black shadow-2xs"
-                                    : "hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-700 dark:text-slate-300 font-semibold"
-                                }`}
-                              >
-                                <div className="space-y-0.5 min-w-0 pr-2">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="text-xs truncate">{school.name}</span>
-                                    <span className="text-[10px] font-mono px-1 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 font-bold shrink-0">
-                                      {school.code}
-                                    </span>
-                                  </div>
-                                  {school.address && (
-                                    <p className="text-[10px] text-slate-400 truncate">
-                                      {school.address}
-                                    </p>
-                                  )}
-                                </div>
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  {school.active_student_count !== undefined && (
-                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                                      {school.active_student_count} HS
-                                    </span>
-                                  )}
-                                  {isCurrent && (
-                                    <span className="w-4 h-4 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px]">
-                                      ✓
-                                    </span>
-                                  )}
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        {/* Create new branch button */}
-                        {(adminUser?.is_owner === 1 || hasPerm("settings.manage")) && (
-                          <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setIsBranchDropdownOpen(false);
-                                setIsCreateBranchModalOpen(true);
-                              }}
-                              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white text-xs font-bold shadow-md shadow-indigo-600/20 transition cursor-pointer active:scale-98"
-                            >
-                              <Plus className="w-4 h-4" />
-                              <span>+ Thêm Chi Nhánh / Cơ Sở Mới</span>
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-              <p className="hidden sm:block text-[11px] text-slate-500 dark:text-slate-400">
-                {t.app_subtitle}
-              </p>
-            </div>
-          </div>
-
-          {/* Action Bar */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Menu Quản Lý Nghiệp Vụ Tập Trung (Consolidated Management Menu) */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsManagementMenuOpen(!isManagementMenuOpen);
-                  setIsAccountMenuOpen(false);
-                  setIsBranchDropdownOpen(false);
-                }}
-                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition shadow-2xs shrink-0 cursor-pointer"
-                title={t.branch_operations}
-              >
-                <SlidersHorizontal className="w-4 h-4 text-indigo-500" />
-                <span className="hidden sm:inline">{t.branch_operations}</span>
-                {totalPendingMakeups > 0 && (
-                  <span className="w-4 h-4 rounded-full bg-amber-500 text-white text-[10px] font-black flex items-center justify-center animate-pulse ml-0.5">
-                    {totalPendingMakeups}
-                  </span>
-                )}
-                <ChevronRight
-                  className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isManagementMenuOpen ? "rotate-90" : ""}`}
-                />
-              </button>
-
-              {isManagementMenuOpen && (
-                <div
-                  className="absolute right-0 top-full mt-2 w-72 max-h-[calc(100vh-90px)] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl z-50 p-1.5 space-y-1 animate-in fade-in zoom-in-95"
-                  onMouseLeave={() => setIsManagementMenuOpen(false)}
-                >
-                  {/* Trợ lý AI - gom từ thanh công cụ vào menu nghiệp vụ */}
-                  <button
-                    onClick={() => {
-                      setIsManagementMenuOpen(false);
-                      setIsAiModalOpen(true);
-                    }}
-                    className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold rounded-xl text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950/40 transition text-left cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2">
-                      <Sparkles className="w-4 h-4 text-amber-500" />
-                      <span>Trợ Lý AI</span>
-                    </span>
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300">
-                      Hỏi đáp
-                    </span>
-                  </button>
-
-                  <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-
-                  {/* Quản lý Nhân sự: Giáo viên, Nhân viên & Phân quyền */}
-                  {(hasPerm("staff.manage") || hasPerm("teachers.manage")) && (
-                    <button
-                      onClick={() => {
-                        setIsManagementMenuOpen(false);
-                        setStaffModalInitialTab("teachers");
-                        setIsStaffModalOpen(true);
-                      }}
-                      className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold rounded-xl text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition text-left cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2">
-                        <ShieldCheck className="w-4 h-4 text-indigo-600" />
-                        <span>Tài Khoản & Phân Quyền</span>
-                      </span>
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">
-                        Nhân sự
-                      </span>
-                    </button>
-                  )}
-
-                  {/* Quản lý Lớp học & Sĩ số */}
-                  {hasPerm("classes.manage") && (
-                    <button
-                      onClick={() => {
-                        setIsManagementMenuOpen(false);
-                        setIsClassModalOpen(true);
-                      }}
-                      className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition text-left cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Layers className="w-4 h-4 text-emerald-600" />
-                        <span>Quản Lý Lớp Học</span>
-                      </span>
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-                        {classes.length} lớp
-                      </span>
-                    </button>
-                  )}
-
-                  {/* Điểm danh & Sổ bài học (Cả Admin hoặc Giáo viên đều điểm danh được) */}
-                  {(hasPerm("attendance.manage") || hasPerm("makeups.manage")) && (
-                    <button
-                      onClick={() => {
-                        setIsManagementMenuOpen(false);
-                        setIsDailyAttendanceModalOpen(true);
-                      }}
-                      className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold rounded-xl text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition text-left cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                        <span>Điểm Danh & Sổ Bài Học</span>
-                      </span>
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                        Hôm nay
-                      </span>
-                    </button>
-                  )}
-
-                  {hasPerm("makeups.manage") && (
-                    <button
-                      onClick={() => {
-                        setIsManagementMenuOpen(false);
-                        setSelectedStudentForMakeup(undefined);
-                        setIsMakeupModalOpen(true);
-                      }}
-                      className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition text-left cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2">
-                        <CalendarCheck className="w-4 h-4 text-amber-600" />
-                        <span>Báo Nghỉ & Quỹ Giờ Bù</span>
-                      </span>
-                      {totalPendingMakeups > 0 && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-                          {totalPendingMakeups} ca chờ
-                        </span>
-                      )}
-                    </button>
-                  )}
-
-                  {hasPerm("students.status") && (
-                    <button
-                      onClick={() => {
-                        setIsManagementMenuOpen(false);
-                        setIsStatusLogModalOpen(true);
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition text-left cursor-pointer"
-                    >
-                      <History className="w-4 h-4 text-indigo-600" />
-                      <span>{t.status_log}</span>
-                    </button>
-                  )}
-
-                  {hasPerm("revenue.reports") && (
-                    <button
-                      onClick={() => {
-                        setIsManagementMenuOpen(false);
-                        setIsMonthlySummaryModalOpen(true);
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition text-left cursor-pointer"
-                    >
-                      <BarChart3 className="w-4 h-4 text-emerald-600" />
-                      <span>{t.monthly_summary}</span>
-                    </button>
-                  )}
-
-                  {(hasPerm("tuition.remind") || hasPerm("tuition.view")) && (
-                    <button
-                      onClick={() => {
-                        setIsManagementMenuOpen(false);
-                        setIsTuitionQueueModalOpen(true);
-                      }}
-                      className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold rounded-xl text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition text-left cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2">
-                        <MessageSquare className="w-4 h-4 text-blue-600" />
-                        <span>Hàng Đợi Nhắc Học Phí</span>
-                      </span>
-                      {students.filter((s) => s.payment_status === "unpaid").length > 0 && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300">
-                          {students.filter((s) => s.payment_status === "unpaid").length}
-                        </span>
-                      )}
-                    </button>
-                  )}
-
-                  {hasPerm("students.excel") && (
-                    <>
-                      <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-
-                      {/* Smart Excel Import */}
-                      <button
-                        onClick={() => {
-                          setIsManagementMenuOpen(false);
-                          setIsExcelImportModalOpen(true);
-                        }}
-                        className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition text-left cursor-pointer"
-                      >
-                        <Upload className="w-4 h-4 text-emerald-600" />
-                        <span>{t.excel_import_btn}</span>
-                      </button>
-
-                      {/* Export Excel */}
-                      <button
-                        onClick={() => {
-                          setIsManagementMenuOpen(false);
-                          exportStudentsToExcel(
-                            filteredStudents,
-                            selectedMonth,
-                            currentSchool?.name || "TrungTam"
-                          );
-                          showToast("Đã xuất file Excel học viên thành công!", "success");
-                        }}
-                        className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl text-indigo-700 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition text-left cursor-pointer"
-                      >
-                        <Download className="w-4 h-4 text-indigo-600" />
-                        <span>{t.excel_export_btn}</span>
-                      </button>
-                    </>
-                  )}
-
-                  <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-
-                  {hasPerm("settings.manage") && (
-                    <button
-                      onClick={() => {
-                        setIsManagementMenuOpen(false);
-                        setIsSettingsOpen(true);
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition text-left cursor-pointer"
-                    >
-                      <Settings className="w-4 h-4 text-slate-500" />
-                      <span>{t.settings}</span>
-                    </button>
-                  )}
-
-                  <button
-                    onClick={() => {
-                      setIsManagementMenuOpen(false);
-                      setIsAppInfoModalOpen(true);
-                    }}
-                    className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition text-left cursor-pointer"
-                  >
-                    <Info className="w-4 h-4 text-indigo-600" />
-                    <span>{t.app_info_feedback}</span>
-                  </button>
-
-                  {/* Cổng truy cập nhanh: gom Cổng GV & Cổng PH vào cùng một nhánh */}
-                  <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-                  <div className="px-3 pt-1 pb-0.5 text-[9.5px] font-black uppercase tracking-wider text-slate-400">
-                    Cổng truy cập nhanh
-                  </div>
-                  <Link
-                    href="/giao-vien"
-                    onClick={() => setIsManagementMenuOpen(false)}
-                    className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 hover:text-indigo-700 dark:hover:text-indigo-300 transition text-left cursor-pointer"
-                  >
-                    <GraduationCap className="w-4 h-4 text-indigo-600" />
-                    <span>{t.teacher_portal}</span>
-                    <ExternalLink className="w-3 h-3 ml-auto text-slate-400" />
-                  </Link>
-                  <Link
-                    href="/"
-                    onClick={() => setIsManagementMenuOpen(false)}
-                    className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:text-emerald-700 dark:hover:text-emerald-300 transition text-left cursor-pointer"
-                  >
-                    <Users className="w-4 h-4 text-emerald-600" />
-                    <span>{t.parent_portal}</span>
-                    <ExternalLink className="w-3 h-3 ml-auto text-slate-400" />
-                  </Link>
-                </div>
-              )}
-            </div>
-
-            {/* Add Student Primary Action */}
-            {hasPerm("students.create") && (
-              <button
-                onClick={() => {
-                  setStudentToEdit(null);
-                  setIsStudentModalOpen(true);
-                }}
-                className="flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 text-xs font-black rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white shadow-md shadow-indigo-600/25 transition shrink-0 cursor-pointer"
-                title={t.add_student}
-              >
-                <Plus className="w-4 h-4 stroke-[3]" />
-                <span className="hidden sm:inline">{t.add_student}</span>
-              </button>
-            )}
-
-            {/* Menu Tài Khoản & Tùy Chọn: gom thông tin, giao diện, ngôn ngữ, đăng xuất */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsAccountMenuOpen(!isAccountMenuOpen);
-                  setIsManagementMenuOpen(false);
-                  setIsBranchDropdownOpen(false);
-                }}
-                className="flex items-center gap-1.5 sm:gap-2 pl-1.5 pr-1.5 sm:pr-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 transition shadow-2xs shrink-0 cursor-pointer"
-                title={`Tài khoản & tùy chọn • ${
-                  adminUser
-                    ? `${adminUser.full_name || adminUser.username} (${adminUser.username})`
-                    : "Quản trị viên"
-                }`}
-              >
-                <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-indigo-600 to-indigo-500 text-white flex items-center justify-center font-black text-[11px] shadow-2xs shrink-0">
-                  {(adminUser?.full_name || adminUser?.username || "Q")
-                    .trim()
-                    .charAt(0)
-                    .toUpperCase()}
-                </div>
-                <div className="hidden sm:flex flex-col text-left leading-tight max-w-[120px]">
-                  <span className="font-extrabold text-slate-800 dark:text-slate-100 text-[11px] truncate">
-                    {adminUser?.full_name || adminUser?.username || "Quản trị viên"}
-                  </span>
-                  <span
-                    className={`text-[9.5px] font-bold truncate ${
-                      adminUser?.is_owner === 1
-                        ? "text-amber-600 dark:text-amber-400"
-                        : "text-indigo-600 dark:text-indigo-400"
-                    }`}
-                  >
-                    {adminUser?.is_owner === 1
-                      ? "👑 Chủ Cơ Sở"
-                      : adminUser?.role_name || "Nhân viên"}
-                  </span>
-                </div>
-                <ChevronDown
-                  className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
-                    isAccountMenuOpen ? "rotate-180" : ""
-                  }`}
-                />
-              </button>
-
-              {isAccountMenuOpen && (
-                <div
-                  className="absolute right-0 top-full mt-2 w-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl z-50 overflow-hidden animate-in fade-in zoom-in-95"
-                  onMouseLeave={() => setIsAccountMenuOpen(false)}
-                >
-                  {/* Thông tin tài khoản */}
-                  <div className="px-3 py-3 bg-slate-50/80 dark:bg-slate-950/40 border-b border-slate-100 dark:border-slate-800">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-indigo-500 text-white flex items-center justify-center font-black text-sm shadow-sm shrink-0">
-                        {(adminUser?.full_name || adminUser?.username || "Q")
-                          .trim()
-                          .charAt(0)
-                          .toUpperCase()}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="font-black text-xs text-slate-900 dark:text-white truncate">
-                          {adminUser?.full_name || adminUser?.username || "Quản trị viên"}
-                        </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                          @{adminUser?.username || "admin"} ·{" "}
-                          <span
-                            className={
-                              adminUser?.is_owner === 1
-                                ? "text-amber-600 dark:text-amber-400 font-bold"
-                                : "text-indigo-600 dark:text-indigo-400 font-bold"
-                            }
-                          >
-                            {adminUser?.is_owner === 1
-                              ? "Chủ Cơ Sở (Toàn quyền)"
-                              : adminUser?.role_name || "Nhân viên"}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Chuyển giao diện Sáng / Tối */}
-                  <div className="px-3 py-2.5 border-b border-slate-100 dark:border-slate-800">
-                    <div className="text-[9.5px] font-black uppercase tracking-wider text-slate-400 mb-1.5 flex items-center gap-1">
-                      <Sun className="w-3 h-3" />
-                      Giao diện
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (theme === "dark") toggleTheme();
-                        }}
-                        className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg border text-[10.5px] font-bold transition cursor-pointer ${
-                          theme === "light"
-                            ? "bg-indigo-50 dark:bg-indigo-950/50 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300"
-                            : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700"
-                        }`}
-                      >
-                        <Sun className="w-3.5 h-3.5" />
-                        Sáng
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (theme === "light") toggleTheme();
-                        }}
-                        className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg border text-[10.5px] font-bold transition cursor-pointer ${
-                          theme === "dark"
-                            ? "bg-indigo-50 dark:bg-indigo-950/50 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300"
-                            : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700"
-                        }`}
-                      >
-                        <Moon className="w-3.5 h-3.5" />
-                        Tối
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Chọn ngôn ngữ giao diện */}
-                  <div className="px-3 py-2.5 border-b border-slate-100 dark:border-slate-800">
-                    <div className="text-[9.5px] font-black uppercase tracking-wider text-slate-400 mb-1.5 flex items-center gap-1">
-                      <Globe className="w-3 h-3" />
-                      Ngôn ngữ
-                    </div>
-                    <div className="grid grid-cols-4 gap-1">
-                      {[
-                        { code: "vi" as AppLanguage, flag: "🇻🇳", label: "VI" },
-                        { code: "en" as AppLanguage, flag: "🇬🇧", label: "EN" },
-                        { code: "zh" as AppLanguage, flag: "🇨🇳", label: "ZH" },
-                        { code: "ja" as AppLanguage, flag: "🇯🇵", label: "JA" },
-                      ].map((lang) => (
-                        <button
-                          key={lang.code}
-                          type="button"
-                          onClick={() => handleLanguageChange(lang.code)}
-                          className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-lg border text-[9.5px] font-bold transition cursor-pointer ${
-                            language === lang.code
-                              ? "bg-indigo-50 dark:bg-indigo-950/50 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300"
-                              : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700"
-                          }`}
-                          title={`Chuyển sang ${lang.label}`}
-                        >
-                          <span className="text-sm leading-none">{lang.flag}</span>
-                          <span>{lang.label}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Đăng xuất */}
-                  <div className="p-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsAccountMenuOpen(false);
-                        handleAdminLogout();
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-2 text-xs font-bold rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition text-left cursor-pointer"
-                    >
-                      <LogOut className="w-4 h-4" />
-                      <span>{t.logout}</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </header>
+      <DashboardHeader
+        t={t}
+        language={language}
+        onLanguageChange={handleLanguageChange}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        adminUser={adminUser}
+        hasPerm={hasPerm}
+        currentSchool={currentSchool}
+        availableSchools={availableSchools}
+        onSwitchBranch={handleSwitchBranch}
+        onOpenCreateBranch={() => setIsCreateBranchModalOpen(true)}
+        totalPendingMakeups={totalPendingMakeups}
+        classesCount={classes.length}
+        unpaidCount={students.filter((s) => s.payment_status === "unpaid").length}
+        onOpenAiAssistant={() => setIsAiModalOpen(true)}
+        onOpenStaffModal={() => {
+          setStaffModalInitialTab("teachers");
+          setIsStaffModalOpen(true);
+        }}
+        onOpenClassModal={() => setIsClassModalOpen(true)}
+        onOpenDailyAttendanceModal={() => setIsDailyAttendanceModalOpen(true)}
+        onOpenMakeupModal={() => {
+          setSelectedStudentForMakeup(undefined);
+          setIsMakeupModalOpen(true);
+        }}
+        onOpenStatusLogModal={() => setIsStatusLogModalOpen(true)}
+        onOpenMonthlySummaryModal={() => setIsMonthlySummaryModalOpen(true)}
+        onOpenTuitionQueueModal={() => setIsTuitionQueueModalOpen(true)}
+        onOpenExcelImportModal={() => setIsExcelImportModalOpen(true)}
+        onExportExcel={() => {
+          exportStudentsToExcel(filteredStudents, selectedMonth, currentSchool?.name || "TrungTam");
+          showToast("Đã xuất file Excel học viên thành công!", "success");
+        }}
+        onOpenSettingsModal={() => setIsSettingsOpen(true)}
+        onOpenAppInfoModal={() => setIsAppInfoModalOpen(true)}
+        onOpenAddStudentModal={() => {
+          setStudentToEdit(null);
+          setIsStudentModalOpen(true);
+        }}
+        onLogout={handleAdminLogout}
+      />
 
       {/* Main Workspace Container */}
       <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
@@ -1760,6 +1132,7 @@ export default function Dashboard() {
               )}
             </div>
           </div>
+
           <DashboardKpiCards
             t={t}
             isRangeValid={isRangeValid}
@@ -1776,1158 +1149,87 @@ export default function Dashboard() {
           />
         </div>
 
-        {/* Filter and Search Bar: Modern Executive Toolbar */}
-        <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-3">
-          {/* Top Switcher: Bảng Danh Sách vs Sơ Đồ Lớp Học với viên thuốc trượt mềm mại */}
-          <div className="pb-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 flex-wrap">
-            <div className="relative p-1 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center text-xs font-bold w-full sm:w-[480px] overflow-hidden select-none">
-              {/* Sliding Pill Background Indicator */}
-              <div
-                className="absolute top-1 bottom-1 rounded-xl bg-indigo-600 shadow-sm transition-all duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)] pointer-events-none"
-                style={{
-                  left: mainViewMode === "table" ? "4px" : "calc(50% + 2px)",
-                  width: "calc(50% - 6px)",
-                }}
-              />
+        <DashboardFilterBar
+          t={t}
+          mainViewMode={mainViewMode}
+          onMainViewModeChange={setMainViewMode}
+          canConsultSchedule={hasPerm("schedule.consult")}
+          onOpenAvailabilityModal={() => setIsAvailabilityModalOpen(true)}
+          canViewTuition={canViewTuition}
+          students={students}
+          selectedStatusFilter={selectedStatusFilter}
+          onStatusFilterChange={setSelectedStatusFilter}
+          selectedPaymentFilter={selectedPaymentFilter}
+          onPaymentFilterChange={setSelectedPaymentFilter}
+          searchQuery={searchQuery}
+          onSearchQueryChange={setSearchQuery}
+          selectedSubjectFilter={selectedSubjectFilter}
+          onSubjectFilterChange={setSelectedSubjectFilter}
+          selectedClassFilter={selectedClassFilter}
+          onClassFilterChange={setSelectedClassFilter}
+          selectedTeacherFilter={selectedTeacherFilter}
+          onTeacherFilterChange={setSelectedTeacherFilter}
+          selectedLevelFilter={selectedLevelFilter}
+          onLevelFilterChange={setSelectedLevelFilter}
+          selectedSlotFilter={selectedSlotFilter}
+          onSlotFilterChange={setSelectedSlotFilter}
+          subjects={subjects}
+          classes={classes}
+          teachers={teachers}
+          levels={levels}
+          timeSlots={timeSlots}
+        />
 
-              <button
-                type="button"
-                onClick={() => setMainViewMode("table")}
-                className={`relative z-10 flex-1 px-4 py-2 rounded-xl transition-colors duration-200 flex items-center justify-center gap-2 cursor-pointer ${
-                  mainViewMode === "table"
-                    ? "text-white font-black"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
-                }`}
-              >
-                <Users className="w-4 h-4" />
-                <span>📋 Bảng Danh Sách Học Sinh</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setMainViewMode("schedule_matrix")}
-                className={`relative z-10 flex-1 px-4 py-2 rounded-xl transition-colors duration-200 flex items-center justify-center gap-2 cursor-pointer ${
-                  mainViewMode === "schedule_matrix"
-                    ? "text-white font-black"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
-                }`}
-              >
-                <CalendarCheck className="w-4 h-4" />
-                <span>📅 Sơ Đồ Lớp Học (Theo Thầy Cô & Giờ)</span>
-              </button>
-            </div>
-
-            {mainViewMode === "schedule_matrix" && (
-              <div className="flex items-center gap-2 flex-wrap">
-                {hasPerm("schedule.consult") && (
-                  <button
-                    type="button"
-                    onClick={() => setIsAvailabilityModalOpen(true)}
-                    className="text-xs font-bold px-3 py-1.5 rounded-xl border border-amber-200 dark:border-amber-800/80 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 text-amber-900 dark:text-amber-300 flex items-center gap-1.5 transition cursor-pointer active:scale-95 shadow-2xs"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                    <span>⚡ Tư Vấn Ca Trống</span>
-                  </button>
-                )}
-                <span className="text-xs font-medium text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 px-3 py-1.5 rounded-xl border border-slate-200/80 dark:border-slate-700/80 hidden sm:inline-flex items-center gap-1.5">
-                  <CalendarCheck className="w-3.5 h-3.5 text-indigo-500" />
-                  <span>Lưới 7 ngày toàn tuần đồng bộ, nhấn vào ô trống để thêm nhanh</span>
-                </span>
-              </div>
-            )}
-          </div>
-
-          {mainViewMode === "table" && (
-            <div className="flex flex-col lg:flex-row items-center justify-between gap-3">
-              {/* Quick Status Filter Pills */}
-              <div className="flex items-center gap-1.5 overflow-x-auto w-full lg:w-auto pb-1 lg:pb-0 text-xs font-bold scrollbar-none">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedStatusFilter("all");
-                    setSelectedPaymentFilter("all");
-                  }}
-                  className={`px-3 py-1.5 rounded-xl transition whitespace-nowrap ${
-                    selectedStatusFilter === "all" && selectedPaymentFilter === "all"
-                      ? "bg-indigo-600 text-white shadow-xs"
-                      : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300"
-                  }`}
-                >
-                  {t.all_tab} ({students.length})
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedStatusFilter("studying");
-                    setSelectedPaymentFilter("all");
-                  }}
-                  className={`px-3 py-1.5 rounded-xl transition whitespace-nowrap flex items-center gap-1.5 ${
-                    selectedStatusFilter === "studying" && selectedPaymentFilter === "all"
-                      ? "bg-emerald-600 text-white shadow-xs"
-                      : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300"
-                  }`}
-                >
-                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                  <span>
-                    {t.enrolled_tab} (
-                    {students.filter((s) => (s.status || "studying") === "studying").length})
-                  </span>
-                </button>
-
-                {canViewTuition && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedPaymentFilter("unpaid");
-                        setSelectedStatusFilter("all");
-                      }}
-                      className={`px-3 py-1.5 rounded-xl transition whitespace-nowrap flex items-center gap-1.5 ${
-                        selectedPaymentFilter === "unpaid"
-                          ? "bg-rose-600 text-white shadow-xs"
-                          : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300"
-                      }`}
-                    >
-                      <AlertCircle className="w-3.5 h-3.5 text-rose-500" />
-                      <span>
-                        {t.unpaid_tab} (
-                        {students.filter((s) => s.payment_status === "unpaid").length})
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedPaymentFilter("paid");
-                        setSelectedStatusFilter("all");
-                      }}
-                      className={`px-3 py-1.5 rounded-xl transition whitespace-nowrap flex items-center gap-1.5 ${
-                        selectedPaymentFilter === "paid"
-                          ? "bg-indigo-600 text-white shadow-xs"
-                          : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300"
-                      }`}
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                      <span>
-                        {t.paid_tab} ({students.filter((s) => s.payment_status === "paid").length})
-                      </span>
-                    </button>
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedStatusFilter("reserved");
-                    setSelectedPaymentFilter("all");
-                  }}
-                  className={`px-3 py-1.5 rounded-xl transition whitespace-nowrap flex items-center gap-1.5 ${
-                    selectedStatusFilter === "reserved"
-                      ? "bg-amber-600 text-white shadow-xs"
-                      : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300"
-                  }`}
-                >
-                  <PauseCircle className="w-3.5 h-3.5 text-amber-500" />
-                  <span>
-                    {t.reserved_tab} ({students.filter((s) => s.status === "reserved").length})
-                  </span>
-                </button>
-              </div>
-
-              {/* Right Side: Search & Advanced Filters Toggle */}
-              <div className="flex items-center gap-2 w-full lg:w-auto">
-                <div className="relative flex-1 lg:w-72">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" />
-                  <input
-                    type="text"
-                    placeholder={t.search_input_placeholder}
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full pl-9 pr-8 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none transition"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery("")}
-                      className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
-                  className={`px-3 py-2 text-xs font-bold rounded-xl border transition flex items-center gap-1.5 shrink-0 ${
-                    showAdvancedFilters ||
-                    selectedTeacherFilter !== "all" ||
-                    selectedLevelFilter !== "all" ||
-                    selectedSlotFilter !== "all"
-                      ? "bg-indigo-50 border-indigo-200 text-indigo-700 dark:bg-indigo-950/60 dark:border-indigo-800 dark:text-indigo-300"
-                      : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50"
-                  }`}
-                >
-                  <Filter className="w-3.5 h-3.5" />
-                  <span>{t.advanced_filter}</span>
-                  {(selectedTeacherFilter !== "all" ||
-                    selectedLevelFilter !== "all" ||
-                    selectedSlotFilter !== "all") && (
-                    <span className="w-2 h-2 rounded-full bg-indigo-600" />
-                  )}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Advanced Filters Expandable Drawer */}
-          {mainViewMode === "table" && showAdvancedFilters && (
-            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-4 gap-2.5 animate-in fade-in duration-150">
-              {/* Filter by Subject */}
-              <div>
-                <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
-                  {t.filter_subject}
-                </label>
-                <select
-                  value={selectedSubjectFilter}
-                  onChange={(e) => setSelectedSubjectFilter(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 outline-none"
-                >
-                  <option value="all">{t.filter_all_subjects}</option>
-                  {subjects.map((sub) => (
-                    <option key={sub.id} value={sub.id}>
-                      {sub.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Filter by Class */}
-              <div>
-                <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
-                  Lớp học
-                </label>
-                <select
-                  value={selectedClassFilter}
-                  onChange={(e) => setSelectedClassFilter(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 outline-none"
-                >
-                  <option value="all">-- Tất cả lớp ({classes.length}) --</option>
-                  {classes.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} {c.room ? `(${c.room})` : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Filter by Teacher */}
-              <div>
-                <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
-                  {t.filter_teacher}
-                </label>
-                <select
-                  value={selectedTeacherFilter}
-                  onChange={(e) => setSelectedTeacherFilter(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 outline-none"
-                >
-                  <option value="all">-- {t.filter_all_teachers} --</option>
-                  {teachers.map((tc) => (
-                    <option key={tc.id} value={tc.id}>
-                      {tc.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Filter by Level */}
-              <div>
-                <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
-                  {t.filter_level}
-                </label>
-                <select
-                  value={selectedLevelFilter}
-                  onChange={(e) => setSelectedLevelFilter(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 outline-none"
-                >
-                  <option value="all">-- {t.filter_all_levels} --</option>
-                  {levels.map((lvl) => (
-                    <option key={lvl.id} value={lvl.id}>
-                      {lvl.level_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Filter by Slot */}
-              <div>
-                <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
-                  {t.filter_slot}
-                </label>
-                <select
-                  value={selectedSlotFilter}
-                  onChange={(e) => setSelectedSlotFilter(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 outline-none"
-                >
-                  <option value="all">-- {t.filter_all_slots} --</option>
-                  {timeSlots.map((slot) => (
-                    <option key={slot.id} value={slot.id}>
-                      {formatTimeSlotLabel(slot)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Student Table Listing */}
+        {/* Chế độ 1: Bảng danh sách học sinh */}
         {mainViewMode === "table" && (
-          <div
-            key="table_view"
-            className="animate-in fade-in duration-200 ease-out bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-sm relative"
-          >
-            <div className="overflow-x-auto overflow-y-visible pb-6">
-              <table className="w-full min-w-[1240px] text-left border-collapse">
-                <thead>
-                  <tr className="bg-slate-50/80 dark:bg-slate-800/60 border-b border-slate-200/80 dark:border-slate-800 text-[11px] font-black uppercase tracking-wider text-slate-400">
-                    {/* Select All Checkbox Column */}
-                    <th className="py-3 px-3 sm:px-4 w-12 text-center">
-                      <input
-                        type="checkbox"
-                        checked={isAllFilteredSelected}
-                        onChange={handleToggleSelectAll}
-                        className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                        title={
-                          isAllFilteredSelected
-                            ? "Bỏ chọn tất cả"
-                            : "Chọn tất cả học sinh đang hiển thị"
-                        }
-                      />
-                    </th>
-                    <th className="py-3 px-3 min-w-[240px]">
-                      <button
-                        type="button"
-                        onClick={() => handleHeaderSort("name")}
-                        className="inline-flex items-center gap-1.5 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer font-black transition"
-                        title="Sắp xếp theo Tên học sinh"
-                      >
-                        <span>{t.col_student}</span>
-                        {sortField === "name" ? (
-                          sortOrder === "asc" ? (
-                            <ArrowUp className="w-3 h-3 text-indigo-600" />
-                          ) : (
-                            <ArrowDown className="w-3 h-3 text-indigo-600" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="w-2.5 h-2.5 opacity-40 hover:opacity-100" />
-                        )}
-                      </button>
-                    </th>
-
-                    <th className="py-3 px-3 min-w-[110px] whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => handleHeaderSort("status")}
-                        className="inline-flex items-center gap-1.5 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer font-black transition"
-                        title="Sắp xếp theo Trạng thái học sinh"
-                      >
-                        <span>{t.col_status}</span>
-                        {sortField === "status" ? (
-                          sortOrder === "asc" ? (
-                            <ArrowUp className="w-3 h-3 text-indigo-600" />
-                          ) : (
-                            <ArrowDown className="w-3 h-3 text-indigo-600" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="w-2.5 h-2.5 opacity-40 hover:opacity-100" />
-                        )}
-                      </button>
-                    </th>
-
-                    {/* Class Column */}
-                    <th className="py-3 px-3 hidden lg:table-cell min-w-[180px]">
-                      <button
-                        type="button"
-                        onClick={() => handleHeaderSort("teacher")}
-                        className="inline-flex items-center gap-1.5 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer font-black transition"
-                        title="Sắp xếp theo Lớp học & Giáo viên phụ trách"
-                      >
-                        <span>Lớp học</span>
-                        {sortField === "teacher" ? (
-                          sortOrder === "asc" ? (
-                            <ArrowUp className="w-3 h-3 text-indigo-600" />
-                          ) : (
-                            <ArrowDown className="w-3 h-3 text-indigo-600" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="w-2.5 h-2.5 opacity-40 hover:opacity-100" />
-                        )}
-                      </button>
-                    </th>
-
-                    <th className="py-3 px-3 hidden xl:table-cell min-w-[120px] whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => handleHeaderSort("level")}
-                        className="inline-flex items-center gap-1.5 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer font-black transition group"
-                        title="Sắp xếp theo Thứ Tự Cài Đặt Level (Grade 1 trước Grade 7...)"
-                      >
-                        <span
-                          className={
-                            sortField === "level"
-                              ? "text-indigo-600 dark:text-indigo-400 font-extrabold"
-                              : ""
-                          }
-                        >
-                          {t.col_level_surcharge}
-                        </span>
-                        {sortField === "level" ? (
-                          sortOrder === "asc" ? (
-                            <ArrowUp className="w-3 h-3 text-indigo-600" />
-                          ) : (
-                            <ArrowDown className="w-3 h-3 text-indigo-600" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="w-2.5 h-2.5 opacity-40 group-hover:opacity-100" />
-                        )}
-                      </button>
-                    </th>
-
-                    <th className="py-3 px-3 min-w-[190px] max-w-[260px]">
-                      {t.col_package_schedule}
-                    </th>
-                    <th className="py-3 px-3 text-center hidden xl:table-cell min-w-[100px] whitespace-nowrap">
-                      {t.col_discount}
-                    </th>
-
-                    <th className="py-3 px-3 min-w-[175px]">
-                      <button
-                        type="button"
-                        onClick={() => handleHeaderSort("tuition")}
-                        className="inline-flex items-center gap-1.5 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer font-black transition"
-                        title="Sắp xếp theo Mức học phí"
-                      >
-                        <span title={isRangeValid ? periodDisplayLabel : undefined}>
-                          {t.col_tuition}{" "}
-                          {isRangeValid
-                            ? `KỲ ${periodShortLabel}`
-                            : formatMonthDisplay(selectedMonth, monthFormat)}
-                        </span>
-                        {sortField === "tuition" ? (
-                          sortOrder === "asc" ? (
-                            <ArrowUp className="w-3 h-3 text-indigo-600" />
-                          ) : (
-                            <ArrowDown className="w-3 h-3 text-indigo-600" />
-                          )
-                        ) : (
-                          <ArrowUpDown className="w-2.5 h-2.5 opacity-40 hover:opacity-100" />
-                        )}
-                      </button>
-                    </th>
-
-                    <th className="py-3 px-3 text-center hidden md:table-cell min-w-[145px] whitespace-nowrap">
-                      {t.col_reconciliation}
-                    </th>
-                    <th className="py-3 px-3 text-center w-16 whitespace-nowrap">
-                      {t.col_actions}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-sm">
-                  {isLoading ? (
-                    <tr>
-                      <td colSpan={10} className="text-center py-14 text-slate-400">
-                        <div className="flex flex-col items-center justify-center gap-2">
-                          <div className="w-6 h-6 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
-                          <span className="font-semibold text-xs">{t.loading_students}</span>
-                        </div>
-                      </td>
-                    </tr>
-                  ) : filteredStudents.length === 0 ? (
-                    <tr>
-                      <td colSpan={10} className="text-center py-14 text-slate-400">
-                        <div className="flex flex-col items-center justify-center gap-2 max-w-sm mx-auto">
-                          <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 mb-1">
-                            <Users className="w-6 h-6" />
-                          </div>
-                          <span className="font-bold text-sm text-slate-700 dark:text-slate-300">
-                            {t.no_students_found}
-                          </span>
-                          <p className="text-xs text-slate-400 leading-relaxed">
-                            {t.no_students_hint}
-                          </p>
-                        </div>
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredStudents.map((student) => {
-                      const isCustom = Boolean(student.monthly_override);
-                      const _isByHours = student.duration_mode === "by_hours";
-                      const presetLabel = detectStudentPresetName(student, schedulePresets);
-                      const initialChar = student.name
-                        ? student.name.trim().charAt(0).toUpperCase()
-                        : "H";
-                      const isSelected = selectedStudentIds.includes(student.id);
-
-                      return (
-                        <tr
-                          key={student.id}
-                          onClick={(e) => {
-                            // Bấm vào hàng để mở hồ sơ chi tiết; bỏ qua khi bấm vào nút/link/checkbox có tác vụ riêng
-                            if ((e.target as HTMLElement).closest("button, a, input")) return;
-                            setStudentForDetail(student);
-                            setIsDetailModalOpen(true);
-                          }}
-                          className={`transition cursor-pointer group ${
-                            isSelected
-                              ? "bg-indigo-50/60 dark:bg-indigo-950/40"
-                              : "hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
-                          }`}
-                        >
-                          {/* Checkbox Column */}
-                          <td className="py-2 px-3 sm:px-4 text-center">
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => handleToggleSelectStudent(student.id)}
-                              className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                            />
-                          </td>
-
-                          {/* Student Name, Avatar & Phone */}
-                          <td className="py-2 px-2 sm:px-3 overflow-hidden">
-                            <div className="flex items-center gap-2.5">
-                              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-500 to-indigo-600 text-white font-black text-xs flex items-center justify-center shrink-0 shadow-xs">
-                                {initialChar}
-                              </div>
-                              <div className="min-w-0">
-                                <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
-                                  <span
-                                    className="shrink-0 font-mono text-[10px] px-1.5 py-0.2 rounded font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700"
-                                    title="Mã học sinh đối soát SePay"
-                                  >
-                                    {student.student_code ||
-                                      `HS${student.id.slice(-4).toUpperCase()}`}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setStudentForDetail(student);
-                                      setIsDetailModalOpen(true);
-                                    }}
-                                    className="font-bold text-slate-800 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 transition whitespace-nowrap text-left"
-                                    title="Bấm để xem hồ sơ chi tiết học sinh"
-                                  >
-                                    {student.name}
-                                  </button>
-                                  {(() => {
-                                    // Hiển thị Quỹ Giờ Học Bù dạng "Quỹ bù: 3.5h" hoặc "1h30"
-                                    const avail = Number(student.available_minutes ?? 0);
-                                    if (avail === 0) return null;
-                                    const isNegative = avail < 0;
-                                    const abs = Math.abs(avail);
-                                    const h = Math.floor(abs / 60);
-                                    const m = abs % 60;
-                                    const label =
-                                      h > 0
-                                        ? `${h}h${m > 0 ? String(m).padStart(2, "0") : ""}`
-                                        : `${m}p`;
-                                    return (
-                                      <button
-                                        onClick={() => {
-                                          setSelectedStudentForMakeup(student.id);
-                                          setIsMakeupModalOpen(true);
-                                        }}
-                                        className={`px-1.5 py-0.5 rounded-full text-[9px] font-black transition shadow-2xs whitespace-nowrap ${
-                                          isNegative
-                                            ? "bg-rose-600 text-white animate-pulse hover:bg-rose-700"
-                                            : avail >= 180
-                                              ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:bg-emerald-950 dark:text-emerald-300"
-                                              : "bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-950 dark:text-amber-300"
-                                        }`}
-                                        title={`Quỹ giờ học bù: ${label} (bấm để mở Quản lý Báo Nghỉ & Quỹ Giờ Bù)`}
-                                      >
-                                        ⏱️ {isNegative ? `Thiếu ${label}` : `Quỹ bù: ${label}`}
-                                      </button>
-                                    );
-                                  })()}
-                                </div>
-                                <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                                  {student.phone ? (
-                                    <span className="font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1 whitespace-nowrap">
-                                      <Phone className="w-3 h-3 text-slate-400" />
-                                      {student.phone}
-                                    </span>
-                                  ) : (
-                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60">
-                                      ⚠️ Chưa có SĐT
-                                    </span>
-                                  )}
-                                  {student.start_date && (
-                                    <span
-                                      className="hidden xl:flex text-[10px] font-medium text-slate-400 dark:text-slate-500 whitespace-nowrap items-center gap-0.5"
-                                      title="Ngày bắt đầu nhập học"
-                                    >
-                                      • Bắt đầu: {student.start_date}
-                                    </span>
-                                  )}
-                                  {student.zalo_link && (
-                                    <a
-                                      href={student.zalo_link}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 px-1.5 py-0.2 text-[9px] font-bold rounded bg-blue-50 text-blue-600 hover:bg-blue-100 dark:bg-blue-950/60 dark:text-blue-400 transition whitespace-nowrap"
-                                      title="Nhắn tin nhanh qua Zalo"
-                                    >
-                                      <Send className="w-2.5 h-2.5" /> Zalo
-                                    </a>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-
-                          {/* Status (Đang học / Bảo lưu / Nghỉ học) */}
-                          <td className="py-2.5 px-3 whitespace-nowrap">
-                            {student.status === "reserved" ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setStudentForStatusChange(student);
-                                  setIsChangeStatusModalOpen(true);
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-950 dark:text-amber-300 transition shadow-2xs cursor-pointer"
-                                title={`Bảo lưu từ: ${student.status_date || ""}. Bấm để đổi trạng thái`}
-                              >
-                                <PauseCircle className="w-3 h-3" />
-                                <span>{t.status_reserved}</span>
-                              </button>
-                            ) : student.status === "dropped" ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setStudentForStatusChange(student);
-                                  setIsChangeStatusModalOpen(true);
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-800 hover:bg-rose-200 dark:bg-rose-950 dark:text-rose-300 transition shadow-2xs cursor-pointer"
-                                title={`Nghỉ học từ: ${student.status_date || ""}. Bấm để đổi trạng thái`}
-                              >
-                                <UserX className="w-3 h-3" />
-                                <span>{t.status_dropped}</span>
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setStudentForStatusChange(student);
-                                  setIsChangeStatusModalOpen(true);
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 transition shadow-2xs cursor-pointer"
-                                title="Đang học. Bấm để bảo lưu hoặc nghỉ học"
-                              >
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                                <span>{t.status_studying}</span>
-                              </button>
-                            )}
-                          </td>
-
-                          {/* Class & Assigned Teachers Note */}
-                          <td className="py-2.5 px-3 hidden lg:table-cell">
-                            <div className="flex flex-col items-start gap-1">
-                              {student.class_name ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-black uppercase rounded-lg bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shadow-2xs whitespace-nowrap">
-                                  <Layers className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                                  <span>
-                                    {student.class_name}{" "}
-                                    {student.class_room ? `(${student.class_room})` : ""}
-                                  </span>
-                                </span>
-                              ) : (
-                                <span className="text-xs text-slate-400 font-medium italic">
-                                  Chưa gán lớp
-                                </span>
-                              )}
-
-                              {/* Ghi chú giáo viên tương ứng đứng lớp */}
-                              {student.teacher_name && student.teacher_name !== "Chưa gán GV" && (
-                                <div className="flex items-center gap-1 flex-wrap">
-                                  {student.teacher_name.includes(" & ") ? (
-                                    student.teacher_name.split(" & ").map((tName, i) => (
-                                      <span
-                                        key={i}
-                                        className="inline-flex items-center gap-1 px-1.5 py-0.2 text-[10px] font-bold rounded-md bg-indigo-50/80 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-900/40 whitespace-nowrap"
-                                        title="Giáo viên phụ trách theo ca"
-                                      >
-                                        <GraduationCap className="w-2.5 h-2.5 text-indigo-500 shrink-0" />
-                                        <span>{tName.trim()}</span>
-                                      </span>
-                                    ))
-                                  ) : (
-                                    <span
-                                      className="inline-flex items-center gap-1 px-1.5 py-0.2 text-[10px] font-bold rounded-md bg-indigo-50/80 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-900/40 whitespace-nowrap"
-                                      title="Giáo viên phụ trách theo ca"
-                                    >
-                                      <GraduationCap className="w-2.5 h-2.5 text-indigo-500 shrink-0" />
-                                      <span>{student.teacher_name}</span>
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          </td>
-
-                          {/* Level & Subject & Surcharge */}
-                          <td className="py-2.5 px-3 hidden xl:table-cell whitespace-nowrap">
-                            <div className="flex flex-col items-start gap-1">
-                              {student.subject_name && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-black uppercase rounded-md bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 whitespace-nowrap">
-                                  <BookOpen className="w-2.5 h-2.5 shrink-0" />
-                                  <span>{student.subject_name}</span>
-                                </span>
-                              )}
-                              <span className="inline-block px-2 py-0.5 text-xs font-bold rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 whitespace-nowrap">
-                                {student.level_name}
-                              </span>
-                              {student.level_surcharge && student.level_surcharge > 0 ? (
-                                <span className="block text-[10px] text-emerald-600 dark:text-emerald-400 font-bold whitespace-nowrap">
-                                  +{formatVND(student.level_surcharge)}
-                                </span>
-                              ) : null}
-                            </div>
-                          </td>
-
-                          {/* Package & Weekly Schedule */}
-                          <td className="py-2.5 px-3 max-w-[260px]">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              {/* Package badge */}
-                              {student.tuition_package_name ? (
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300 flex items-center gap-1 whitespace-nowrap border border-purple-200 dark:border-purple-800">
-                                  <Package className="w-2.5 h-2.5 text-purple-600" />
-                                  {student.tuition_package_name}
-                                </span>
-                              ) : (
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 whitespace-nowrap">
-                                  {t.monthly_package}
-                                </span>
-                              )}
-
-                              {/* Tên Kiểu Lịch Học (Thứ chẵn, Thứ lẻ, Cuối tuần...) */}
-                              {presetLabel && (
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300 flex items-center gap-1 whitespace-nowrap border border-indigo-200/80 dark:border-indigo-800/60 shadow-2xs">
-                                  <Calendar className="w-2.5 h-2.5 text-indigo-600 dark:text-indigo-400" />
-                                  {presetLabel}
-                                </span>
-                              )}
-
-                              {/* Số tiếng / tuần */}
-                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 flex items-center gap-1 whitespace-nowrap">
-                                <Hourglass className="w-2.5 h-2.5 text-slate-500" />
-                                {student.hours_per_week || 3}
-                                {t.hours_per_week_unit}
-                              </span>
-                            </div>
-
-                            <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5 font-medium min-w-0">
-                              <Clock className="w-3 h-3 text-indigo-500 shrink-0" />
-                              <span
-                                className="font-mono truncate"
-                                title={student.study_time_detail}
-                              >
-                                {student.study_time_detail || t.flexible_hours_slot}
-                              </span>
-                            </div>
-                          </td>
-
-                          {/* Discount */}
-                          <td className="py-2.5 px-3 text-center hidden xl:table-cell whitespace-nowrap">
-                            {!canViewTuition ? (
-                              <span className="text-xs font-medium text-slate-400">—</span>
-                            ) : student.is_discount_enabled && student.discount_percent > 0 ? (
-                              <div className="flex flex-col items-center">
-                                <span
-                                  className="inline-block px-2 py-0.5 text-[11px] font-black rounded bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 whitespace-nowrap"
-                                  title={
-                                    student.discount_reason
-                                      ? `Lý do giảm: ${student.discount_reason}`
-                                      : undefined
-                                  }
-                                >
-                                  -{student.discount_percent}%
-                                </span>
-                                {student.discount_reason && (
-                                  <span
-                                    className="text-[10px] text-slate-500 dark:text-slate-400 font-medium whitespace-nowrap block mt-0.5"
-                                    title={student.discount_reason}
-                                  >
-                                    {student.discount_reason}
-                                  </span>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="text-xs font-medium text-slate-400">0%</span>
-                            )}
-                          </td>
-
-                          {/* Monthly Tuition */}
-                          <td className="py-2.5 px-3">
-                            {!hasPerm("tuition.view") ? (
-                              <span
-                                className="text-sm font-black text-slate-400 dark:text-slate-500 font-mono tracking-widest select-none"
-                                title="Bạn không có quyền xem thông tin học phí"
-                              >
-                                ••••••
-                              </span>
-                            ) : (
-                              <div className="flex flex-col min-w-0">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setStudentForDetail(student);
-                                    setIsDetailModalOpen(true);
-                                  }}
-                                  className={`text-sm font-black text-left hover:underline cursor-pointer flex items-center gap-1 whitespace-nowrap ${
-                                    student.is_overdue
-                                      ? "text-rose-600 dark:text-rose-400"
-                                      : isCustom
-                                        ? "text-amber-600 dark:text-amber-400"
-                                        : "text-slate-900 dark:text-slate-100"
-                                  }`}
-                                  title="Bấm để xem bảng kê chi tiết các khoản cộng/trừ ra số tiền này"
-                                >
-                                  <span>{formatVND(student.current_tuition)}</span>
-                                </button>
-
-                                {/* DÒNG DIỄN GIẢI CÔNG THỨC CỘNG TRỪ PHÍ TRỰC QUAN */}
-                                {student.tuition_formula_text ? (
-                                  <span
-                                    onClick={() => {
-                                      setStudentForDetail(student);
-                                      setIsDetailModalOpen(true);
-                                    }}
-                                    className="text-[10px] text-slate-500 dark:text-slate-400 font-mono whitespace-nowrap hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer block mt-0.5"
-                                    title={`Công thức tính: ${student.tuition_formula_text}. Bấm để xem chi tiết`}
-                                  >
-                                    {student.level_surcharge && student.level_surcharge > 0 ? (
-                                      <span className="text-emerald-600 dark:text-emerald-400 font-bold">
-                                        + {formatVND(student.level_surcharge)} level
-                                      </span>
-                                    ) : isCustom ? (
-                                      <span className="text-amber-600 dark:text-amber-400 font-bold">
-                                        Tùy chỉnh tháng
-                                      </span>
-                                    ) : (
-                                      <span className="text-slate-400">{t.default_standard}</span>
-                                    )}
-                                  </span>
-                                ) : null}
-
-                                {/* CỘNG DỒN NỢ CŨ VÀ ĐÁNH DẤU NỢ QUÁ 1 THÁNG */}
-                                {student.is_overdue && student.previous_debt_amount ? (
-                                  <div className="mt-1 flex flex-col items-start gap-0.5 min-w-0 whitespace-nowrap">
-                                    <span
-                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-black bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300 border border-rose-300 dark:border-rose-800 animate-pulse"
-                                      title={t.past_debt_label
-                                        .replace("{months}", String(student.unpaid_months_count))
-                                        .replace(
-                                          "{amount}",
-                                          formatVND(student.previous_debt_amount)
-                                        )}
-                                    >
-                                      <AlertTriangle className="w-3 h-3 text-rose-600 shrink-0" />
-                                      <span>
-                                        {t.past_debt_label
-                                          .replace("{months}", String(student.unpaid_months_count))
-                                          .replace(
-                                            "{amount}",
-                                            formatVND(student.previous_debt_amount)
-                                          )}
-                                      </span>
-                                    </span>
-                                    <span
-                                      className="text-[10px] font-black text-rose-600 dark:text-rose-400"
-                                      title={`${t.total_due}: ${formatVND(student.total_tuition_due)}`}
-                                    >
-                                      {t.total_due}: {formatVND(student.total_tuition_due)}
-                                    </span>
-                                  </div>
-                                ) : isCustom ? (
-                                  <div className="mt-0.5 flex flex-col items-start gap-0.5 whitespace-nowrap">
-                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300">
-                                      <Sparkles className="w-2.5 h-2.5" />
-                                      {t.custom_override}
-                                    </span>
-                                    {student.monthly_override?.note && (
-                                      <span
-                                        className="text-[10px] text-slate-500 italic truncate max-w-[160px]"
-                                        title={student.monthly_override.note}
-                                      >
-                                        &ldquo;{student.monthly_override.note}&rdquo;
-                                      </span>
-                                    )}
-                                  </div>
-                                ) : !student.tuition_formula_text ? (
-                                  <span className="text-[10px] font-medium text-slate-400">
-                                    {t.default_standard}
-                                  </span>
-                                ) : null}
-                              </div>
-                            )}
-                          </td>
-
-                          {/* Đối Soát Phí: Bấm để mở bảng Đối soát nhanh (Chọn Đã đóng / Chưa đóng & Tick chọn từng tháng) */}
-                          <td className="py-2.5 px-3 text-center hidden md:table-cell whitespace-nowrap">
-                            {!canViewTuition ? (
-                              <span
-                                className="text-xs font-medium text-slate-400"
-                                title="Bạn không có quyền xem công nợ học phí"
-                              >
-                                —
-                              </span>
-                            ) : (
-                              <div className="inline-flex flex-col items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (!hasPerm("tuition.audit")) {
-                                      showToast(
-                                        "Bạn không có quyền thu học phí / đối soát công nợ!",
-                                        "error"
-                                      );
-                                      return;
-                                    }
-                                    setStudentForQuickAudit(student);
-                                    setIsQuickAuditModalOpen(true);
-                                  }}
-                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-extrabold border transition shadow-2xs hover:scale-105 active:scale-95 cursor-pointer whitespace-nowrap ${
-                                    student.payment_status === "paid"
-                                      ? "bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800"
-                                      : student.is_overdue
-                                        ? "bg-rose-600 text-white border-rose-700 hover:bg-rose-700 shadow-sm animate-pulse"
-                                        : "bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800"
-                                  }`}
-                                  title="Bấm để mở bảng đối soát học phí chi tiết (chọn Đã đóng/Chưa đóng hoặc tick từng tháng)"
-                                >
-                                  {student.payment_status === "paid" ? (
-                                    <>
-                                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                                      <span>{t.reconciliation_paid_badge}</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <AlertCircle
-                                        className={`w-3.5 h-3.5 ${student.is_overdue ? "text-white" : "text-rose-600"}`}
-                                      />
-                                      <span>
-                                        {student.is_overdue
-                                          ? `${t.overdue_badge} ${student.unpaid_months_count} ${language === "vi" ? "tháng" : "mos"}`
-                                          : t.reconciliation_unpaid_badge}
-                                      </span>
-                                    </>
-                                  )}
-                                </button>
-                                {student.payment_period_desc && (
-                                  <span
-                                    className="text-[9px] text-slate-400 font-mono whitespace-nowrap"
-                                    title={student.payment_period_desc}
-                                  >
-                                    {student.payment_period_desc}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </td>
-
-                          {/* Consolidated Modern Action Column */}
-                          <td className="py-2 px-3 text-center whitespace-nowrap">
-                            <div className="inline-flex items-center justify-center relative">
-                              {/* Dropdown Action Menu Trigger */}
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (openRowActionStudent?.id === student.id) {
-                                    setOpenRowActionStudent(null);
-                                    setActionMenuPosition(null);
-                                  } else {
-                                    const rect = e.currentTarget.getBoundingClientRect();
-                                    const menuHeight = 240;
-                                    const spaceBelow = window.innerHeight - rect.bottom;
-                                    const openUpward =
-                                      spaceBelow < menuHeight && rect.top > menuHeight;
-
-                                    setActionMenuPosition({
-                                      top: openUpward ? rect.top - 6 : rect.bottom + 6,
-                                      right: window.innerWidth - rect.right,
-                                      openUpward,
-                                    });
-                                    setOpenRowActionStudent(student);
-                                  }
-                                }}
-                                className={`p-1.5 rounded-xl border transition shadow-2xs ${
-                                  openRowActionStudent?.id === student.id
-                                    ? "bg-indigo-600 text-white border-indigo-600"
-                                    : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
-                                }`}
-                                title={t.action_all}
-                              >
-                                <MoreHorizontal className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <StudentTable
+            t={t}
+            language={language}
+            isLoading={isLoading}
+            filteredStudents={filteredStudents}
+            schedulePresets={schedulePresets}
+            selectedMonth={selectedMonth}
+            monthFormat={monthFormat}
+            isRangeValid={isRangeValid}
+            periodDisplayLabel={periodDisplayLabel}
+            periodShortLabel={periodShortLabel}
+            sortField={sortField}
+            sortOrder={sortOrder}
+            onHeaderSort={handleHeaderSort}
+            selectedStudentIds={selectedStudentIds}
+            isAllFilteredSelected={isAllFilteredSelected}
+            onToggleSelectAll={handleToggleSelectAll}
+            onToggleSelectStudent={handleToggleSelectStudent}
+            canViewTuition={canViewTuition}
+            hasPerm={hasPerm}
+            onOpenStudentDetail={(st) => {
+              setStudentForDetail(st);
+              setIsDetailModalOpen(true);
+            }}
+            onOpenMakeup={(studentId) => {
+              setSelectedStudentForMakeup(studentId);
+              setIsMakeupModalOpen(true);
+            }}
+            onOpenStatusChange={(st) => {
+              setStudentForStatusChange(st);
+              setIsChangeStatusModalOpen(true);
+            }}
+            onOpenQuickAudit={handleOpenQuickAudit}
+            onOpenZaloReminder={(st) => {
+              setStudentForZalo(st);
+              setIsZaloModalOpen(true);
+            }}
+            onOpenMonthlyOverride={(st) => {
+              setStudentForMonthly(st);
+              setIsMonthlyModalOpen(true);
+            }}
+            onOpenEditStudent={(st) => {
+              setStudentToEdit(st);
+              setIsStudentModalOpen(true);
+            }}
+            onRequestDeleteStudent={(st) => setStudentToDelete(st)}
+          />
         )}
-
-        {/* Global Action Menu Portal (Không bao giờ bị tràn hay che khuất bởi overflow-x-auto của table) */}
-        {typeof document !== "undefined" &&
-          openRowActionStudent &&
-          actionMenuPosition &&
-          createPortal(
-            <>
-              <div
-                className="fixed inset-0 z-50 bg-transparent"
-                onClick={() => {
-                  setOpenRowActionStudent(null);
-                  setActionMenuPosition(null);
-                }}
-              />
-              <div
-                style={{
-                  position: "fixed",
-                  top: actionMenuPosition.openUpward ? undefined : `${actionMenuPosition.top}px`,
-                  bottom: actionMenuPosition.openUpward
-                    ? `${window.innerHeight - actionMenuPosition.top}px`
-                    : undefined,
-                  right: `${actionMenuPosition.right}px`,
-                }}
-                className="w-52 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl z-50 p-1.5 space-y-0.5 text-left animate-in fade-in zoom-in-95 duration-100 font-sans"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {/* Nhắc học phí Zalo */}
-                {(hasPerm("tuition.remind") || hasPerm("tuition.view")) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const st = openRowActionStudent;
-                      setOpenRowActionStudent(null);
-                      setActionMenuPosition(null);
-                      setStudentForZalo(st);
-                      setIsZaloModalOpen(true);
-                    }}
-                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-xl text-slate-700 dark:text-slate-200 hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-blue-950/50 dark:hover:text-blue-300 transition cursor-pointer"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5 text-blue-500" />
-                    <span>{t.action_zalo_reminder}</span>
-                  </button>
-                )}
-
-                {/* Sửa học phí tháng */}
-                {hasPerm("tuition.override") && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const st = openRowActionStudent;
-                      setOpenRowActionStudent(null);
-                      setActionMenuPosition(null);
-                      setStudentForMonthly(st);
-                      setIsMonthlyModalOpen(true);
-                    }}
-                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-xl text-slate-700 dark:text-slate-200 hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-950/50 dark:hover:text-amber-300 transition cursor-pointer"
-                  >
-                    <DollarSign className="w-3.5 h-3.5 text-amber-500" />
-                    <span>{t.action_edit_fee}</span>
-                  </button>
-                )}
-
-                {/* Báo nghỉ / Học bù */}
-                {hasPerm("makeups.manage") && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const st = openRowActionStudent;
-                      setOpenRowActionStudent(null);
-                      setActionMenuPosition(null);
-                      setSelectedStudentForMakeup(st.id);
-                      setIsMakeupModalOpen(true);
-                    }}
-                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-xl text-slate-700 dark:text-slate-200 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-300 transition cursor-pointer"
-                  >
-                    <CalendarCheck className="w-3.5 h-3.5 text-indigo-500" />
-                    <span>{t.action_makeup}</span>
-                  </button>
-                )}
-
-                {/* Bảo lưu / Học tiếp */}
-                {hasPerm("students.status") && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const st = openRowActionStudent;
-                      setOpenRowActionStudent(null);
-                      setActionMenuPosition(null);
-                      setStudentForStatusChange(st);
-                      setIsChangeStatusModalOpen(true);
-                    }}
-                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                  >
-                    <PauseCircle className="w-3.5 h-3.5 text-amber-600" />
-                    <span>
-                      {openRowActionStudent.status === "reserved"
-                        ? t.action_resume
-                        : t.action_reserve}
-                    </span>
-                  </button>
-                )}
-
-                {/* Chỉnh sửa thông tin */}
-                {hasPerm("students.edit") && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const st = openRowActionStudent;
-                      setOpenRowActionStudent(null);
-                      setActionMenuPosition(null);
-                      setStudentToEdit(st);
-                      setIsStudentModalOpen(true);
-                    }}
-                    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                  >
-                    <Edit2 className="w-3.5 h-3.5 text-slate-500" />
-                    <span>{t.action_edit_info}</span>
-                  </button>
-                )}
-
-                {/* Xóa học sinh */}
-                {hasPerm("students.delete") && (
-                  <>
-                    <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const st = openRowActionStudent;
-                        setOpenRowActionStudent(null);
-                        setActionMenuPosition(null);
-                        setStudentToDelete(st);
-                      }}
-                      className="w-full flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>{t.action_delete_student}</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            </>,
-            document.body
-          )}
 
         {/* Chế độ 2: Sơ Đồ Lớp Học Ma Trận (Theo Thứ, Khung Giờ & Giáo Viên) */}
         {mainViewMode === "schedule_matrix" && (
@@ -2977,13 +1279,14 @@ export default function Dashboard() {
                 }
               }}
               canEditSchedule={hasPerm("students.edit")}
+              canCreateStudent={hasPerm("students.create")}
               canViewTuition={hasPerm("tuition.view")}
               onOpenConsultation={() => setIsAvailabilityModalOpen(true)}
             />
           </div>
         )}
 
-        {/* Floating Bulk Action Bar (Thanh tác vụ nổi khi tick chọn nhiều học sinh) */}
+        {/* Floating Bulk Action Bar */}
         {selectedStudentIds.length > 0 && (
           <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 dark:bg-slate-800/95 text-white border border-slate-700/80 rounded-2xl shadow-2xl backdrop-blur-md px-4 py-3 flex items-center gap-3 sm:gap-4 animate-in fade-in slide-in-from-bottom-5 duration-200">
             <div className="flex items-center gap-2 pr-3 border-r border-slate-700">
@@ -2995,9 +1298,7 @@ export default function Dashboard() {
               </span>
             </div>
 
-            {/* Quick Bulk Actions */}
             <div className="flex items-center gap-1.5 sm:gap-2">
-              {/* Bảo lưu hàng loạt */}
               {hasPerm("students.status") && (
                 <>
                   <button
@@ -3016,7 +1317,6 @@ export default function Dashboard() {
                     <span>Bảo Lưu</span>
                   </button>
 
-                  {/* Nghỉ học hàng loạt */}
                   <button
                     type="button"
                     onClick={() =>
@@ -3033,7 +1333,6 @@ export default function Dashboard() {
                     <span>Nghỉ Học</span>
                   </button>
 
-                  {/* Học tiếp hàng loạt */}
                   <button
                     type="button"
                     onClick={() =>
@@ -3052,7 +1351,6 @@ export default function Dashboard() {
                 </>
               )}
 
-              {/* Xóa hàng loạt */}
               {hasPerm("students.delete") && (
                 <button
                   type="button"
@@ -3072,7 +1370,6 @@ export default function Dashboard() {
               )}
             </div>
 
-            {/* Bỏ chọn tất cả */}
             <button
               type="button"
               onClick={() => setSelectedStudentIds([])}
@@ -3085,7 +1382,7 @@ export default function Dashboard() {
         )}
       </main>
 
-      {/* Modal Xác Nhận Thao Tác Hàng Loạt (Bulk Confirm Modal) */}
+      {/* Bulk Confirm Modal */}
       {bulkConfirmModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4 animate-in fade-in zoom-in-95">
@@ -3192,7 +1489,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* Settings Modal — key remount: nạp lại toàn bộ state từ props mỗi lần mở / đổi cơ sở */}
+      {/* Settings Modal */}
       <SettingsModal
         key={`settings-${currentSchool?.id || "none"}-${isSettingsOpen ? "open" : "closed"}`}
         isOpen={isSettingsOpen}
@@ -3305,14 +1602,18 @@ export default function Dashboard() {
 
       {/* Zalo Reminder Modal */}
       <ZaloReminderModal
+        key={`zalo-${isZaloModalOpen ? "open" : "closed"}-${studentForZalo?.id || "none"}-${selectedMonth}`}
         isOpen={isZaloModalOpen}
         onClose={() => setIsZaloModalOpen(false)}
         student={studentForZalo}
         selectedMonth={selectedMonth}
+        schoolId={currentSchool?.id}
+        schoolName={currentSchool?.name}
       />
 
       {/* Student Detail Modal */}
       <StudentDetailModal
+        key={`detail-${isDetailModalOpen ? "open" : "closed"}-${studentForDetail?.id || "none"}-${selectedMonth}`}
         isOpen={isDetailModalOpen}
         onClose={() => setIsDetailModalOpen(false)}
         student={studentForDetail}
@@ -3334,8 +1635,9 @@ export default function Dashboard() {
         }}
       />
 
-      {/* Change Status Modal (Bảo lưu / Nghỉ học / Học tiếp - Silent update không bị nhảy trang) */}
+      {/* Change Status Modal */}
       <ChangeStatusModal
+        key={`change-status-${isChangeStatusModalOpen ? "open" : "closed"}-${studentForStatusChange?.id || "none"}`}
         isOpen={isChangeStatusModalOpen}
         onClose={() => setIsChangeStatusModalOpen(false)}
         student={studentForStatusChange}
@@ -3343,7 +1645,7 @@ export default function Dashboard() {
         onSaved={() => loadStudents(selectedMonth, undefined, true)}
       />
 
-      {/* Quick Audit Modal (Đối soát nhanh: Chọn Đã đóng/Chưa đóng hoặc tick từng tháng) */}
+      {/* Quick Audit Modal */}
       <QuickAuditModal
         key={`quick-audit-${isQuickAuditModalOpen ? "open" : "closed"}-${studentForQuickAudit?.id || "none"}-${selectedMonth}`}
         isOpen={isQuickAuditModalOpen}
@@ -3352,10 +1654,11 @@ export default function Dashboard() {
         selectedMonth={selectedMonth}
         monthFormat={monthFormat}
         tuitionPackages={tuitionPackages}
+        centerInfo={schoolCenterInfo}
         onSuccess={() => loadStudents(selectedMonth, undefined, true)}
       />
 
-      {/* Status Log Modal (Nhật ký tổng biến động học sinh) */}
+      {/* Status Log Modal */}
       <StatusLogModal
         key={`status-log-${isStatusLogModalOpen ? "open" : "closed"}-${selectedMonth}`}
         isOpen={isStatusLogModalOpen}
@@ -3366,7 +1669,7 @@ export default function Dashboard() {
         onRefreshData={() => loadStudents(selectedMonth, undefined, true)}
       />
 
-      {/* Monthly Summary Modal (Tổng Kết Báo Cáo Học Phí & SePay) */}
+      {/* Monthly Summary Modal */}
       <MonthlySummaryModal
         key={`monthly-summary-${isMonthlySummaryModalOpen ? "open" : "closed"}-${selectedMonth}`}
         isOpen={isMonthlySummaryModalOpen}
@@ -3377,7 +1680,7 @@ export default function Dashboard() {
         onRefreshData={() => loadStudents(selectedMonth)}
       />
 
-      {/* Tuition Reminder Queue Modal (Hàng Đợi Nhắc Học Phí Nhanh Qua Zalo Cho Danh Sách Nợ) */}
+      {/* Tuition Reminder Queue Modal */}
       <TuitionReminderQueueModal
         key={`reminder-queue-${isTuitionQueueModalOpen ? "open" : "closed"}-${selectedMonth}`}
         isOpen={isTuitionQueueModalOpen}
@@ -3394,8 +1697,9 @@ export default function Dashboard() {
         onRefreshData={() => loadStudents(selectedMonth, undefined, true)}
       />
 
-      {/* App Info & Feedback Modal (Giới thiệu, Changelog & Góp ý) */}
+      {/* App Info & Feedback Modal */}
       <AppInfoModal
+        key={`app-info-${isAppInfoModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}`}
         isOpen={isAppInfoModalOpen}
         onClose={() => setIsAppInfoModalOpen(false)}
         schoolId={currentSchool?.id || "school-default"}
@@ -3405,6 +1709,7 @@ export default function Dashboard() {
 
       {/* Smart Excel Import Modal */}
       <SmartExcelImportModal
+        key={`excel-import-${isExcelImportModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}`}
         isOpen={isExcelImportModalOpen}
         onClose={() => setIsExcelImportModalOpen(false)}
         onSuccess={handleRefresh}
@@ -3414,8 +1719,9 @@ export default function Dashboard() {
         schoolId={currentSchool?.id}
       />
 
-      {/* Schedule Availability Consultation Modal (Kết luận ca trống & Mẫu tin nhắn tư vấn Zalo phụ huynh) */}
+      {/* Schedule Availability Consultation Modal */}
       <ScheduleAvailabilityModal
+        key={`availability-${isAvailabilityModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}`}
         isOpen={isAvailabilityModalOpen}
         onClose={() => setIsAvailabilityModalOpen(false)}
         students={students}
@@ -3423,14 +1729,14 @@ export default function Dashboard() {
         classes={classes}
         timeSlots={timeSlots}
         subjects={subjects}
-        onSelectSlotToEnroll={(day, time, tcId, subId, clsId) => {
+        onSelectSlotToEnroll={(day, time, tcId, _subId, clsId) => {
           setStudentToEdit(null);
           setSlotPrefill({ day, time, teacherId: tcId, classId: clsId });
           setIsStudentModalOpen(true);
         }}
       />
 
-      {/* Staff & Role-Based Permissions Management Modal (Trung Tâm Quản Lý Nhân Sự & Phân Quyền) */}
+      {/* Staff & Role-Based Permissions Management Modal */}
       <StaffManagementModal
         key={`staff-${isStaffModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}`}
         isOpen={isStaffModalOpen}
@@ -3445,7 +1751,7 @@ export default function Dashboard() {
         isOwner={adminUser?.is_owner === 1}
       />
 
-      {/* Daily Attendance & Lesson Log Modal for Admin */}
+      {/* Daily Attendance & Lesson Log Modal */}
       <DailyAttendanceModal
         key={`attendance-${isDailyAttendanceModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}`}
         isOpen={isDailyAttendanceModalOpen}
@@ -3458,17 +1764,19 @@ export default function Dashboard() {
         onRefresh={handleRefresh}
       />
 
-      {/* Admin AI Assistant Modal (Cửa Sổ Trợ Lý AI Đa Năng Cho Quản Lý) */}
+      {/* Admin AI Assistant Modal */}
       <AdminAiAssistantModal
         key={`ai-assistant-${isAiModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}`}
         isOpen={isAiModalOpen}
         onClose={() => setIsAiModalOpen(false)}
+        schoolId={currentSchool?.id}
         schoolName={currentSchool?.name}
         adminName={adminUser?.full_name || adminUser?.username || "Quản lý"}
       />
 
-      {/* Create New Branch Modal (Admin tự tạo chi nhánh mới & dùng chung tài khoản) */}
+      {/* Create New Branch Modal */}
       <CreateBranchModal
+        key={`create-branch-${isCreateBranchModalOpen ? "open" : "closed"}`}
         isOpen={isCreateBranchModalOpen}
         onClose={() => setIsCreateBranchModalOpen(false)}
         onCreated={handleBranchCreated}

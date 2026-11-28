@@ -8,9 +8,13 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { getSchoolIdFromRequest, requireAdminPermission } from "@/lib/authHelper";
+import {
+  isSchoolInAdminScope,
+  requireAdminPermission,
+  resolveSchoolScopeForAdmin,
+} from "@/lib/authHelper";
 import { appendLedger } from "@/lib/wallet";
-import { formatMinutes } from "@/lib/tuition";
+import { formatMinutes, getTodayDateStr } from "@/lib/tuition";
 import { createLogger } from "@/lib/logger";
 import type { DbRow } from "@/lib/types";
 
@@ -24,10 +28,12 @@ export async function handleAdminAttendanceGet(req: Request) {
     if (!auth.authorized) return auth.errorResponse!;
     const db = getDb();
     const { searchParams } = new URL(req.url);
-    const date = searchParams.get("date") || new Date().toISOString().slice(0, 10);
-    const querySchoolId = searchParams.get("school_id");
-    const headerSchoolId = getSchoolIdFromRequest(req);
-    const schoolId = querySchoolId || headerSchoolId || "school-default";
+    const date = searchParams.get("date") || getTodayDateStr();
+    const schoolId = await resolveSchoolScopeForAdmin(
+      req,
+      auth.admin!,
+      searchParams.get("school_id")
+    );
 
     const lessonsRes = await db.execute({
       sql: `
@@ -96,6 +102,33 @@ export async function handleAdminAttendancePost(req: Request) {
         { success: false, message: "Vui lòng chọn ngày và danh sách học sinh cần điểm danh!" },
         { status: 400 }
       );
+    }
+
+    const submittedStudentIds = Array.from(
+      new Set(
+        records
+          .map((rec: { student_id?: unknown }) => (rec?.student_id ? String(rec.student_id) : ""))
+          .filter(Boolean)
+      )
+    );
+    if (submittedStudentIds.length > 0) {
+      const placeholders = submittedStudentIds.map(() => "?").join(", ");
+      const studentRowsRes = await db.execute({
+        sql: `SELECT id, school_id FROM students WHERE id IN (${placeholders})`,
+        args: submittedStudentIds,
+      });
+      for (const stRow of studentRowsRes.rows) {
+        const stSchool = stRow.school_id ? String(stRow.school_id) : "school-default";
+        if (!(await isSchoolInAdminScope(auth.admin!, stSchool))) {
+          return NextResponse.json(
+            {
+              success: false,
+              message: "Không có quyền điểm danh học viên thuộc cơ sở khác!",
+            },
+            { status: 403 }
+          );
+        }
+      }
     }
 
     for (const rec of records) {

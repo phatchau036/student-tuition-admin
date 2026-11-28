@@ -29,8 +29,9 @@ const eslintConfig = defineConfig([
       "@typescript-eslint/no-unused-vars": "off",
       // Cấm ghi log bằng console trực tiếp — chỉ dùng logger.
       "no-console": "error",
-      // Cấm debugger trong mã nguồn.
+      // Cấm debugger và native browser popups (alert/confirm/prompt) trong mã nguồn.
       "no-debugger": "error",
+      "no-alert": "error",
       // Cấm khối catch rỗng không giải thích.
       "no-empty": ["error", { allowEmptyCatch: false }],
     },

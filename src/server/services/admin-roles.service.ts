@@ -8,7 +8,11 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { getSchoolIdFromRequest, requireAdminPermission } from "@/lib/authHelper";
+import {
+  assertEntityInAdminScope,
+  requireAdminPermission,
+  resolveSchoolScopeForAdmin,
+} from "@/lib/authHelper";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/admin/roles");
@@ -24,9 +28,11 @@ export async function handleAdminRolesGet(req: Request) {
 
     const db = getDb();
     const { searchParams } = new URL(req.url);
-    const querySchoolId = searchParams.get("school_id");
-    const headerSchoolId = getSchoolIdFromRequest(req);
-    const schoolId = querySchoolId || headerSchoolId || "school-default";
+    const schoolId = await resolveSchoolScopeForAdmin(
+      req,
+      authCheck.admin!,
+      searchParams.get("school_id")
+    );
 
     const rolesRes = await db.execute({
       sql: `
@@ -108,12 +114,14 @@ export async function handleAdminRolesPost(req: Request) {
 
     const db = getDb();
     const { searchParams } = new URL(req.url);
-    const querySchoolId = searchParams.get("school_id");
-    const headerSchoolId = getSchoolIdFromRequest(req);
 
     const body = await req.json();
     const { id, name, description, permissions, permissions_json, school_id } = body;
-    const targetSchoolId = school_id || querySchoolId || headerSchoolId || "school-default";
+    const targetSchoolId = await resolveSchoolScopeForAdmin(
+      req,
+      authCheck.admin!,
+      typeof school_id === "string" ? school_id : searchParams.get("school_id")
+    );
 
     if (!name || !name.trim()) {
       return NextResponse.json(
@@ -134,6 +142,15 @@ export async function handleAdminRolesPost(req: Request) {
           { success: false, message: "Không thể chỉnh sửa vai trò hệ thống mặc định!" },
           { status: 403 }
         );
+      }
+
+      const scopeCheck = await assertEntityInAdminScope(
+        "admin_roles",
+        String(id),
+        authCheck.admin!
+      );
+      if (!scopeCheck.ok) {
+        return scopeCheck.errorResponse;
       }
 
       await db.execute({
@@ -197,6 +214,11 @@ export async function handleAdminRolesDelete(req: Request) {
         { success: false, message: "Không thể xóa vai trò hệ thống mặc định!" },
         { status: 403 }
       );
+    }
+
+    const scopeCheck = await assertEntityInAdminScope("admin_roles", String(id), authCheck.admin!);
+    if (!scopeCheck.ok) {
+      return scopeCheck.errorResponse;
     }
 
     // Kiểm tra xem có nhân viên nào đang thuộc vai trò này không

@@ -22,12 +22,9 @@ export async function handleSystemUpgradeStatusGet(req: Request) {
   const url = new URL(req.url);
   const wantsGitCheck = url.searchParams.get("check_git") === "1";
 
-  // Chỉ Super Admin được phép đọc commit log Git (tránh lộ thông tin nội bộ).
-  let checkGit = false;
-  if (wantsGitCheck) {
-    const systemAdmin = await getSystemAdminFromRequest(req);
-    checkGit = Boolean(systemAdmin);
-  }
+  // Chỉ Super Admin được phép đọc upgrade_logs và commit log Git (tránh lộ thông tin nội bộ).
+  const systemAdmin = await getSystemAdminFromRequest(req);
+  const checkGit = wantsGitCheck && Boolean(systemAdmin);
 
   const flagPath = join(process.cwd(), ".maintenance");
   const logPath = join(process.cwd(), "upgrade.log");
@@ -43,9 +40,9 @@ export async function handleSystemUpgradeStatusGet(req: Request) {
     }
   }
 
-  // Đọc nội dung log tiến trình nâng cấp (nếu có)
+  // Đọc nội dung log tiến trình nâng cấp (chỉ trả cho Super Admin đã đăng nhập)
   let upgradeLogs: string[] = [];
-  if (existsSync(logPath)) {
+  if (systemAdmin && existsSync(logPath)) {
     try {
       const logContent = readFileSync(logPath, "utf-8");
       upgradeLogs = logContent.split("\n").filter((l) => l.trim().length > 0);
@@ -59,7 +56,7 @@ export async function handleSystemUpgradeStatusGet(req: Request) {
     return NextResponse.json({
       success: true,
       maintenance: isMaintenance,
-      maintenance_info: maintenanceInfo,
+      maintenance_info: systemAdmin ? maintenanceInfo : null,
       upgrade_logs: upgradeLogs,
     });
   }

@@ -8,7 +8,13 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { getSchoolIdFromRequest, requireAdminPermission } from "@/lib/authHelper";
+import {
+  assertEntityInAdminScope,
+  getAdminFromRequest,
+  getParentFromRequest,
+  requireAdminPermission,
+  resolveSchoolScopeForAdmin,
+} from "@/lib/authHelper";
 import { appendLedger, getWalletBalance, getStudentSessionMinutes } from "@/lib/wallet";
 import { formatMinutes, getDayNameVi } from "@/lib/tuition";
 import { isTimeOverlap } from "@/lib/shiftDetection";
@@ -23,14 +29,56 @@ export async function handleMakeupsGet(req: Request) {
     await initDb();
     const db = getDb();
     const { searchParams } = new URL(req.url);
-    const querySchoolId = searchParams.get("school_id");
-    const headerSchoolId = getSchoolIdFromRequest(req);
-    const schoolId = querySchoolId || headerSchoolId || "";
     const studentId = searchParams.get("student_id");
     const action = searchParams.get("action");
 
+    const admin = await getAdminFromRequest(req);
+    const parent = admin ? null : await getParentFromRequest(req);
+
+    if (!admin && !parent) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Phiên đăng nhập không hợp lệ hoặc đã hết hạn! Vui lòng đăng nhập lại.",
+        },
+        { status: 401 }
+      );
+    }
+
+    let scopedSchoolId = "";
+    if (admin) {
+      const canViewMakeups =
+        admin.is_owner === 1 ||
+        admin.permissions.includes("*") ||
+        admin.permissions.includes("makeups.manage") ||
+        admin.permissions.includes("students.view");
+      if (!canViewMakeups) {
+        return NextResponse.json(
+          { success: false, message: "Tài khoản không có quyền xem lịch học bù!" },
+          { status: 403 }
+        );
+      }
+      scopedSchoolId = await resolveSchoolScopeForAdmin(req, admin);
+    } else if (parent) {
+      if (parent.student_ids.length === 0) {
+        return NextResponse.json({ success: true, data: [] });
+      }
+      if (studentId && !parent.student_ids.includes(studentId)) {
+        return NextResponse.json(
+          { success: false, message: "Không có quyền xem lịch học bù của học sinh khác!" },
+          { status: 403 }
+        );
+      }
+      scopedSchoolId = parent.school_id;
+    }
+
     // Action phụ: Lấy lịch sử biến động sổ cái quỹ giờ bù của 1 học sinh
     if (action === "history" && studentId) {
+      if (admin) {
+        const scopeCheck = await assertEntityInAdminScope("students", studentId, admin);
+        if (!scopeCheck.ok) return scopeCheck.errorResponse;
+      }
+
       const ledgerRes = await db.execute({
         sql: `SELECT * FROM hour_ledger 
               WHERE student_id = ? 
@@ -90,9 +138,13 @@ export async function handleMakeupsGet(req: Request) {
     `;
     const args: (string | number | null)[] = [];
 
-    if (schoolId && schoolId !== "all") {
+    if (admin) {
       query += ` AND (s.school_id = ? OR (? = 'school-default' AND (s.school_id IS NULL OR s.school_id = '' OR s.school_id = 'school-default')))`;
-      args.push(schoolId, schoolId);
+      args.push(scopedSchoolId, scopedSchoolId);
+    } else if (parent) {
+      const placeholders = parent.student_ids.map(() => "?").join(",");
+      query += ` AND m.student_id IN (${placeholders})`;
+      args.push(...parent.student_ids);
     }
 
     if (studentId) {
@@ -163,12 +215,22 @@ export async function handleMakeupsPost(req: Request) {
     const db = getDb();
     const body = await req.json();
 
-    // Các thao tác quản trị nội bộ bắt buộc quyền makeups.manage.
-    // `report_absence` và `schedule_makeup` vẫn mở cho Cổng Phụ huynh tự phục vụ.
+    const admin = await getAdminFromRequest(req);
+    const parent = admin ? null : await getParentFromRequest(req);
+
+    // Các thao tác quản trị nội bộ bắt buộc quyền makeups.manage + đúng cơ sở.
     const adminActions = ["complete", "reset_pending", "delete"];
     if (adminActions.includes(String(body?.action || ""))) {
       const auth = await requireAdminPermission(req, "makeups.manage");
       if (!auth.authorized) return auth.errorResponse!;
+      if (body?.makeup_id) {
+        const scopeCheck = await assertEntityInAdminScope(
+          "makeup_classes",
+          String(body.makeup_id),
+          auth.admin!
+        );
+        if (!scopeCheck.ok) return scopeCheck.errorResponse;
+      }
     }
 
     const {
@@ -207,6 +269,29 @@ export async function handleMakeupsPost(req: Request) {
         );
       }
 
+      if (admin) {
+        const auth = await requireAdminPermission(req, "makeups.manage");
+        if (!auth.authorized) return auth.errorResponse!;
+        const scopeCheck = await assertEntityInAdminScope(
+          "students",
+          String(student_id),
+          auth.admin!
+        );
+        if (!scopeCheck.ok) return scopeCheck.errorResponse;
+      } else if (parent) {
+        if (!parent.student_ids.includes(String(student_id))) {
+          return NextResponse.json(
+            { success: false, message: "Không có quyền báo nghỉ hộ học sinh khác!" },
+            { status: 403 }
+          );
+        }
+      } else {
+        return NextResponse.json(
+          { success: false, message: "Phiên đăng nhập không hợp lệ hoặc đã hết hạn!" },
+          { status: 401 }
+        );
+      }
+
       // Chặn báo nghỉ trùng cùng một ngày nếu đã có lịch pending/scheduled
       const existingCheck = await db.execute({
         sql: "SELECT id FROM makeup_classes WHERE student_id = ? AND absence_date = ? AND status IN ('pending', 'scheduled') LIMIT 1",
@@ -242,14 +327,18 @@ export async function handleMakeupsPost(req: Request) {
 
       const id = `mk-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
 
-      // Đọc thông tin học sinh để lưu trực tiếp tên và SĐT
+      // Đọc thông tin học sinh để lưu trực tiếp tên, SĐT và school_id
       const stRes = await db.execute({
-        sql: "SELECT name, phone FROM students WHERE id = ?",
+        sql: "SELECT name, phone, school_id FROM students WHERE id = ?",
         args: [student_id],
       });
       const stName = stRes.rows.length > 0 && stRes.rows[0].name ? String(stRes.rows[0].name) : "";
       const stPhone =
         stRes.rows.length > 0 && stRes.rows[0].phone ? String(stRes.rows[0].phone) : "";
+      const studentSchoolId =
+        stRes.rows.length > 0 && stRes.rows[0].school_id
+          ? String(stRes.rows[0].school_id)
+          : "school-default";
 
       // Lưu bản ghi báo nghỉ
       await db.execute({
@@ -313,7 +402,7 @@ export async function handleMakeupsPost(req: Request) {
 • Lý do: ${absence_reason || "Báo nghỉ có phép"}
 • Quỹ giờ bù: Đã tự động cấp +${hoursDisplay}h (${absMin} phút) vào ví giờ.`;
 
-      notifyAdminViaZaloBot(msgForAdmin, "student_absence").catch(() => {});
+      notifyAdminViaZaloBot(msgForAdmin, "student_absence", studentSchoolId).catch(() => {});
 
       return NextResponse.json({
         success: true,
@@ -335,9 +424,28 @@ export async function handleMakeupsPost(req: Request) {
         );
       }
 
-      // Đọc thông tin buổi bù đang xếp
+      if (admin) {
+        const auth = await requireAdminPermission(req, "makeups.manage");
+        if (!auth.authorized) return auth.errorResponse!;
+        const scopeCheck = await assertEntityInAdminScope(
+          "makeup_classes",
+          String(makeup_id),
+          auth.admin!
+        );
+        if (!scopeCheck.ok) return scopeCheck.errorResponse;
+      } else if (!parent) {
+        return NextResponse.json(
+          { success: false, message: "Phiên đăng nhập không hợp lệ hoặc đã hết hạn!" },
+          { status: 401 }
+        );
+      }
+
+      // Đọc thông tin buổi bù đang xếp và school_id của học sinh
       const mkRes = await db.execute({
-        sql: "SELECT * FROM makeup_classes WHERE id = ?",
+        sql: `SELECT m.*, s.school_id as student_school_id
+              FROM makeup_classes m
+              LEFT JOIN students s ON m.student_id = s.id
+              WHERE m.id = ?`,
         args: [makeup_id],
       });
       if (mkRes.rows.length === 0) {
@@ -348,6 +456,16 @@ export async function handleMakeupsPost(req: Request) {
       }
       const mkRecord = mkRes.rows[0];
       const targetStudentId = String(mkRecord.student_id);
+      const targetSchoolId = mkRecord.student_school_id
+        ? String(mkRecord.student_school_id)
+        : "school-default";
+
+      if (parent && !parent.student_ids.includes(targetStudentId)) {
+        return NextResponse.json(
+          { success: false, message: "Không có quyền xếp lịch học bù cho học sinh khác!" },
+          { status: 403 }
+        );
+      }
 
       // Xác định thời lượng bù
       let plannedMin = Number(makeup_minutes || body.minutes);
@@ -518,10 +636,11 @@ export async function handleMakeupsPost(req: Request) {
         const slotEndTime =
           slotCheck.rows.length > 0 ? String(slotCheck.rows[0].end_time || "20:00") : "20:00";
 
-        // Tính tổng sức chứa các Lớp học mở cửa trong ca này
-        const classesAllRes = await db.execute(
-          "SELECT * FROM classes WHERE status = 'active' OR status IS NULL OR status = ''"
-        );
+        // Tính tổng sức chứa các Lớp học mở cửa trong ca này (cô lập theo targetSchoolId)
+        const classesAllRes = await db.execute({
+          sql: "SELECT * FROM classes WHERE school_id = ? AND (status = 'active' OR status IS NULL OR status = '')",
+          args: [targetSchoolId],
+        });
         const classesInSlot = classesAllRes.rows.filter((cRow) => {
           let schedList: DbRow[] = [];
           try {
@@ -547,7 +666,10 @@ export async function handleMakeupsPost(req: Request) {
         );
 
         if (capacityMode === "by_teacher") {
-          const teachersRes = await db.execute("SELECT * FROM teachers WHERE is_active = 1");
+          const teachersRes = await db.execute({
+            sql: "SELECT * FROM teachers WHERE is_active = 1 AND school_id = ?",
+            args: [targetSchoolId],
+          });
           let teacherCapTotal = 0;
           const countedTids = new Set<string>();
 
@@ -613,8 +735,8 @@ export async function handleMakeupsPost(req: Request) {
         }
 
         const regularStudentsRes = await db.execute({
-          sql: "SELECT id, registered_days FROM students WHERE time_slot_id = ?",
-          args: [targetSlotId],
+          sql: "SELECT id, registered_days FROM students WHERE time_slot_id = ? AND school_id = ? AND status != 'dropped'",
+          args: [targetSlotId, targetSchoolId],
         });
         let regularCount = 0;
         for (const st of regularStudentsRes.rows) {
@@ -624,8 +746,10 @@ export async function handleMakeupsPost(req: Request) {
         }
 
         const currentMakeups = await db.execute({
-          sql: "SELECT COUNT(*) as count FROM makeup_classes WHERE makeup_date = ? AND (makeup_slot_id = ? OR makeup_slot_id IS NULL) AND id != ? AND status IN ('scheduled', 'completed')",
-          args: [makeup_date, targetSlotId, makeup_id],
+          sql: `SELECT COUNT(*) as count FROM makeup_classes m
+                JOIN students s ON m.student_id = s.id
+                WHERE m.makeup_date = ? AND s.school_id = ? AND (m.makeup_slot_id = ? OR m.makeup_slot_id IS NULL) AND m.id != ? AND m.status IN ('scheduled', 'completed')`,
+          args: [makeup_date, targetSchoolId, targetSlotId, makeup_id],
         });
         const makeupBooked = Number(currentMakeups.rows[0].count || 0);
 

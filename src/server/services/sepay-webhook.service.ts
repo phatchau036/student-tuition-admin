@@ -7,13 +7,18 @@
  * Tu dong tach tu route handler trong Giai doan 2.
  */
 import { NextResponse } from "next/server";
+import crypto from "crypto";
 import { getDb, initDb } from "@/lib/db";
 import { grantHoursForPeriodUtil } from "@/lib/wallet";
-import { computeEndMonth } from "@/lib/tuition";
+import { computeEndMonth, getTodayDateStr } from "@/lib/tuition";
 import { notifyAdminViaZaloBot } from "@/lib/zaloBot";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/sepay/webhook");
+
+function escapeRegExp(val: string): string {
+  return val.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 // Xử lý POST Webhook từ SePay Platform
 export async function handleSepayWebhookPost(req: Request) {
@@ -23,20 +28,35 @@ export async function handleSepayWebhookPost(req: Request) {
 
     // 1. Kiểm tra xác thực API Key từ SePay header (Authorization: Apikey API_KEY_CUA_BAN)
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization") || "";
+    const rawToken = authHeader
+      .trim()
+      .replace(/^(apikey|bearer)\s+/i, "")
+      .trim();
 
     // Lấy danh sách API Key SePay hợp lệ từ mọi cơ sở (mỗi cơ sở cấu hình riêng).
-    // Nếu không cơ sở nào cấu hình key thì bỏ qua kiểm tra (webhook công khai theo thiết kế cũ).
     const apiKeyRows = await db.execute(
       "SELECT id, sepay_api_key FROM schools WHERE sepay_api_key IS NOT NULL AND sepay_api_key <> ''"
     );
-    const validApiKeys = apiKeyRows.rows
-      .map((row) => String(row.sepay_api_key || "").trim())
-      .filter(Boolean);
+    const validApiEntries = apiKeyRows.rows
+      .map((row) => ({
+        schoolId: String(row.id),
+        key: String(row.sepay_api_key || "").trim(),
+      }))
+      .filter((entry) => Boolean(entry.key));
 
-    if (validApiKeys.length > 0) {
-      const currentAuth = authHeader.trim().toLowerCase();
-      const matched = validApiKeys.some((key) => currentAuth.includes(key.toLowerCase()));
-      if (!matched) {
+    let matchedApiSchoolId: string | null = null;
+    if (validApiEntries.length > 0) {
+      if (rawToken) {
+        const providedDigest = crypto.createHash("sha256").update(rawToken).digest();
+        for (const entry of validApiEntries) {
+          const expectedDigest = crypto.createHash("sha256").update(entry.key).digest();
+          if (crypto.timingSafeEqual(providedDigest, expectedDigest)) {
+            matchedApiSchoolId = entry.schoolId;
+            break;
+          }
+        }
+      }
+      if (!matchedApiSchoolId) {
         return NextResponse.json(
           { success: false, message: "Xác thực API Key SePay không hợp lệ!" },
           { status: 401 }
@@ -88,16 +108,22 @@ export async function handleSepayWebhookPost(req: Request) {
     );
     const cleanContent = String(content || "").trim();
 
-    // 2. Tìm học sinh phù hợp dựa trên nội dung chuyển khoản
-    // Chiến lược đối soát thông minh:
-    // a. Khớp qua Student Code (VD: HS1234, HS01, ...)
-    // b. Khớp qua Số Điện Thoại của học sinh (VD: 0901234567)
-    // c. Khớp qua Tên học sinh không dấu
-    const studentsRes = await db.execute(`
-      SELECT s.*, p.name as package_name, p.amount as package_amount, p.cycle_unit, p.cycle_value
-      FROM students s
-      LEFT JOIN tuition_packages p ON s.tuition_package_id = p.id
-    `);
+    // 2. Tìm học sinh phù hợp dựa trên nội dung chuyển khoản (khoanh vùng theo cơ sở khớp API Key nếu có)
+    const studentsRes = matchedApiSchoolId
+      ? await db.execute({
+          sql: `
+            SELECT s.*, p.name as package_name, p.amount as package_amount, p.cycle_unit, p.cycle_value
+            FROM students s
+            LEFT JOIN tuition_packages p ON s.tuition_package_id = p.id
+            WHERE s.school_id = ? OR (? = 'school-default' AND (s.school_id IS NULL OR s.school_id = '' OR s.school_id = 'school-default'))
+          `,
+          args: [matchedApiSchoolId, matchedApiSchoolId],
+        })
+      : await db.execute(`
+          SELECT s.*, p.name as package_name, p.amount as package_amount, p.cycle_unit, p.cycle_value
+          FROM students s
+          LEFT JOIN tuition_packages p ON s.tuition_package_id = p.id
+        `);
 
     let matchedStudent: Record<string, unknown> | null = null;
     let matchedPeriod: string = new Date().toISOString().slice(0, 7); // Mặc định tháng hiện tại YYYY-MM
@@ -115,16 +141,21 @@ export async function handleSepayWebhookPost(req: Request) {
 
     const upperContent = cleanContent.toUpperCase();
 
-    // Tìm kiếm học sinh
+    // Tìm kiếm học sinh (khớp nguyên mã theo word-boundary hoặc SĐT; loại bỏ fallback 4 ký tự cuối ID)
     for (const st of studentsRes.rows) {
-      const code = String(st.student_code || "").toUpperCase();
+      const code = String(st.student_code || "")
+        .trim()
+        .toUpperCase();
       const phone = String(st.phone || "").replace(/\D/g, "");
       const cleanPhone = phone.startsWith("0") ? phone.slice(1) : phone;
 
-      // 1. Khớp mã học sinh (nếu mã học sinh có trong nội dung)
-      if (code && upperContent.includes(code)) {
-        matchedStudent = st;
-        break;
+      // 1. Khớp mã học sinh theo ranh giới ký tự (tránh HS1 khớp nhầm HS10/HS12)
+      if (code) {
+        const codeRegex = new RegExp(`(?<![A-Z0-9])${escapeRegExp(code)}(?![A-Z0-9])`);
+        if (codeRegex.test(upperContent)) {
+          matchedStudent = st;
+          break;
+        }
       }
 
       // 2. Khớp số điện thoại
@@ -137,20 +168,11 @@ export async function handleSepayWebhookPost(req: Request) {
       }
     }
 
-    // Nếu chưa tìm thấy bằng code hoặc phone, thử tìm theo ID học sinh (4 ký tự cuối)
-    if (!matchedStudent) {
-      for (const st of studentsRes.rows) {
-        const idTail = String(st.id).slice(-4).toUpperCase();
-        if (upperContent.includes(`HS${idTail}`) || upperContent.includes(idTail)) {
-          matchedStudent = st;
-          break;
-        }
-      }
-    }
-
     // 3. Ghi nhận giao dịch SePay vào bảng sepay_transactions
     const txStatus = matchedStudent ? "matched" : "unmatched";
-    const matchedSchoolId = matchedStudent?.school_id ? String(matchedStudent.school_id) : null;
+    const matchedSchoolId = matchedStudent?.school_id
+      ? String(matchedStudent.school_id)
+      : matchedApiSchoolId;
     await db.execute({
       sql: `INSERT INTO sepay_transactions (
               id, school_id, gateway, transaction_date, account_number, sub_account, code,
@@ -203,7 +225,7 @@ export async function handleSepayWebhookPost(req: Request) {
 
       const startPeriod = matchedPeriod;
       const endPeriod = computeEndMonth(startPeriod, cycleMonths);
-      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayStr = getTodayDateStr();
       const paymentId = `pay-sepay-${Date.now()}`;
 
       // Xóa thanh toán cũ cùng kỳ nếu có để cập nhật

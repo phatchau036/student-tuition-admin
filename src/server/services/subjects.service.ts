@@ -9,7 +9,11 @@
 import { NextResponse } from "next/server";
 import { ok } from "@/server/http/response";
 import { getDb, initDb } from "@/lib/db";
-import { requireAdminPermission, resolveSchoolScopeForAdmin } from "@/lib/authHelper";
+import {
+  assertEntityInAdminScope,
+  requireAdminPermission,
+  resolveSchoolScopeForAdmin,
+} from "@/lib/authHelper";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/subjects");
@@ -55,13 +59,10 @@ export async function handleSubjectsPost(req: Request) {
     const auth = await requireAdminPermission(req, "settings.manage");
     if (!auth.authorized) return auth.errorResponse!;
     const db = getDb();
-    const schoolId = await resolveSchoolScopeForAdmin(req, auth.admin!);
     const body = await req.json();
     const { action, id, school_id, name, description, color, is_active } = body;
     // Chỉ cho phép ghi trong phạm vi tổ chức của tài khoản đang đăng nhập.
-    const targetSchoolId = school_id
-      ? await resolveSchoolScopeForAdmin(req, auth.admin!)
-      : schoolId;
+    const targetSchoolId = await resolveSchoolScopeForAdmin(req, auth.admin!, school_id);
 
     // 1. Thêm bộ môn mới
     if (action === "create" || !action) {
@@ -101,6 +102,8 @@ export async function handleSubjectsPost(req: Request) {
           { status: 400 }
         );
       }
+      const scopeCheck = await assertEntityInAdminScope("subjects", String(id), auth.admin!);
+      if (!scopeCheck.ok) return scopeCheck.errorResponse;
 
       await db.execute({
         sql: `UPDATE subjects 
@@ -126,6 +129,8 @@ export async function handleSubjectsPost(req: Request) {
           { status: 400 }
         );
       }
+      const scopeCheck = await assertEntityInAdminScope("subjects", String(id), auth.admin!);
+      if (!scopeCheck.ok) return scopeCheck.errorResponse;
 
       await db.execute({
         sql: "DELETE FROM subjects WHERE id = ?",

@@ -652,7 +652,7 @@ export const SmartExcelImportModal: React.FC<SmartExcelImportModalProps> = ({
               </div>
 
               {/* Hướng dẫn định dạng "Giờ vào lớp" để tự động xếp lịch */}
-              <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-850/60 text-xs text-amber-900 dark:text-amber-200 space-y-2">
+              <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 text-xs text-amber-900 dark:text-amber-200 space-y-2">
                 <div className="flex items-center gap-2 font-black text-amber-950 dark:text-amber-300">
                   <Sparkles className="w-4 h-4 text-amber-600" />
                   <span>Hướng Dẫn Định Dạng Cột &quot;Giờ Vào Lớp&quot; Để Tự Động Xếp Lịch:</span>

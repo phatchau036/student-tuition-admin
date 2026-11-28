@@ -9,7 +9,11 @@
 import { NextResponse } from "next/server";
 import { ok } from "@/server/http/response";
 import { getDb, initDb } from "@/lib/db";
-import { requireAdminPermission, resolveSchoolScopeForAdmin } from "@/lib/authHelper";
+import {
+  assertEntityInAdminScope,
+  requireAdminPermission,
+  resolveSchoolScopeForAdmin,
+} from "@/lib/authHelper";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/packages");
@@ -62,7 +66,6 @@ export async function handlePackagesPost(req: Request) {
       return authCheck.errorResponse!;
     }
     const db = getDb();
-    const schoolId = await resolveSchoolScopeForAdmin(req, authCheck.admin!);
     const body = await req.json();
     const {
       action,
@@ -78,7 +81,7 @@ export async function handlePackagesPost(req: Request) {
       benefits,
       is_active,
     } = body;
-    const targetSchoolId = school_id || schoolId || "school-default";
+    const targetSchoolId = await resolveSchoolScopeForAdmin(req, authCheck.admin!, school_id);
 
     // 1. Thêm gói mới
     if (action === "create" || !action) {
@@ -122,6 +125,12 @@ export async function handlePackagesPost(req: Request) {
           { status: 400 }
         );
       }
+      const scopeCheck = await assertEntityInAdminScope(
+        "tuition_packages",
+        String(id),
+        authCheck.admin!
+      );
+      if (!scopeCheck.ok) return scopeCheck.errorResponse;
       await db.execute({
         sql: `UPDATE tuition_packages 
               SET name = ?, amount = ?, original_amount = ?, cycle_unit = ?, cycle_value = ?, discount_type = ?, discount_value = ?, benefits = ?, is_active = ?
@@ -148,6 +157,12 @@ export async function handlePackagesPost(req: Request) {
       if (!id) {
         return NextResponse.json({ success: false, message: "Thiếu mã gói!" }, { status: 400 });
       }
+      const scopeCheck = await assertEntityInAdminScope(
+        "tuition_packages",
+        String(id),
+        authCheck.admin!
+      );
+      if (!scopeCheck.ok) return scopeCheck.errorResponse;
       await db.execute({
         sql: "UPDATE tuition_packages SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END WHERE id = ?",
         args: [id],
@@ -164,6 +179,12 @@ export async function handlePackagesPost(req: Request) {
           { status: 400 }
         );
       }
+      const scopeCheck = await assertEntityInAdminScope(
+        "tuition_packages",
+        String(id),
+        authCheck.admin!
+      );
+      if (!scopeCheck.ok) return scopeCheck.errorResponse;
       await db.execute({
         sql: "DELETE FROM tuition_packages WHERE id = ?",
         args: [id],

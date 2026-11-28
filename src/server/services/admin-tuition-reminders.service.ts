@@ -8,8 +8,14 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { getSchoolIdFromRequest, getAdminFromRequest } from "@/lib/authHelper";
+import {
+  assertEntityInAdminScope,
+  getAdminFromRequest,
+  isSchoolInAdminScope,
+  resolveSchoolScopeForAdmin,
+} from "@/lib/authHelper";
 import { createLogger } from "@/lib/logger";
+import { getTodayDateStr } from "@/lib/tuition";
 import { getSchoolSettings } from "@/server/settings/schoolSettings";
 import { getErrorMessage } from "@/lib/errors";
 
@@ -17,32 +23,22 @@ const log = createLogger("api/admin/tuition-reminders");
 
 const ZALO_BOT_BASE_URL = "https://bot-api.zapps.me";
 
-// Helper lấy ngày hiện tại định dạng YYYY-MM-DD theo giờ Việt Nam
-function getTodayDateStr(): string {
-  try {
-    const d = new Date();
-    // UTC + 7
-    const utc7 = new Date(d.getTime() + 7 * 3600 * 1000);
-    return utc7.toISOString().slice(0, 10);
-  } catch {
-    return new Date().toISOString().slice(0, 10);
-  }
-}
-
 // GET /api/admin/tuition-reminders?month=YYYY-MM - Lấy danh sách và trạng thái nhắc học phí
 export async function handleAdminTuitionRemindersGet(req: Request) {
   try {
     await initDb();
     const admin = await getAdminFromRequest(req);
-    const isOwnerOrWildcard = Boolean(
-      admin && (admin.is_owner === 1 || admin.permissions.includes("*"))
-    );
-    const canAccess = Boolean(
-      admin &&
-      (isOwnerOrWildcard ||
-        admin.permissions.includes("tuition.view") ||
-        admin.permissions.includes("tuition.remind"))
-    );
+    if (!admin) {
+      return NextResponse.json(
+        { success: false, message: "Vui lòng đăng nhập tài khoản quản trị!" },
+        { status: 401 }
+      );
+    }
+    const isOwnerOrWildcard = admin.is_owner === 1 || admin.permissions.includes("*");
+    const canAccess =
+      isOwnerOrWildcard ||
+      admin.permissions.includes("tuition.view") ||
+      admin.permissions.includes("tuition.remind");
     if (!canAccess) {
       return NextResponse.json(
         { success: false, message: "Tài khoản không có quyền xem hàng đợi nhắc học phí!" },
@@ -52,9 +48,7 @@ export async function handleAdminTuitionRemindersGet(req: Request) {
     const db = getDb();
     const { searchParams } = new URL(req.url);
     const month = searchParams.get("month") || new Date().toISOString().slice(0, 7);
-    const querySchoolId = searchParams.get("school_id");
-    const headerSchoolId = getSchoolIdFromRequest(req);
-    const schoolId = querySchoolId || headerSchoolId || "school-default";
+    const schoolId = await resolveSchoolScopeForAdmin(req, admin, searchParams.get("school_id"));
     const todayStr = getTodayDateStr();
 
     const remindersRes = await db.execute({
@@ -162,12 +156,16 @@ export async function handleAdminTuitionRemindersPost(req: Request) {
   try {
     await initDb();
     const admin = await getAdminFromRequest(req);
-    const canRemind = Boolean(
-      admin &&
-      (admin.is_owner === 1 ||
-        admin.permissions.includes("*") ||
-        admin.permissions.includes("tuition.remind"))
-    );
+    if (!admin) {
+      return NextResponse.json(
+        { success: false, message: "Vui lòng đăng nhập tài khoản quản trị!" },
+        { status: 401 }
+      );
+    }
+    const canRemind =
+      admin.is_owner === 1 ||
+      admin.permissions.includes("*") ||
+      admin.permissions.includes("tuition.remind");
     if (!canRemind) {
       return NextResponse.json(
         { success: false, message: "Tài khoản không có quyền gửi nhắc học phí!" },
@@ -189,7 +187,11 @@ export async function handleAdminTuitionRemindersPost(req: Request) {
       items,
     } = body;
 
-    const querySchoolId = school_id || getSchoolIdFromRequest(req) || "school-default";
+    const targetSchoolId = await resolveSchoolScopeForAdmin(
+      req,
+      admin,
+      typeof school_id === "string" ? school_id : undefined
+    );
     const currentMonth = month || new Date().toISOString().slice(0, 7);
 
     // 1. Ghi log nhắc học phí (thường dùng khi bấm nút "Gửi Zalo" mở chat)
@@ -197,6 +199,8 @@ export async function handleAdminTuitionRemindersPost(req: Request) {
       if (!student_id) {
         return NextResponse.json({ success: false, message: "Thiếu student_id!" }, { status: 400 });
       }
+      const scopeCheck = await assertEntityInAdminScope("students", String(student_id), admin);
+      if (!scopeCheck.ok) return scopeCheck.errorResponse;
 
       const id = "remind-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7);
       await db.execute({
@@ -206,7 +210,7 @@ export async function handleAdminTuitionRemindersPost(req: Request) {
         `,
         args: [
           id,
-          querySchoolId,
+          scopeCheck.schoolId,
           String(student_id),
           currentMonth,
           Number(amount || 0),
@@ -233,6 +237,8 @@ export async function handleAdminTuitionRemindersPost(req: Request) {
       if (!student_id) {
         return NextResponse.json({ success: false, message: "Thiếu student_id!" }, { status: 400 });
       }
+      const scopeCheck = await assertEntityInAdminScope("students", String(student_id), admin);
+      if (!scopeCheck.ok) return scopeCheck.errorResponse;
 
       // Lấy Zalo Chat ID của học sinh
       const studentRes = await db.execute({
@@ -261,8 +267,8 @@ export async function handleAdminTuitionRemindersPost(req: Request) {
       }
 
       // Lấy Bot Token
-      // Token phải lấy theo đúng cơ sở đang quản lý, không dùng chung toàn hệ thống.
-      const schoolCfg = await getSchoolSettings(querySchoolId);
+      // Token phải lấy theo đúng cơ sở của học sinh, không dùng chung toàn hệ thống.
+      const schoolCfg = await getSchoolSettings(scopeCheck.schoolId);
       const botToken = schoolCfg.zalo_bot_token.trim();
 
       if (!botToken) {
@@ -301,7 +307,7 @@ export async function handleAdminTuitionRemindersPost(req: Request) {
           `,
           args: [
             id,
-            querySchoolId,
+            scopeCheck.schoolId,
             String(student_id),
             currentMonth,
             Number(amount || 0),
@@ -343,7 +349,7 @@ export async function handleAdminTuitionRemindersPost(req: Request) {
       }
 
       // Token phải lấy theo đúng cơ sở đang quản lý, không dùng chung toàn hệ thống.
-      const schoolCfg = await getSchoolSettings(querySchoolId);
+      const schoolCfg = await getSchoolSettings(targetSchoolId);
       const botToken = schoolCfg.zalo_bot_token.trim();
 
       if (!botToken) {
@@ -357,25 +363,69 @@ export async function handleAdminTuitionRemindersPost(req: Request) {
         );
       }
 
+      const submittedIds = Array.from(
+        new Set(
+          items
+            .map((it: { student_id?: unknown }) => (it?.student_id ? String(it.student_id) : ""))
+            .filter(Boolean)
+        )
+      );
+      const studentMap = new Map<string, { schoolId: string; zaloChatId: string }>();
+      if (submittedIds.length > 0) {
+        const placeholders = submittedIds.map(() => "?").join(", ");
+        const stRows = await db.execute({
+          sql: `SELECT id, school_id, zalo_chat_id FROM students WHERE id IN (${placeholders})`,
+          args: submittedIds,
+        });
+        for (const r of stRows.rows) {
+          studentMap.set(String(r.id), {
+            schoolId: r.school_id ? String(r.school_id) : "school-default",
+            zaloChatId: r.zalo_chat_id ? String(r.zalo_chat_id).trim() : "",
+          });
+        }
+      }
+
       let successCount = 0;
       let failCount = 0;
       const errors: Array<{ student_id: string; reason: string }> = [];
 
       for (const item of items) {
         const { student_id: sId, chat_id: cId, amount: itemAmount, text: itemText } = item;
-        if (!cId) {
+        const sidStr = sId ? String(sId) : "";
+        const stInfo = sidStr ? studentMap.get(sidStr) : undefined;
+        if (!stInfo) {
           failCount++;
-          errors.push({ student_id: sId, reason: "Không có Zalo Chat ID" });
+          errors.push({ student_id: sidStr, reason: "Không tìm thấy học sinh" });
+          continue;
+        }
+        if (!(await isSchoolInAdminScope(admin, stInfo.schoolId))) {
+          failCount++;
+          errors.push({
+            student_id: sidStr,
+            reason: "Học sinh không thuộc quyền quản lý cơ sở",
+          });
+          continue;
+        }
+
+        const resolvedChatId = stInfo.zaloChatId || (cId ? String(cId).trim() : "");
+        if (!resolvedChatId) {
+          failCount++;
+          errors.push({ student_id: sidStr, reason: "Không có Zalo Chat ID" });
           continue;
         }
 
         try {
-          const url = `${ZALO_BOT_BASE_URL}/bot${botToken}/sendMessage`;
+          const itemSchoolCfg =
+            stInfo.schoolId === targetSchoolId
+              ? schoolCfg
+              : await getSchoolSettings(stInfo.schoolId);
+          const itemToken = itemSchoolCfg.zalo_bot_token.trim() || botToken;
+          const url = `${ZALO_BOT_BASE_URL}/bot${itemToken}/sendMessage`;
           const res = await fetch(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              chat_id: String(cId).trim(),
+              chat_id: resolvedChatId,
               text: String(itemText || "").slice(0, 2000),
             }),
           });
@@ -390,8 +440,8 @@ export async function handleAdminTuitionRemindersPost(req: Request) {
               `,
               args: [
                 id,
-                querySchoolId,
-                String(sId),
+                stInfo.schoolId,
+                sidStr,
                 currentMonth,
                 Number(itemAmount || 0),
                 "zalo_bot",
@@ -401,11 +451,11 @@ export async function handleAdminTuitionRemindersPost(req: Request) {
             });
           } else {
             failCount++;
-            errors.push({ student_id: sId, reason: data.description || "Lỗi gửi tin nhắn" });
+            errors.push({ student_id: sidStr, reason: data.description || "Lỗi gửi tin nhắn" });
           }
         } catch (err: unknown) {
           failCount++;
-          errors.push({ student_id: sId, reason: getErrorMessage(err) || "Lỗi kết nối" });
+          errors.push({ student_id: sidStr, reason: getErrorMessage(err) || "Lỗi kết nối" });
         }
       }
 

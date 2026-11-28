@@ -38,7 +38,10 @@ export const MonthlyTuitionModal: React.FC<MonthlyTuitionModalProps> = ({
 
   const getAuthHeaders = (): Record<string, string> => {
     const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
-    return token ? { Authorization: `Bearer ${token}` } : {};
+    const headers: Record<string, string> = {};
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    if (student?.school_id) headers["x-school-id"] = student.school_id;
+    return headers;
   };
 
   // Khởi tạo trực tiếp từ props — component được remount bằng `key` mỗi lần mở

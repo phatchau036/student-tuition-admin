@@ -8,7 +8,7 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { requireAdminPermission } from "@/lib/authHelper";
+import { assertEntityInAdminScope, requireAdminPermission } from "@/lib/authHelper";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/students/id");
@@ -25,6 +25,8 @@ export async function handleStudentsIdPut(
     }
     const db = getDb();
     const { id } = await params;
+    const scopeCheck = await assertEntityInAdminScope("students", id, authCheck.admin!);
+    if (!scopeCheck.ok) return scopeCheck.errorResponse;
     const body = await req.json();
 
     const {
@@ -158,6 +160,8 @@ export async function handleStudentsIdPatch(
     }
     const db = getDb();
     const { id } = await params;
+    const scopeCheck = await assertEntityInAdminScope("students", id, authCheck.admin!);
+    if (!scopeCheck.ok) return scopeCheck.errorResponse;
     const body = await req.json();
 
     if (body?.action !== "remove_slot") {
@@ -370,18 +374,22 @@ export async function handleStudentsIdDelete(
     }
     const db = getDb();
     const { id } = await params;
+    const scopeCheck = await assertEntityInAdminScope("students", id, authCheck.admin!);
+    if (!scopeCheck.ok) return scopeCheck.errorResponse;
 
-    // Delete overrides first
+    // Xóa toàn bộ dữ liệu phụ thuộc của học sinh để không để lại bản ghi mồ côi
     await db.execute({
       sql: "DELETE FROM student_monthly_tuitions WHERE student_id = ?",
       args: [id],
     });
-
-    // Delete makeups
-    await db.execute({
-      sql: "DELETE FROM makeup_classes WHERE student_id = ?",
-      args: [id],
-    });
+    await db.execute({ sql: "DELETE FROM makeup_classes WHERE student_id = ?", args: [id] });
+    await db.execute({ sql: "DELETE FROM student_payments WHERE student_id = ?", args: [id] });
+    await db.execute({ sql: "DELETE FROM student_status_logs WHERE student_id = ?", args: [id] });
+    await db.execute({ sql: "DELETE FROM lessons WHERE student_id = ?", args: [id] });
+    await db.execute({ sql: "DELETE FROM hour_ledger WHERE student_id = ?", args: [id] });
+    await db.execute({ sql: "DELETE FROM billing_cycles WHERE student_id = ?", args: [id] });
+    await db.execute({ sql: "DELETE FROM student_plans WHERE student_id = ?", args: [id] });
+    await db.execute({ sql: "DELETE FROM tuition_reminders WHERE student_id = ?", args: [id] });
 
     // Delete student
     await db.execute({

@@ -57,8 +57,8 @@ export default function MaintenancePage() {
           </h1>
 
           <p className="text-xs sm:text-sm text-slate-400 leading-relaxed max-w-md mx-auto">
-            Hệ thống đang tự động tải và cài đặt phiên bản mới nhất từ kho mã nguồn GitHub để bổ
-            sung tính năng và tối ưu hiệu năng.
+            Hệ thống đang tự động cập nhật phiên bản mới để bổ sung tính năng và nâng cao hiệu năng.
+            Xin vui lòng chờ trong giây lát.
           </p>
         </div>
 

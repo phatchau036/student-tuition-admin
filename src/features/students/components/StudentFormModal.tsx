@@ -15,7 +15,12 @@ import {
   DAYS_OF_WEEK,
   DbRow,
 } from "@/lib/types";
-import { calculateStudentTuition, formatVND, formatTimeSlotLabel } from "@/lib/tuition";
+import {
+  calculateStudentTuition,
+  formatVND,
+  formatTimeSlotLabel,
+  getTodayDateStr,
+} from "@/lib/tuition";
 import { checkClassCapacityForSchedule } from "@/lib/shiftDetection";
 import { useToast } from "@/components/ui/Toast";
 import {
@@ -242,7 +247,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       setSubjectId(foundSubject);
       setTeacherId(foundTeacher || teachers[0]?.id || "");
       setTuitionPackageId(tuitionPackages[0]?.id || "");
-      setStartDate(new Date().toISOString().slice(0, 10)); // Mặc định vào ngày hiện tại
+      setStartDate(getTodayDateStr()); // Mặc định vào ngày hiện tại
       setDurationMode(defaultDurationMode);
 
       const defaultPreset = schedulePresets.find((p) => p.is_default) || schedulePresets[0];
@@ -725,7 +730,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => setStartDate(new Date().toISOString().slice(0, 10))}
+                  onClick={() => setStartDate(getTodayDateStr())}
                   className="px-3 py-1.5 text-xs font-black rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white shadow-xs transition flex items-center gap-1.5 shrink-0 cursor-pointer"
                   title="Chọn ngày hôm nay"
                 >

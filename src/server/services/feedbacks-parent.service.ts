@@ -10,7 +10,12 @@ import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import { notifyAdminViaZaloBot } from "@/lib/zaloBot";
 import { createLogger } from "@/lib/logger";
-import { requireAdminPermission } from "@/lib/authHelper";
+import {
+  assertEntityInAdminScope,
+  requireAdminPermission,
+  resolveSchoolIdByHost,
+  resolveSchoolScopeForAdmin,
+} from "@/lib/authHelper";
 
 const log = createLogger("api/feedbacks/parent");
 
@@ -20,19 +25,12 @@ export async function handleFeedbacksParentGet(req: Request) {
     const auth = await requireAdminPermission(req, "settings.manage");
     if (!auth.authorized) return auth.errorResponse!;
     const db = getDb();
-    const { searchParams } = new URL(req.url);
-    const schoolId = searchParams.get("school_id") || "";
+    const schoolId = await resolveSchoolScopeForAdmin(req, auth.admin!);
 
-    let sql = "SELECT * FROM parent_feedbacks";
-    const args: (string | number | null)[] = [];
-
-    if (schoolId) {
-      sql += " WHERE school_id = ?";
-      args.push(schoolId);
-    }
-    sql += " ORDER BY created_at DESC";
-
-    const res = await db.execute({ sql, args });
+    const res = await db.execute({
+      sql: "SELECT * FROM parent_feedbacks WHERE school_id = ? ORDER BY created_at DESC",
+      args: [schoolId],
+    });
     return NextResponse.json({
       success: true,
       data: res.rows.map((r) => ({
@@ -74,12 +72,16 @@ export async function handleFeedbacksParentPost(req: Request) {
       content = "",
     } = body;
 
-    if (!content.trim()) {
+    if (!String(content).trim()) {
       return NextResponse.json(
         { success: false, message: "Vui lòng nhập nội dung góp ý!" },
         { status: 400 }
       );
     }
+
+    const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
+    const domainSchoolId = await resolveSchoolIdByHost(rawHost);
+    const targetSchoolId = domainSchoolId || String(school_id || "school-default").trim();
 
     const id = `pfb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     await db.execute({
@@ -89,25 +91,25 @@ export async function handleFeedbacksParentPost(req: Request) {
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
       args: [
         id,
-        school_id,
-        student_name.trim(),
-        parent_name.trim(),
-        parent_phone.trim(),
+        targetSchoolId,
+        String(student_name).trim(),
+        String(parent_name).trim(),
+        String(parent_phone).trim(),
         category,
         Number(rating) || 5,
-        content.trim(),
+        String(content).trim(),
       ],
     });
 
-    // 🔔 Bắn thông báo Zalo cho Admin khi có phụ huynh gửi góp ý / đánh giá
+    // 🔔 Bắn thông báo Zalo cho đúng cơ sở nhận góp ý
     const starStr = "⭐".repeat(Math.min(5, Math.max(1, Number(rating) || 5)));
     const msgForAdmin = `💬 [GÓP Ý MỚI TỪ PHỤ HUYNH]
-• Phụ huynh: ${parent_name.trim() || "Phụ huynh"} (SĐT: ${parent_phone.trim() || "—"})
-• Học sinh: ${student_name.trim() || "—"}
+• Phụ huynh: ${String(parent_name).trim() || "Phụ huynh"} (SĐT: ${String(parent_phone).trim() || "—"})
+• Học sinh: ${String(student_name).trim() || "—"}
 • Đánh giá: ${starStr} (Danh mục: ${category})
-• Nội dung: "${content.trim()}"`;
+• Nội dung: "${String(content).trim()}"`;
 
-    notifyAdminViaZaloBot(msgForAdmin, "parent_feedback").catch(() => {});
+    notifyAdminViaZaloBot(msgForAdmin, "parent_feedback", targetSchoolId).catch(() => {});
 
     return NextResponse.json({
       success: true,
@@ -139,6 +141,9 @@ export async function handleFeedbacksParentPatch(req: Request) {
         { status: 400 }
       );
     }
+
+    const scopeCheck = await assertEntityInAdminScope("parent_feedbacks", String(id), auth.admin!);
+    if (!scopeCheck.ok) return scopeCheck.errorResponse;
 
     await db.execute({
       sql: `UPDATE parent_feedbacks 

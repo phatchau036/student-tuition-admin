@@ -8,7 +8,8 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { getSchoolIdFromRequest, getAdminFromRequest } from "@/lib/authHelper";
+import { assertEntityInAdminScope, getAdminFromRequest } from "@/lib/authHelper";
+import { getTodayDateStr } from "@/lib/tuition";
 import { StudentStatus } from "@/lib/types";
 import { createLogger } from "@/lib/logger";
 
@@ -18,8 +19,18 @@ const log = createLogger("api/students/bulk-action");
 export async function handleStudentsBulkActionPost(req: Request) {
   try {
     await initDb();
+    const admin = await getAdminFromRequest(req);
+    if (!admin) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Phiên đăng nhập không hợp lệ hoặc đã hết hạn! Vui lòng đăng nhập lại.",
+        },
+        { status: 401 }
+      );
+    }
+
     const db = getDb();
-    const _schoolId = getSchoolIdFromRequest(req);
     const body = await req.json();
 
     const {
@@ -38,14 +49,9 @@ export async function handleStudentsBulkActionPost(req: Request) {
     }
 
     // Kiểm tra quyền theo từng loại thao tác
-    const admin = await getAdminFromRequest(req);
-    const isOwnerOrWildcard = Boolean(
-      admin && (admin.is_owner === 1 || admin.permissions.includes("*"))
-    );
+    const isOwnerOrWildcard = admin.is_owner === 1 || admin.permissions.includes("*");
     const requiredPerm = action === "delete" ? "students.delete" : "students.status";
-    const canRun = Boolean(
-      admin && (isOwnerOrWildcard || admin.permissions.includes(requiredPerm))
-    );
+    const canRun = isOwnerOrWildcard || admin.permissions.includes(requiredPerm);
     if (!canRun) {
       return NextResponse.json(
         {
@@ -56,12 +62,17 @@ export async function handleStudentsBulkActionPost(req: Request) {
       );
     }
 
+    // Xác minh toàn bộ student_ids đều thuộc phạm vi tổ chức của admin trước khi thực hiện
+    for (const id of student_ids) {
+      const scopeCheck = await assertEntityInAdminScope("students", String(id), admin);
+      if (!scopeCheck.ok) return scopeCheck.errorResponse;
+    }
+
     const count = student_ids.length;
 
     // 1. THAO TÁC XÓA HÀNG LOẠT
     if (action === "delete") {
       for (const id of student_ids) {
-        // Xóa các bảng phụ thuộc
         await db.execute({
           sql: "DELETE FROM student_monthly_tuitions WHERE student_id = ?",
           args: [id],
@@ -72,6 +83,11 @@ export async function handleStudentsBulkActionPost(req: Request) {
           sql: "DELETE FROM student_status_logs WHERE student_id = ?",
           args: [id],
         });
+        await db.execute({ sql: "DELETE FROM lessons WHERE student_id = ?", args: [id] });
+        await db.execute({ sql: "DELETE FROM hour_ledger WHERE student_id = ?", args: [id] });
+        await db.execute({ sql: "DELETE FROM billing_cycles WHERE student_id = ?", args: [id] });
+        await db.execute({ sql: "DELETE FROM student_plans WHERE student_id = ?", args: [id] });
+        await db.execute({ sql: "DELETE FROM tuition_reminders WHERE student_id = ?", args: [id] });
         await db.execute({ sql: "DELETE FROM students WHERE id = ?", args: [id] });
       }
 
@@ -89,13 +105,12 @@ export async function handleStudentsBulkActionPost(req: Request) {
       else if (action === "drop") toStatus = "dropped";
       else if (action === "resume") toStatus = "studying";
 
-      const effDate = effective_date || new Date().toISOString().slice(0, 10);
+      const effDate = effective_date || getTodayDateStr();
       const retDate = action === "reserve" ? return_date || null : null;
       const month = effDate.slice(0, 7);
       const nowTimestamp = new Date().toISOString().replace("T", " ").slice(0, 19);
 
       for (const id of student_ids) {
-        // Lấy status hiện tại
         const stRes = await db.execute({
           sql: "SELECT status FROM students WHERE id = ?",
           args: [id],
@@ -105,7 +120,6 @@ export async function handleStudentsBulkActionPost(req: Request) {
             ? (String(stRes.rows[0].status || "studying") as StudentStatus)
             : "studying";
 
-        // Cập nhật học sinh
         await db.execute({
           sql: `UPDATE students 
                 SET status = ?, 
@@ -116,7 +130,6 @@ export async function handleStudentsBulkActionPost(req: Request) {
           args: [toStatus, effDate, retDate, reason || "", id],
         });
 
-        // Ghi log biến động
         const logId = `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
         await db.execute({
           sql: `INSERT INTO student_status_logs 

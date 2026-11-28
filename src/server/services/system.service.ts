@@ -9,6 +9,7 @@
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import { clearDomainCache, getSystemAdminFromRequest } from "@/lib/authHelper";
+import { hashPassword } from "@/lib/passwordHash";
 import { createLogger } from "@/lib/logger";
 import { getErrorMessage } from "@/lib/errors";
 
@@ -265,6 +266,7 @@ export async function handleSystemPost(req: Request) {
         }
       }
 
+      clearDomainCache();
       return NextResponse.json({
         success: true,
         message: "Tạo trường mới thành công!",
@@ -296,7 +298,13 @@ export async function handleSystemPost(req: Request) {
       const id = `admin-${Date.now()}`;
       await db.execute({
         sql: "INSERT INTO school_admins (id, school_id, username, password, full_name, is_owner, is_active) VALUES (?, ?, ?, ?, ?, 1, 1)",
-        args: [id, school_id, username.trim().toLowerCase(), password.trim(), full_name.trim()],
+        args: [
+          id,
+          school_id,
+          username.trim().toLowerCase(),
+          hashPassword(password.trim()),
+          full_name.trim(),
+        ],
       });
 
       return NextResponse.json({
@@ -389,18 +397,46 @@ export async function handleSystemPost(req: Request) {
         );
       }
 
-      await db.execute({ sql: "DELETE FROM school_admins WHERE school_id = ?", args: [school_id] });
-      await db.execute({ sql: "DELETE FROM students WHERE school_id = ?", args: [school_id] });
-      await db.execute({ sql: "DELETE FROM teachers WHERE school_id = ?", args: [school_id] });
-      await db.execute({ sql: "DELETE FROM time_slots WHERE school_id = ?", args: [school_id] });
-      await db.execute({
-        sql: "DELETE FROM level_surcharges WHERE school_id = ?",
-        args: [school_id],
-      });
-      await db.execute({
-        sql: "DELETE FROM discount_presets WHERE school_id = ?",
-        args: [school_id],
-      });
+      const studentChildTables = [
+        "student_payments",
+        "student_monthly_tuitions",
+        "student_status_logs",
+        "makeup_classes",
+        "lessons",
+        "hour_ledger",
+        "billing_cycles",
+        "student_plans",
+        "tuition_reminders",
+      ];
+      for (const tbl of studentChildTables) {
+        await db.execute({
+          sql: `DELETE FROM ${tbl} WHERE student_id IN (SELECT id FROM students WHERE school_id = ?)`,
+          args: [school_id],
+        });
+      }
+
+      const schoolScopedTables = [
+        "classes",
+        "subjects",
+        "tuition_packages",
+        "admin_roles",
+        "teacher_leaves",
+        "tuition_reminders",
+        "parent_feedbacks",
+        "zalo_inbound_messages",
+        "school_admins",
+        "students",
+        "teachers",
+        "time_slots",
+        "level_surcharges",
+        "discount_presets",
+      ];
+      for (const tbl of schoolScopedTables) {
+        await db.execute({
+          sql: `DELETE FROM ${tbl} WHERE school_id = ?`,
+          args: [school_id],
+        });
+      }
       await db.execute({ sql: "DELETE FROM schools WHERE id = ?", args: [school_id] });
 
       clearDomainCache();
@@ -428,7 +464,7 @@ export async function handleSystemPost(req: Request) {
       }
       await db.execute({
         sql: "UPDATE school_admins SET password = ? WHERE id = ?",
-        args: [String(new_password).trim(), admin_id],
+        args: [hashPassword(String(new_password).trim()), admin_id],
       });
       return NextResponse.json({
         success: true,

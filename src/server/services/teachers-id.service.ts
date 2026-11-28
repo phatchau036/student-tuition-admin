@@ -9,7 +9,7 @@
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
-import { requireAdminPermission } from "@/lib/authHelper";
+import { assertEntityInAdminScope, requireAdminPermission } from "@/lib/authHelper";
 
 const log = createLogger("api/teachers/id");
 
@@ -23,6 +23,8 @@ export async function handleTeachersIdPut(
     if (!auth.authorized) return auth.errorResponse!;
     const db = getDb();
     const { id } = await params;
+    const scopeCheck = await assertEntityInAdminScope("teachers", id, auth.admin!);
+    if (!scopeCheck.ok) return scopeCheck.errorResponse;
     const body = await req.json();
 
     const {
@@ -100,10 +102,16 @@ export async function handleTeachersIdDelete(
     if (!auth.authorized) return auth.errorResponse!;
     const db = getDb();
     const { id } = await params;
+    const scopeCheck = await assertEntityInAdminScope("teachers", id, auth.admin!);
+    if (!scopeCheck.ok) return scopeCheck.errorResponse;
 
-    // Unassign teacher from students
+    // Unassign teacher from students & classes
     await db.execute({
       sql: "UPDATE students SET teacher_id = NULL WHERE teacher_id = ?",
+      args: [id],
+    });
+    await db.execute({
+      sql: "UPDATE classes SET teacher_id = NULL WHERE teacher_id = ?",
       args: [id],
     });
 

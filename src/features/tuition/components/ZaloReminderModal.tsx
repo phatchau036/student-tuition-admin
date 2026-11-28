@@ -21,6 +21,8 @@ interface ZaloReminderModalProps {
   onClose: () => void;
   student: Student | null;
   selectedMonth: string;
+  schoolId?: string;
+  schoolName?: string;
 }
 
 export const ZaloReminderModal: React.FC<ZaloReminderModalProps> = ({
@@ -28,6 +30,8 @@ export const ZaloReminderModal: React.FC<ZaloReminderModalProps> = ({
   onClose,
   student,
   selectedMonth,
+  schoolId,
+  schoolName,
 }) => {
   const { showToast } = useToast();
   const [copied, setCopied] = useState(false);
@@ -35,10 +39,20 @@ export const ZaloReminderModal: React.FC<ZaloReminderModalProps> = ({
 
   if (!isOpen || !student) return null;
 
+  const getAuthHeaders = (): Record<string, string> => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
+    const resolvedSchool = schoolId || student.school_id || "";
+    return {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(resolvedSchool ? { "x-school-id": resolvedSchool } : {}),
+    };
+  };
+
   const rawPhone = student.phone ? student.phone.replace(/\D/g, "") : "";
   const zaloChatUrl = `https://zalo.me/${rawPhone}`;
   const amountStr = formatVND(student.current_tuition);
   const monthDisplay = formatMonthDisplay(selectedMonth);
+  const centerLabel = schoolName?.trim() || "Trung tâm";
 
   // Parse breakdown of custom items and surcharges if present
   const breakdownParts: string[] = [];
@@ -67,13 +81,13 @@ export const ZaloReminderModal: React.FC<ZaloReminderModalProps> = ({
 
   // Mẫu tin nhắn nhắc học phí chuẩn mực, lịch sự và chuyên nghiệp
   const messageTemplate = `Kính gửi Quý phụ huynh học sinh ${student.name},
-Trung tâm xin thông báo về kỳ đóng học phí ${monthDisplay}:
+${centerLabel} xin thông báo về kỳ đóng học phí ${monthDisplay}:
 - Học sinh: ${student.name} (${student.level_name || "Lớp học"})
 - Gói áp dụng: ${student.tuition_package_name || "Gói học phí chuẩn"}${breakdownLines}
 - Tổng học phí cần thanh toán: ${amountStr}
 
-Quý phụ huynh vui lòng hoàn tất học phí để trung tâm duy trì lịch học ổn định cho bé. Nếu quý phụ huynh đã thanh toán, xin vui lòng bỏ qua thông báo này.
-Trung tâm xin trân trọng cảm ơn!`;
+Quý phụ huynh vui lòng hoàn tất học phí để ${centerLabel.toLowerCase()} duy trì lịch học ổn định cho bé. Nếu quý phụ huynh đã thanh toán, xin vui lòng bỏ qua thông báo này.
+${centerLabel} xin trân trọng cảm ơn!`;
 
   const handleCopy = () => {
     navigator.clipboard.writeText(messageTemplate);
@@ -95,9 +109,10 @@ Trung tâm xin trân trọng cảm ơn!`;
       setIsSendingBot(true);
       const res = await fetch("/api/zalo-bot", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
         body: JSON.stringify({
           action: "send_message",
+          school_id: schoolId || student.school_id || undefined,
           chat_id: student.zalo_chat_id,
           text: messageTemplate,
         }),

@@ -8,7 +8,7 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { requireAdminPermission } from "@/lib/authHelper";
+import { assertEntityInAdminScope, requireAdminPermission } from "@/lib/authHelper";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/tuition-override");
@@ -31,6 +31,15 @@ export async function handleTuitionOverridePost(req: Request) {
         { success: false, message: "Thiếu thông tin học sinh hoặc tháng!" },
         { status: 400 }
       );
+    }
+
+    const scopeCheck = await assertEntityInAdminScope(
+      "students",
+      String(student_id),
+      authCheck.admin!
+    );
+    if (!scopeCheck.ok) {
+      return scopeCheck.errorResponse;
     }
 
     // Action to reset/remove override back to standard

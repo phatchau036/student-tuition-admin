@@ -1,36 +1,25 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   ShieldCheck,
   Building2,
   Users,
-  Plus,
-  Trash2,
   KeyRound,
   ExternalLink,
   CheckCircle2,
   AlertCircle,
-  Copy,
-  Lock,
   LogOut,
-  Globe,
-  Edit2,
-  Eye,
-  EyeOff,
   Sparkles,
   RefreshCw,
-  Check,
   Inbox,
-  UserCheck,
-  Clock,
-  CheckSquare,
-  Play,
-  RotateCcw,
+  Lock,
 } from "lucide-react";
 import Link from "next/link";
 import { SystemFeedback, SystemTeamMember } from "@/lib/types";
 import { createLogger } from "@/lib/logger";
+import { generateAdminUsernameFromSchool, generateRandomPassword } from "@/lib/credentialGen";
+import { getErrorMessage } from "@/lib/errors";
 import {
   SystemLoginScreen,
   SystemLoadingScreen,
@@ -38,44 +27,40 @@ import {
 import { AiConfigTab } from "@/features/system/components/AiConfigTab";
 import { SystemAccountTab } from "@/features/system/components/SystemAccountTab";
 import { SystemMaintenanceTab } from "@/features/system/components/SystemMaintenanceTab";
+import { SchoolsManagementTab } from "@/features/system/components/SchoolsManagementTab";
+import { FeedbackTasksTab } from "@/features/system/components/FeedbackTasksTab";
+import { SchoolCrudModals } from "@/features/system/components/SchoolCrudModals";
+import { AdminAccountModals } from "@/features/system/components/AdminAccountModals";
+import { SystemWorkflowModals } from "@/features/system/components/SystemWorkflowModals";
+import {
+  SystemNavigationTab,
+  SystemSchool,
+  SystemSchoolAdmin,
+  SystemToastMessage,
+  SystemUpdateCheckResult,
+} from "@/features/system/components/systemTypes";
 
 const log = createLogger("page/he-thong");
-import { generateAdminUsernameFromSchool, generateRandomPassword } from "@/lib/credentialGen";
-import { getErrorMessage } from "@/lib/errors";
 
-interface School {
-  id: string;
-  name: string;
-  code: string;
-  school_type?: "TT" | "TH";
-  street?: string;
-  city?: string;
-  branch_num?: string | number;
-  address: string;
-  phone: string;
-  domain?: string;
-  subdomain?: string;
-  ip_restriction_enabled?: number;
-  allowed_ips?: string;
-  created_at: string;
-  admin_count: number;
-  student_count: number;
-  active_student_count?: number;
-  reserved_student_count?: number;
-  dropped_student_count?: number;
-  teacher_count: number;
-}
+const DEFAULT_SCHOOL_FORM = {
+  name: "",
+  code: "",
+  schoolType: "TT" as "TT" | "TH",
+  street: "",
+  city: "TPHCM",
+  branchNum: "1",
+  address: "",
+  phone: "",
+  domain: "",
+  subdomain: "",
+};
 
-interface SchoolAdmin {
-  id: string;
-  school_id: string;
-  username: string;
-  password?: string;
-  full_name: string;
-  is_owner?: number;
-  school_name: string;
-  school_code: string;
-  created_at: string;
+function getSystemAuthHeaders(withJson = true): Record<string, string> {
+  const token = typeof window !== "undefined" ? localStorage.getItem("system_token") : null;
+  const headers: Record<string, string> = {};
+  if (withJson) headers["Content-Type"] = "application/json";
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+  return headers;
 }
 
 export default function SystemAdminPage() {
@@ -84,42 +69,19 @@ export default function SystemAdminPage() {
   const [authPassword, setAuthPassword] = useState("");
   const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
 
-  const [schools, setSchools] = useState<School[]>([]);
-  const [admins, setAdmins] = useState<SchoolAdmin[]>([]);
-  const [_isLoading, setIsLoading] = useState(false);
+  const [schools, setSchools] = useState<SystemSchool[]>([]);
+  const [admins, setAdmins] = useState<SystemSchoolAdmin[]>([]);
 
-  // Password visibility map for admins
-  const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
-
-  // Modal create school
+  // Create & Edit School Modals
   const [isSchoolModalOpen, setIsSchoolModalOpen] = useState(false);
-  const [newSchoolName, setNewSchoolName] = useState("");
-  const [newSchoolCode, setNewSchoolCode] = useState("");
-  const [newSchoolType, setNewSchoolType] = useState<"TT" | "TH">("TT");
-  const [newSchoolStreet, setNewSchoolStreet] = useState("");
-  const [newSchoolCity, setNewSchoolCity] = useState("TPHCM");
-  const [newSchoolBranchNum, setNewSchoolBranchNum] = useState("1");
-  const [newSchoolAddress, setNewSchoolAddress] = useState("");
-  const [newSchoolPhone, setNewSchoolPhone] = useState("");
-  const [newSchoolDomain, setNewSchoolDomain] = useState("");
-  const [newSchoolSubdomain, setNewSchoolSubdomain] = useState("");
+  const [createSchoolForm, setCreateSchoolForm] = useState(DEFAULT_SCHOOL_FORM);
 
-  // Modal edit school (Đổi tên & thông tin trung tâm)
   const [isEditSchoolModalOpen, setIsEditSchoolModalOpen] = useState(false);
   const [editingSchoolId, setEditingSchoolId] = useState("");
-  const [editSchoolName, setEditSchoolName] = useState("");
-  const [editSchoolCode, setEditSchoolCode] = useState("");
-  const [editSchoolType, setEditSchoolType] = useState<"TT" | "TH">("TT");
-  const [editSchoolStreet, setEditSchoolStreet] = useState("");
-  const [editSchoolCity, setEditSchoolCity] = useState("TPHCM");
-  const [editSchoolBranchNum, setEditSchoolBranchNum] = useState("1");
-  const [editSchoolAddress, setEditSchoolAddress] = useState("");
-  const [editSchoolPhone, setEditSchoolPhone] = useState("");
-  const [editSchoolDomain, setEditSchoolDomain] = useState("");
-  const [editSchoolSubdomain, setEditSchoolSubdomain] = useState("");
+  const [editSchoolForm, setEditSchoolForm] = useState(DEFAULT_SCHOOL_FORM);
   const [isSavingSchoolEdit, setIsSavingSchoolEdit] = useState(false);
 
-  // Modal create admin với bộ sinh thông minh
+  // Create Admin Modal
   const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
   const [selectedSchoolId, setSelectedSchoolId] = useState("");
   const [adminFullName, setAdminFullName] = useState("");
@@ -127,80 +89,266 @@ export default function SystemAdminPage() {
   const [adminPassword, setAdminPassword] = useState("");
   const [isSubmittingAdmin, setIsSubmittingAdmin] = useState(false);
 
-  // Feedbacks & Task Workflow (Chưa làm / Đang làm / Đã làm)
+  // Feedbacks & TpTeam Workflow
   const [systemFeedbacks, setSystemFeedbacks] = useState<SystemFeedback[]>([]);
   const [isLoadingFeedbacks, setIsLoadingFeedbacks] = useState(false);
-  const [feedbackTaskTab, setFeedbackTaskTab] = useState<"pending" | "in_progress" | "completed">(
-    "pending"
-  );
-  const [activeFeedbackReplyId, setActiveFeedbackReplyId] = useState<string | null>(null);
-  const [feedbackReplyText, setFeedbackReplyText] = useState("");
-  const [feedbackStatusUpdate, setFeedbackStatusUpdate] = useState<
-    "pending" | "in_progress" | "in_review" | "planned" | "completed"
-  >("in_progress");
-
-  // TpTeam Members Management & Task Assignment Modal
   const [teamMembers, setTeamMembers] = useState<SystemTeamMember[]>([]);
-  const [_isLoadingTeam, setIsLoadingTeam] = useState(false);
   const [isTeamModalOpen, setIsTeamModalOpen] = useState(false);
-  const [newMemberName, setNewMemberName] = useState("");
-  const [newMemberRole, setNewMemberRole] = useState<
-    "developer" | "tester" | "manager" | "support"
-  >("developer");
-  const [newMemberPhone, setNewMemberPhone] = useState("");
   const [isSavingMember, setIsSavingMember] = useState(false);
 
-  // Assign Task Modal (Bấm nhận việc chọn mình là ai)
   const [assignModalTask, setAssignModalTask] = useState<SystemFeedback | null>(null);
   const [selectedAssigneeId, setSelectedAssigneeId] = useState("");
   const [customAssigneeName, setCustomAssigneeName] = useState("");
   const [isSubmittingAssign, setIsSubmittingAssign] = useState(false);
 
-  // Complete Task Modal (Tick hoàn thành nhiệm vụ)
   const [completeModalTask, setCompleteModalTask] = useState<SystemFeedback | null>(null);
   const [completeReplyNote, setCompleteReplyNote] = useState("");
   const [isSubmittingComplete, setIsSubmittingComplete] = useState(false);
 
-  // Modal IP Whitelist for School
+  // IP Whitelist Modal
   const [isIpModalOpen, setIsIpModalOpen] = useState(false);
-  const [editingSchoolForIp, setEditingSchoolForIp] = useState<School | null>(null);
+  const [editingSchoolForIp, setEditingSchoolForIp] = useState<SystemSchool | null>(null);
   const [ipEnabled, setIpEnabled] = useState(false);
   const [allowedIpsText, setAllowedIpsText] = useState("");
   const [isSavingIp, setIsSavingIp] = useState(false);
 
-  // Auto Upgrade from GitHub state
+  // Auto Upgrade from GitHub
   const [isUpgrading, setIsUpgrading] = useState(false);
   const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
   const [upgradeLogs, setUpgradeLogs] = useState<string[]>([]);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
-  const [updateCheckResult, setUpdateCheckResult] = useState<{
-    has_update: boolean;
-    commits_behind?: number;
-    local_commit?: string;
-    local_log?: string;
-    remote_commit?: string;
-    remote_log?: string;
-    error_message?: string;
-  } | null>(null);
+  const [updateCheckResult, setUpdateCheckResult] = useState<SystemUpdateCheckResult | null>(null);
+  const upgradePollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Navigation Tab State for System Admin Page
-  const [activeSystemTab, setActiveSystemTab] = useState<
-    "schools" | "feedbacks" | "maintenance" | "ai" | "account"
-  >("schools");
-
-  // State đổi tài khoản & mật khẩu hệ thống
+  // Navigation & System Account Credentials
+  const [activeSystemTab, setActiveSystemTab] = useState<SystemNavigationTab>("schools");
   const [changeSystemCurrentPass, setChangeSystemCurrentPass] = useState("");
   const [changeSystemNewUsername, setChangeSystemNewUsername] = useState("");
   const [changeSystemNewPass, setChangeSystemNewPass] = useState("");
   const [changeSystemConfirmPass, setChangeSystemConfirmPass] = useState("");
   const [isChangingSystemCreds, setIsChangingSystemCreds] = useState(false);
 
-  useEffect(() => {
-    if (authUsername && !changeSystemNewUsername) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- Đồng bộ state khi mở modal hoặc nạp dữ liệu; sẽ chuyển sang pattern key-remount ở Giai đoạn 2.
-      setChangeSystemNewUsername(authUsername);
+  // Global AI Configuration
+  const [aiBaseUrl, setAiBaseUrl] = useState("");
+  const [aiApiKey, setAiApiKey] = useState("");
+  const [aiModel, setAiModel] = useState("gemini-3.8-flash");
+  const [aiIsActive, setAiIsActive] = useState(true);
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [isTestingAi, setIsTestingAi] = useState(false);
+  const [isSavingAi, setIsSavingAi] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<{
+    success: boolean;
+    message: string;
+    elapsed_ms?: number;
+    reply?: string;
+  } | null>(null);
+
+  // Delete & Reset Password Modals
+  const [schoolToDelete, setSchoolToDelete] = useState<SystemSchool | null>(null);
+  const [isDeletingSchool, setIsDeletingSchool] = useState(false);
+  const [adminToDelete, setAdminToDelete] = useState<SystemSchoolAdmin | null>(null);
+  const [isDeletingAdmin, setIsDeletingAdmin] = useState(false);
+  const [adminToResetPass, setAdminToResetPass] = useState<SystemSchoolAdmin | null>(null);
+  const [resetAdminNewPass, setResetAdminNewPass] = useState("");
+  const [isResettingAdminPass, setIsResettingAdminPass] = useState(false);
+
+  const [toastMessage, setToastMessage] = useState<SystemToastMessage | null>(null);
+
+  const showToast = useCallback((text: string, type: SystemToastMessage["type"] = "success") => {
+    setToastMessage({ text, type });
+    setTimeout(() => setToastMessage(null), 3500);
+  }, []);
+
+  const copyToClipboard = (text: string, label: string = "mật khẩu") => {
+    navigator.clipboard.writeText(text);
+    showToast(`Đã sao chép ${label} vào clipboard!`, "success");
+  };
+
+  const loadTeamMembers = useCallback(async () => {
+    try {
+      const res = await fetch("/api/system/team", {
+        headers: getSystemAuthHeaders(false),
+      });
+      const json = await res.json();
+      if (json.success) {
+        setTeamMembers(json.data || []);
+      }
+    } catch {
+      log.error("Lỗi khi tải thành viên team");
     }
-  }, [authUsername, changeSystemNewUsername]);
+  }, []);
+
+  const loadSystemFeedbacks = useCallback(async () => {
+    try {
+      setIsLoadingFeedbacks(true);
+      const res = await fetch("/api/feedbacks/system", {
+        headers: getSystemAuthHeaders(false),
+      });
+      const json = await res.json();
+      if (json.success) {
+        setSystemFeedbacks(json.data || []);
+      }
+    } catch {
+      log.error("Lỗi khi tải danh sách góp ý");
+    } finally {
+      setIsLoadingFeedbacks(false);
+    }
+  }, []);
+
+  const loadData = useCallback(async () => {
+    try {
+      const res = await fetch("/api/system", { headers: getSystemAuthHeaders(false) });
+      const json = await res.json();
+      if (json.success) {
+        setSchools(json.data.schools);
+        setAdmins(json.data.admins);
+        if (json.data.ai_config) {
+          setAiBaseUrl(json.data.ai_config.ai_base_url || "");
+          setAiApiKey(json.data.ai_config.ai_api_key || "");
+          setAiModel(json.data.ai_config.ai_model || "gemini-3.8-flash");
+          setAiIsActive(json.data.ai_config.ai_is_active !== false);
+        }
+        if (json.data.schools.length > 0) {
+          setSelectedSchoolId((prev) => prev || json.data.schools[0].id);
+        }
+      }
+      void loadSystemFeedbacks();
+      void loadTeamMembers();
+    } catch {
+      showToast("Lỗi kết nối khi tải dữ liệu hệ thống!", "error");
+    }
+  }, [loadSystemFeedbacks, loadTeamMembers, showToast]);
+
+  // 1. Kiểm tra xác thực token khi tải trang
+  useEffect(() => {
+    const checkInitialAuth = async () => {
+      try {
+        const res = await fetch("/api/system/auth", {
+          headers: getSystemAuthHeaders(false),
+        });
+        const json = await res.json();
+        if (json.authenticated) {
+          setIsAuthenticated(true);
+          if (json.user?.username) {
+            setAuthUsername(json.user.username);
+            setChangeSystemNewUsername((prev) => prev || json.user.username);
+          }
+          void loadData();
+        } else {
+          localStorage.removeItem("system_token");
+          setIsAuthenticated(false);
+        }
+      } catch {
+        setIsAuthenticated(false);
+      }
+    };
+    void checkInitialAuth();
+  }, [loadData]);
+
+  // Dọn dẹp polling nâng cấp khi rời trang
+  useEffect(() => {
+    return () => {
+      if (upgradePollRef.current) {
+        clearInterval(upgradePollRef.current);
+        upgradePollRef.current = null;
+      }
+    };
+  }, []);
+
+  // Polling mỗi 20s hoặc khi focus lại tab để phát hiện ngay nếu mật khẩu bị đổi từ nơi khác
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let cancelled = false;
+
+    const pollAuth = async () => {
+      const token = localStorage.getItem("system_token");
+      if (!token) return;
+      try {
+        const res = await fetch("/api/system/auth", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const json = await res.json();
+        if (cancelled) return;
+        if (!json.authenticated || res.status === 401) {
+          localStorage.removeItem("system_token");
+          document.cookie =
+            "system_auth_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; max-age=0";
+          setIsAuthenticated(false);
+          showToast(
+            "Phiên đăng nhập đã hết hạn hoặc mật khẩu đã bị đổi từ nơi khác. Vui lòng đăng nhập lại!",
+            "info"
+          );
+        }
+      } catch (err) {
+        log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (page)", { error: err });
+      }
+    };
+
+    const interval = setInterval(pollAuth, 20000);
+    const handleFocus = () => void pollAuth();
+    window.addEventListener("focus", handleFocus);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [isAuthenticated, showToast]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!authUsername || !authPassword) {
+      showToast("Vui lòng nhập tài khoản và mật khẩu hệ thống!", "error");
+      return;
+    }
+
+    try {
+      setIsSubmittingAuth(true);
+      const res = await fetch("/api/system/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: authUsername.trim(),
+          password: authPassword.trim(),
+        }),
+      });
+
+      const data = await res.json();
+      if (data.success) {
+        showToast(data.message, "success");
+        if (data.token) {
+          localStorage.setItem("system_token", data.token);
+        }
+        setChangeSystemNewUsername((prev) => prev || authUsername.trim());
+        setIsAuthenticated(true);
+        void loadData();
+      } else {
+        showToast(data.message || "Đăng nhập thất bại!", "error");
+      }
+    } catch {
+      showToast("Lỗi kết nối máy chủ!", "error");
+    } finally {
+      setIsSubmittingAuth(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    const authHeaders = getSystemAuthHeaders();
+    try {
+      await fetch("/api/system/auth", {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ action: "logout" }),
+      });
+    } catch (err) {
+      log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (page)", { error: err });
+    }
+    localStorage.removeItem("system_token");
+    document.cookie =
+      "system_auth_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; max-age=0";
+    setIsAuthenticated(false);
+    setAuthPassword("");
+    showToast("Đã đăng xuất khỏi cổng Quản Trị Hệ Thống", "success");
+  };
 
   const handleChangeSystemCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -226,7 +374,7 @@ export default function SystemAdminPage() {
       setIsChangingSystemCreds(true);
       const res = await fetch("/api/system/auth", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getSystemAuthHeaders(),
         body: JSON.stringify({
           action: "change_credentials",
           current_password: changeSystemCurrentPass.trim(),
@@ -257,227 +405,13 @@ export default function SystemAdminPage() {
     }
   };
 
-  // AI Configuration State (/he-thong)
-  const [aiBaseUrl, setAiBaseUrl] = useState("");
-  const [aiApiKey, setAiApiKey] = useState("");
-  const [aiModel, setAiModel] = useState("gemini-3.8-flash");
-  const [aiIsActive, setAiIsActive] = useState(true);
-  const [showApiKey, setShowApiKey] = useState(false);
-  const [isTestingAi, setIsTestingAi] = useState(false);
-  const [isSavingAi, setIsSavingAi] = useState(false);
-  const [aiTestResult, setAiTestResult] = useState<{
-    success: boolean;
-    message: string;
-    elapsed_ms?: number;
-    reply?: string;
-  } | null>(null);
-
-  // Custom Delete Confirmations
-  const [schoolToDelete, setSchoolToDelete] = useState<School | null>(null);
-  const [isDeletingSchool, setIsDeletingSchool] = useState(false);
-  const [adminToDelete, setAdminToDelete] = useState<SchoolAdmin | null>(null);
-  const [isDeletingAdmin, setIsDeletingAdmin] = useState(false);
-
-  // Modal đổi mật khẩu Admin cơ sở từ /he-thong
-  const [adminToResetPass, setAdminToResetPass] = useState<SchoolAdmin | null>(null);
-  const [resetAdminNewPass, setResetAdminNewPass] = useState("");
-  const [isResettingAdminPass, setIsResettingAdminPass] = useState(false);
-
-  const [toastMessage, setToastMessage] = useState<{
-    text: string;
-    type: "success" | "error" | "info";
-  } | null>(null);
-
-  const showToast = (text: string, type: "success" | "error" | "info" = "success") => {
-    setToastMessage({ text, type });
-    setTimeout(() => setToastMessage(null), 3500);
-  };
-
-  // Copy to clipboard helper
-  const copyToClipboard = (text: string, label: string = "mật khẩu") => {
-    navigator.clipboard.writeText(text);
-    showToast(`Đã sao chép ${label} vào clipboard!`, "success");
-  };
-
-  const getSystemAuthHeaders = (): Record<string, string> => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("system_token") : null;
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-    return headers;
-  };
-
-  // 1. Kiểm tra xác thực token khi tải trang và duy trì polling kiểm tra phiên định kỳ
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/immutability -- Hàm khai báo bằng function (được hoisting) gọi trong effect mount là an toàn; rule báo nhầm thứ tự khai báo.
-    checkAuth();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component, chỉ gọi khi mở modal/mount; thêm vào deps sẽ gây gọi lại vô hạn. Sẽ chuyển sang useCallback ở Giai đoạn 2.
-  }, []);
-
-  // Polling mỗi 20s hoặc khi tab trình duyệt active để phát hiện ngay lập tức nếu mật khẩu bị đổi từ nơi khác
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    let cancelled = false;
-
-    const pollAuth = async () => {
-      const token = localStorage.getItem("system_token");
-      if (!token) return;
-      try {
-        const res = await fetch("/api/system/auth", {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const json = await res.json();
-        if (cancelled) return;
-        if (!json.authenticated || res.status === 401) {
-          localStorage.removeItem("system_token");
-          document.cookie =
-            "system_auth_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; max-age=0";
-          setIsAuthenticated(false);
-          showToast(
-            "Phiên đăng nhập đã hết hạn hoặc mật khẩu đã bị đổi từ nơi khác. Vui lòng đăng nhập lại!",
-            "info"
-          );
-        }
-      } catch (err) {
-        log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (page)", { error: err });
-      }
-    };
-
-    const interval = setInterval(pollAuth, 20000);
-    const handleFocus = () => pollAuth();
-    window.addEventListener("focus", handleFocus);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-      window.removeEventListener("focus", handleFocus);
-    };
-  }, [isAuthenticated]);
-
-  async function checkAuth() {
-    try {
-      const token = localStorage.getItem("system_token");
-      const headers: Record<string, string> = {};
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-
-      const res = await fetch("/api/system/auth", { headers });
-      const json = await res.json();
-      if (json.authenticated) {
-        setIsAuthenticated(true);
-        if (json.user?.username) {
-          setAuthUsername(json.user.username);
-        }
-        loadData();
-      } else {
-        localStorage.removeItem("system_token");
-        setIsAuthenticated(false);
-      }
-    } catch {
-      setIsAuthenticated(false);
-    }
-  }
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!authUsername || !authPassword) {
-      showToast("Vui lòng nhập tài khoản và mật khẩu hệ thống!", "error");
-      return;
-    }
-
-    try {
-      setIsSubmittingAuth(true);
-      const res = await fetch("/api/system/auth", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: authUsername.trim(),
-          password: authPassword.trim(),
-        }),
-      });
-
-      const data = await res.json();
-      if (data.success) {
-        showToast(data.message, "success");
-        if (data.token) {
-          localStorage.setItem("system_token", data.token);
-        }
-        setIsAuthenticated(true);
-        loadData();
-      } else {
-        showToast(data.message || "Đăng nhập thất bại!", "error");
-      }
-    } catch {
-      showToast("Lỗi kết nối máy chủ!", "error");
-    } finally {
-      setIsSubmittingAuth(false);
-    }
-  };
-
-  const handleLogout = async () => {
-    localStorage.removeItem("system_token");
-    try {
-      await fetch("/api/system/auth", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "logout" }),
-      });
-    } catch (err) {
-      log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (page)", { error: err });
-    }
-    document.cookie =
-      "system_auth_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; max-age=0";
-    setIsAuthenticated(false);
-    setAuthPassword("");
-    showToast("Đã đăng xuất khỏi cổng Quản Trị Hệ Thống", "success");
-  };
-
-  const loadData = async () => {
-    try {
-      setIsLoading(true);
-      const res = await fetch("/api/system", { headers: getSystemAuthHeaders() });
-      const json = await res.json();
-      if (json.success) {
-        setSchools(json.data.schools);
-        setAdmins(json.data.admins);
-        if (json.data.ai_config) {
-          setAiBaseUrl(json.data.ai_config.ai_base_url || "");
-          setAiApiKey(json.data.ai_config.ai_api_key || "");
-          setAiModel(json.data.ai_config.ai_model || "gemini-3.8-flash");
-          setAiIsActive(json.data.ai_config.ai_is_active !== false);
-        }
-        if (json.data.schools.length > 0 && !selectedSchoolId) {
-          setSelectedSchoolId(json.data.schools[0].id);
-        }
-      }
-      loadSystemFeedbacks();
-      loadTeamMembers();
-    } catch {
-      showToast("Lỗi kết nối khi tải dữ liệu hệ thống!", "error");
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const loadTeamMembers = async () => {
-    try {
-      setIsLoadingTeam(true);
-      const res = await fetch("/api/system/team");
-      const json = await res.json();
-      if (json.success) {
-        setTeamMembers(json.data || []);
-      }
-    } catch {
-      log.error("Lỗi khi tải thành viên team");
-    } finally {
-      setIsLoadingTeam(false);
-    }
-  };
-
   const handleSaveAiConfig = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     try {
       setIsSavingAi(true);
       const res = await fetch("/api/system", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getSystemAuthHeaders(),
         body: JSON.stringify({
           action: "save_ai_config",
           ai_base_url: aiBaseUrl.trim(),
@@ -509,7 +443,7 @@ export default function SystemAdminPage() {
       setAiTestResult(null);
       const res = await fetch("/api/system", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getSystemAuthHeaders(),
         body: JSON.stringify({
           action: "test_ai_connection",
           ai_base_url: aiBaseUrl.trim(),
@@ -532,52 +466,54 @@ export default function SystemAdminPage() {
     }
   };
 
-  const handleAddTeamMember = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newMemberName.trim()) {
+  const handleAddTeamMember = async (
+    name: string,
+    role: SystemTeamMember["role"],
+    phone: string
+  ): Promise<boolean> => {
+    if (!name.trim()) {
       showToast("Vui lòng nhập tên thành viên!", "error");
-      return;
+      return false;
     }
     try {
       setIsSavingMember(true);
       const res = await fetch("/api/system/team", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getSystemAuthHeaders(),
         body: JSON.stringify({
           action: "create",
-          name: newMemberName.trim(),
-          role: newMemberRole,
-          phone: newMemberPhone.trim(),
+          name: name.trim(),
+          role,
+          phone: phone.trim(),
         }),
       });
       const data = await res.json();
       if (data.success) {
         showToast(data.message, "success");
-        setNewMemberName("");
-        setNewMemberPhone("");
-        loadTeamMembers();
-      } else {
-        showToast(data.message || "Lỗi khi thêm thành viên!", "error");
+        void loadTeamMembers();
+        return true;
       }
+      showToast(data.message || "Lỗi khi thêm thành viên!", "error");
+      return false;
     } catch {
       showToast("Lỗi kết nối máy chủ!", "error");
+      return false;
     } finally {
       setIsSavingMember(false);
     }
   };
 
-  const handleDeleteTeamMember = async (id: string, name: string) => {
-    if (!confirm(`Bạn có chắc muốn xóa thành viên "${name}" khỏi đội ngũ?`)) return;
+  const handleDeleteTeamMember = async (id: string) => {
     try {
       const res = await fetch("/api/system/team", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getSystemAuthHeaders(),
         body: JSON.stringify({ action: "delete", id }),
       });
       const data = await res.json();
       if (data.success) {
         showToast(data.message, "success");
-        loadTeamMembers();
+        void loadTeamMembers();
       } else {
         showToast(data.message || "Lỗi khi xóa thành viên!", "error");
       }
@@ -586,7 +522,6 @@ export default function SystemAdminPage() {
     }
   };
 
-  // Xử lý Nhận Việc (Assign Task)
   const handleConfirmAssignTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!assignModalTask) return;
@@ -606,7 +541,7 @@ export default function SystemAdminPage() {
       setIsSubmittingAssign(true);
       const res = await fetch("/api/feedbacks/system", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: getSystemAuthHeaders(),
         body: JSON.stringify({
           id: assignModalTask.id,
           action: "assign",
@@ -620,7 +555,7 @@ export default function SystemAdminPage() {
         setAssignModalTask(null);
         setSelectedAssigneeId("");
         setCustomAssigneeName("");
-        loadSystemFeedbacks();
+        void loadSystemFeedbacks();
       } else {
         showToast(data.message || "Lỗi khi nhận việc!", "error");
       }
@@ -631,21 +566,17 @@ export default function SystemAdminPage() {
     }
   };
 
-  // Xử lý Hủy nhận việc (Đưa về Chưa làm)
   const handleUnassignTask = async (id: string) => {
     try {
       const res = await fetch("/api/feedbacks/system", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id,
-          action: "unassign",
-        }),
+        headers: getSystemAuthHeaders(),
+        body: JSON.stringify({ id, action: "unassign" }),
       });
       const data = await res.json();
       if (data.success) {
         showToast(data.message, "info");
-        loadSystemFeedbacks();
+        void loadSystemFeedbacks();
       } else {
         showToast(data.message || "Lỗi khi hủy nhận!", "error");
       }
@@ -654,7 +585,6 @@ export default function SystemAdminPage() {
     }
   };
 
-  // Xử lý Hoàn Thành Việc (Complete Task)
   const handleConfirmCompleteTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!completeModalTask) return;
@@ -663,7 +593,7 @@ export default function SystemAdminPage() {
       setIsSubmittingComplete(true);
       const res = await fetch("/api/feedbacks/system", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: getSystemAuthHeaders(),
         body: JSON.stringify({
           id: completeModalTask.id,
           action: "complete",
@@ -675,7 +605,7 @@ export default function SystemAdminPage() {
         showToast(data.message, "success");
         setCompleteModalTask(null);
         setCompleteReplyNote("");
-        loadSystemFeedbacks();
+        void loadSystemFeedbacks();
       } else {
         showToast(data.message || "Lỗi khi hoàn thành!", "error");
       }
@@ -686,21 +616,17 @@ export default function SystemAdminPage() {
     }
   };
 
-  // Mở lại việc (Reopen)
   const handleReopenTask = async (id: string) => {
     try {
       const res = await fetch("/api/feedbacks/system", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id,
-          action: "reopen",
-        }),
+        headers: getSystemAuthHeaders(),
+        body: JSON.stringify({ id, action: "reopen" }),
       });
       const data = await res.json();
       if (data.success) {
         showToast(data.message, "info");
-        loadSystemFeedbacks();
+        void loadSystemFeedbacks();
       } else {
         showToast(data.message || "Lỗi khi mở lại nhiệm vụ!", "error");
       }
@@ -709,66 +635,51 @@ export default function SystemAdminPage() {
     }
   };
 
-  const loadSystemFeedbacks = async () => {
-    try {
-      setIsLoadingFeedbacks(true);
-      const res = await fetch("/api/feedbacks/system");
-      const json = await res.json();
-      if (json.success) {
-        setSystemFeedbacks(json.data || []);
-      }
-    } catch {
-      log.error("Lỗi khi tải danh sách góp ý");
-    } finally {
-      setIsLoadingFeedbacks(false);
-    }
-  };
-
-  const handleUpdateFeedbackStatus = async (id: string) => {
+  const handleSaveFeedbackReply = async (
+    id: string,
+    status: SystemFeedback["status"],
+    adminReply: string
+  ): Promise<boolean> => {
     try {
       const res = await fetch("/api/feedbacks/system", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id,
-          status: feedbackStatusUpdate,
-          admin_reply: feedbackReplyText.trim(),
-        }),
+        headers: getSystemAuthHeaders(),
+        body: JSON.stringify({ id, status, admin_reply: adminReply }),
       });
       const data = await res.json();
       if (data.success) {
         showToast(data.message, "success");
-        setActiveFeedbackReplyId(null);
-        setFeedbackReplyText("");
-        loadSystemFeedbacks();
-      } else {
-        showToast(data.message || "Không thể cập nhật góp ý", "error");
+        void loadSystemFeedbacks();
+        return true;
       }
+      showToast(data.message || "Không thể cập nhật góp ý", "error");
+      return false;
     } catch {
       showToast("Lỗi mạng", "error");
+      return false;
     }
   };
 
-  // Open Edit School Modal (Đổi tên trung tâm)
-  const handleOpenEditSchool = (school: School) => {
+  const handleOpenEditSchool = (school: SystemSchool) => {
     setEditingSchoolId(school.id);
-    setEditSchoolName(school.name);
-    setEditSchoolCode(school.code);
-    setEditSchoolType((school.school_type as "TT" | "TH") || "TT");
-    setEditSchoolStreet(school.street || "");
-    setEditSchoolCity(school.city || "TPHCM");
-    setEditSchoolBranchNum(String(school.branch_num || "1"));
-    setEditSchoolAddress(school.address || "");
-    setEditSchoolPhone(school.phone || "");
-    setEditSchoolDomain(school.domain || "");
-    setEditSchoolSubdomain(school.subdomain || "");
+    setEditSchoolForm({
+      name: school.name,
+      code: school.code,
+      schoolType: (school.school_type as "TT" | "TH") || "TT",
+      street: school.street || "",
+      city: school.city || "TPHCM",
+      branchNum: String(school.branch_num || "1"),
+      address: school.address || "",
+      phone: school.phone || "",
+      domain: school.domain || "",
+      subdomain: school.subdomain || "",
+    });
     setIsEditSchoolModalOpen(true);
   };
 
-  // Save Edit School
   const handleSaveEditSchool = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editSchoolName.trim() || !editSchoolCode.trim()) {
+    if (!editSchoolForm.name.trim() || !editSchoolForm.code.trim()) {
       showToast("Vui lòng nhập tên và mã trường!", "error");
       return;
     }
@@ -777,27 +688,27 @@ export default function SystemAdminPage() {
       setIsSavingSchoolEdit(true);
       const res = await fetch("/api/system", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getSystemAuthHeaders(),
         body: JSON.stringify({
           action: "edit_school",
           school_id: editingSchoolId,
-          name: editSchoolName.trim(),
-          code: editSchoolCode.trim().toUpperCase(),
-          school_type: editSchoolType,
-          street: editSchoolStreet.trim(),
-          city: editSchoolCity,
-          branch_num: editSchoolBranchNum,
-          address: editSchoolAddress.trim(),
-          phone: editSchoolPhone.trim(),
-          domain: editSchoolDomain.trim(),
-          subdomain: editSchoolSubdomain.trim(),
+          name: editSchoolForm.name.trim(),
+          code: editSchoolForm.code.trim().toUpperCase(),
+          school_type: editSchoolForm.schoolType,
+          street: editSchoolForm.street.trim(),
+          city: editSchoolForm.city,
+          branch_num: editSchoolForm.branchNum,
+          address: editSchoolForm.address.trim(),
+          phone: editSchoolForm.phone.trim(),
+          domain: editSchoolForm.domain.trim(),
+          subdomain: editSchoolForm.subdomain.trim(),
         }),
       });
       const data = await res.json();
       if (data.success) {
         showToast(data.message, "success");
         setIsEditSchoolModalOpen(false);
-        loadData();
+        void loadData();
       } else {
         showToast(data.message || "Cập nhật thất bại", "error");
       }
@@ -810,7 +721,7 @@ export default function SystemAdminPage() {
 
   const handleCreateSchool = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newSchoolName.trim() || !newSchoolCode.trim()) {
+    if (!createSchoolForm.name.trim() || !createSchoolForm.code.trim()) {
       showToast("Vui lòng điền tên và mã trường!", "error");
       return;
     }
@@ -818,36 +729,27 @@ export default function SystemAdminPage() {
     try {
       const res = await fetch("/api/system", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getSystemAuthHeaders(),
         body: JSON.stringify({
           action: "create_school",
-          name: newSchoolName.trim(),
-          code: newSchoolCode.trim().toUpperCase(),
-          school_type: newSchoolType,
-          street: newSchoolStreet.trim(),
-          city: newSchoolCity,
-          branch_num: newSchoolBranchNum,
-          address: newSchoolAddress.trim(),
-          phone: newSchoolPhone.trim(),
-          domain: newSchoolDomain.trim(),
-          subdomain: newSchoolSubdomain.trim(),
+          name: createSchoolForm.name.trim(),
+          code: createSchoolForm.code.trim().toUpperCase(),
+          school_type: createSchoolForm.schoolType,
+          street: createSchoolForm.street.trim(),
+          city: createSchoolForm.city,
+          branch_num: createSchoolForm.branchNum,
+          address: createSchoolForm.address.trim(),
+          phone: createSchoolForm.phone.trim(),
+          domain: createSchoolForm.domain.trim(),
+          subdomain: createSchoolForm.subdomain.trim(),
         }),
       });
       const data = await res.json();
       if (data.success) {
         showToast("Thêm trường mới thành công!", "success");
         setIsSchoolModalOpen(false);
-        setNewSchoolName("");
-        setNewSchoolCode("");
-        setNewSchoolType("TT");
-        setNewSchoolStreet("");
-        setNewSchoolCity("TPHCM");
-        setNewSchoolBranchNum("1");
-        setNewSchoolAddress("");
-        setNewSchoolPhone("");
-        setNewSchoolDomain("");
-        setNewSchoolSubdomain("");
-        loadData();
+        setCreateSchoolForm(DEFAULT_SCHOOL_FORM);
+        void loadData();
       } else {
         showToast(data.message || "Tạo trường thất bại", "error");
       }
@@ -856,37 +758,23 @@ export default function SystemAdminPage() {
     }
   };
 
-  // Tự động sinh tài khoản & mật khẩu chuẩn khi chọn trường
-  const applyAutoCredentialsForSchool = (
-    schoolId: string,
-    schoolList = schools,
-    adminList = admins
-  ) => {
+  const applyAutoCredentialsForSchool = (schoolId: string) => {
     setSelectedSchoolId(schoolId);
-    const school = schoolList.find((s) => s.id === schoolId) || schoolList[0];
+    const school = schools.find((s) => s.id === schoolId) || schools[0];
     if (school) {
-      if (school.id !== schoolId) {
-        setSelectedSchoolId(school.id);
-      }
-      // Đếm số admin hiện có của trường này
-      const existingCount = adminList.filter((a) => a.school_id === school.id).length;
+      if (school.id !== schoolId) setSelectedSchoolId(school.id);
+      const existingCount = admins.filter((a) => a.school_id === school.id).length;
       const nextIndex = existingCount + 1;
-      const autoUser = generateAdminUsernameFromSchool(school, nextIndex);
-      const autoPass = generateRandomPassword(10);
-
-      setAdminUsername(autoUser);
-      setAdminPassword(autoPass);
+      setAdminUsername(generateAdminUsernameFromSchool(school, nextIndex));
+      setAdminPassword(generateRandomPassword(10));
       setAdminFullName(`Quản Trị Viên ${nextIndex} - ${school.name}`);
     } else {
-      // Trường hợp dự phòng nếu chưa có trường nào
-      const autoPass = generateRandomPassword(10);
       setAdminUsername("TT-ADMIN-QTV1");
-      setAdminPassword(autoPass);
+      setAdminPassword(generateRandomPassword(10));
       setAdminFullName("Quản Trị Viên");
     }
   };
 
-  // Mở modal tạo admin: tự động điền sẵn mọi thứ, người dùng chỉ việc bấm Cấp Tài Khoản
   const handleOpenCreateAdminModal = (schoolId?: string) => {
     const targetSchoolId = schoolId || selectedSchoolId || (schools[0]?.id ?? "");
     applyAutoCredentialsForSchool(targetSchoolId);
@@ -894,8 +782,7 @@ export default function SystemAdminPage() {
   };
 
   const handleGenerateOnlyPassword = () => {
-    const pass = generateRandomPassword(10);
-    setAdminPassword(pass);
+    setAdminPassword(generateRandomPassword(10));
     showToast("Đã sinh mật khẩu 10 ký tự mới!", "success");
   };
 
@@ -903,8 +790,7 @@ export default function SystemAdminPage() {
     const school = schools.find((s) => s.id === selectedSchoolId) || schools[0];
     if (school) {
       const existingCount = admins.filter((a) => a.school_id === school.id).length;
-      const autoUser = generateAdminUsernameFromSchool(school, existingCount + 1);
-      setAdminUsername(autoUser);
+      setAdminUsername(generateAdminUsernameFromSchool(school, existingCount + 1));
       showToast("Đã tái tạo tên đăng nhập chuẩn!", "success");
     }
   };
@@ -925,7 +811,7 @@ export default function SystemAdminPage() {
       setIsSubmittingAdmin(true);
       const res = await fetch("/api/system", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getSystemAuthHeaders(),
         body: JSON.stringify({
           action: "create_admin",
           school_id: selectedSchoolId,
@@ -941,7 +827,7 @@ export default function SystemAdminPage() {
         setAdminFullName("");
         setAdminUsername("");
         setAdminPassword("");
-        loadData();
+        void loadData();
       } else {
         showToast(data.message || "Tạo tài khoản thất bại", "error");
       }
@@ -952,15 +838,13 @@ export default function SystemAdminPage() {
     }
   };
 
-  // Open IP Config Modal
-  const handleOpenIpModal = (school: School) => {
+  const handleOpenIpModal = (school: SystemSchool) => {
     setEditingSchoolForIp(school);
     setIpEnabled(Number(school.ip_restriction_enabled || 0) === 1);
     setAllowedIpsText(school.allowed_ips || "");
     setIsIpModalOpen(true);
   };
 
-  // Save IP Config
   const handleSaveIpConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingSchoolForIp) return;
@@ -969,7 +853,7 @@ export default function SystemAdminPage() {
       setIsSavingIp(true);
       const res = await fetch("/api/system", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getSystemAuthHeaders(),
         body: JSON.stringify({
           action: "update_school_ip",
           school_id: editingSchoolForIp.id,
@@ -981,7 +865,7 @@ export default function SystemAdminPage() {
       if (data.success) {
         showToast(data.message, "success");
         setIsIpModalOpen(false);
-        loadData();
+        void loadData();
       } else {
         showToast(data.message || "Cập nhật IP thất bại", "error");
       }
@@ -998,14 +882,14 @@ export default function SystemAdminPage() {
       setIsDeletingSchool(true);
       const res = await fetch("/api/system", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getSystemAuthHeaders(),
         body: JSON.stringify({ action: "delete_school", school_id: schoolToDelete.id }),
       });
       const data = await res.json();
       if (data.success) {
         showToast(data.message, "success");
         setSchoolToDelete(null);
-        loadData();
+        void loadData();
       } else {
         showToast(data.message || "Xóa thất bại", "error");
       }
@@ -1022,14 +906,14 @@ export default function SystemAdminPage() {
       setIsDeletingAdmin(true);
       const res = await fetch("/api/system", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getSystemAuthHeaders(),
         body: JSON.stringify({ action: "delete_admin", admin_id: adminToDelete.id }),
       });
       const data = await res.json();
       if (data.success) {
         showToast(data.message, "success");
         setAdminToDelete(null);
-        loadData();
+        void loadData();
       } else {
         showToast(data.message || "Xóa thất bại", "error");
       }
@@ -1040,7 +924,6 @@ export default function SystemAdminPage() {
     }
   };
 
-  // Đổi mật khẩu tài khoản Admin cơ sở từ /he-thong
   const handleConfirmResetAdminPass = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adminToResetPass) return;
@@ -1064,7 +947,7 @@ export default function SystemAdminPage() {
         showToast(data.message, "success");
         setAdminToResetPass(null);
         setResetAdminNewPass("");
-        loadData();
+        void loadData();
       } else {
         showToast(data.message || "Không thể cập nhật mật khẩu!", "error");
       }
@@ -1075,11 +958,12 @@ export default function SystemAdminPage() {
     }
   };
 
-  // Kiểm tra xem trên GitHub có bản cập nhật mới không
   const handleCheckUpdate = async (autoOpenModal: boolean = false) => {
     try {
       setIsCheckingUpdate(true);
-      const res = await fetch("/api/system/upgrade/status?check_git=1");
+      const res = await fetch("/api/system/upgrade/status?check_git=1", {
+        headers: getSystemAuthHeaders(false),
+      });
       const json = await res.json();
       if (json.success) {
         setUpdateCheckResult(json);
@@ -1102,7 +986,6 @@ export default function SystemAdminPage() {
     }
   };
 
-  // Kích hoạt cập nhật tự động từ GitHub
   const handleTriggerUpgrade = async () => {
     try {
       setIsUpgrading(true);
@@ -1113,42 +996,47 @@ export default function SystemAdminPage() {
 
       const res = await fetch("/api/system/upgrade", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getSystemAuthHeaders(),
       });
       const data = await res.json();
       if (data.success) {
         showToast("Đã kích hoạt nâng cấp! Đang theo dõi tiến trình thời gian thực...", "success");
 
-        // Bắt đầu vòng lặp polling log định kỳ từ upgrade.log
+        if (upgradePollRef.current) clearInterval(upgradePollRef.current);
         let pollCount = 0;
-        const pollInterval = setInterval(async () => {
+        upgradePollRef.current = setInterval(async () => {
           pollCount++;
           try {
-            const statusRes = await fetch("/api/system/upgrade/status");
+            const statusRes = await fetch("/api/system/upgrade/status", {
+              headers: getSystemAuthHeaders(false),
+            });
             const statusJson = await statusRes.json();
 
             if (statusJson.upgrade_logs && Array.isArray(statusJson.upgrade_logs)) {
               setUpgradeLogs(statusJson.upgrade_logs);
             }
 
-            // Nếu cờ bảo trì đã tắt và đã từng qua bước build
             if (statusJson.maintenance === false && pollCount > 8) {
-              clearInterval(pollInterval);
+              if (upgradePollRef.current) {
+                clearInterval(upgradePollRef.current);
+                upgradePollRef.current = null;
+              }
               setIsUpgrading(false);
               showToast("Nâng cấp hệ thống thành công! Máy chủ đã hoạt động trở lại.", "success");
-              handleCheckUpdate(false);
+              void handleCheckUpdate(false);
             }
           } catch {
-            // Khi server restart, fetch sẽ tạm thời lỗi -> Đây là dấu hiệu server đang khởi động lại
             setUpgradeLogs((prev) => [
               ...prev,
               "Máy chủ đang giải phóng cổng và khởi động lại dịch vụ... Đang kết nối lại...",
             ]);
           }
 
-          // Dừng sau tối đa 6 phút để tránh chạy vô tận
           if (pollCount > 120) {
-            clearInterval(pollInterval);
+            if (upgradePollRef.current) {
+              clearInterval(upgradePollRef.current);
+              upgradePollRef.current = null;
+            }
             setIsUpgrading(false);
           }
         }, 3000);
@@ -1162,20 +1050,10 @@ export default function SystemAdminPage() {
     }
   };
 
-  // Toggle reveal password for admin
-  const togglePasswordVisibility = (adminId: string) => {
-    setRevealedPasswords((prev) => ({
-      ...prev,
-      [adminId]: !prev[adminId],
-    }));
-  };
-
-  // CASE 1: Màn hình chờ xác thực phiên Super Admin
   if (isAuthenticated === null) {
     return <SystemLoadingScreen />;
   }
 
-  // CASE 2: Chưa đăng nhập — màn hình đăng nhập Super Admin (chỉ localhost)
   if (!isAuthenticated) {
     return (
       <SystemLoginScreen
@@ -1190,7 +1068,6 @@ export default function SystemAdminPage() {
     );
   }
 
-  // CASE 4: Authenticated: Full System Dashboard
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col font-sans">
       {/* Toast Alert */}
@@ -1213,12 +1090,16 @@ export default function SystemAdminPage() {
               <ShieldCheck className="w-6 h-6" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-base sm:text-lg font-bold tracking-tight text-white">
                   Quản Trị Hệ Thống Toàn Cục
                 </h1>
                 <span className="px-2 py-0.5 text-[11px] font-bold uppercase rounded-md bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                  Chủ Hệ Thống (Network & Local)
+                  Chủ Hệ Thống
+                </span>
+                <span className="px-2 py-0.5 text-[11px] font-bold uppercase rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 inline-flex items-center gap-1">
+                  <Lock className="w-3 h-3" />
+                  <span>Localhost Guard</span>
                 </span>
               </div>
               <p className="text-xs text-slate-400">
@@ -1228,9 +1109,8 @@ export default function SystemAdminPage() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
-            {/* Nút Kiểm Tra Cập Nhật GitHub */}
             <button
-              onClick={() => handleCheckUpdate(true)}
+              onClick={() => void handleCheckUpdate(true)}
               disabled={isCheckingUpdate || isUpgrading}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-bold rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 transition"
               title="Kiểm tra xem trên GitHub có commit mới hay không"
@@ -1239,7 +1119,6 @@ export default function SystemAdminPage() {
               <span>{isCheckingUpdate ? "Đang check..." : "Kiểm Tra Bản Mới"}</span>
             </button>
 
-            {/* Nút Cập Nhật Phiên Bản Mới Từ GitHub */}
             <button
               onClick={() => setIsUpgradeModalOpen(true)}
               className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs sm:text-sm font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition shadow-sm shadow-emerald-600/30"
@@ -1275,7 +1154,7 @@ export default function SystemAdminPage() {
             </Link>
 
             <button
-              onClick={handleLogout}
+              onClick={() => void handleLogout()}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border border-rose-500/20 transition"
               title="Đăng xuất khỏi Cổng Hệ Thống"
             >
@@ -1412,686 +1291,45 @@ export default function SystemAdminPage() {
 
         {/* TAB 1: SCHOOLS & ADMIN MANAGEMENT */}
         {activeSystemTab === "schools" && (
-          <div className="space-y-8 animate-in fade-in duration-150">
-            {/* Schools Section */}
-            <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                    <Building2 className="w-5 h-5 text-purple-400" />
-                    <span>Danh Sách Trường & Trung Tâm</span>
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    Chủ Hệ Thống có thể đổi tên trung tâm, điều chỉnh mã cơ sở và thiết lập giới hạn
-                    IP bảo vệ
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setIsSchoolModalOpen(true)}
-                    className="flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-xl bg-purple-600 hover:bg-purple-500 text-white transition shadow-sm shadow-purple-600/30"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Tạo Trường Mới</span>
-                  </button>
-                  <button
-                    onClick={() => handleOpenCreateAdminModal()}
-                    className="flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
-                  >
-                    <KeyRound className="w-4 h-4 text-purple-400" />
-                    <span>Cấp Tài Khoản Admin</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {schools.map((school) => {
-                  const hasIpRestriction = Number(school.ip_restriction_enabled || 0) === 1;
-                  return (
-                    <div
-                      key={school.id}
-                      className="p-5 rounded-2xl bg-slate-800/80 border border-slate-700/80 hover:border-slate-600 transition flex flex-col justify-between space-y-4"
-                    >
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="px-2 py-0.5 text-xs font-black uppercase rounded-md bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                              {school.code}
-                            </span>
-                            {hasIpRestriction ? (
-                              <span className="px-2 py-0.5 text-[11px] font-bold rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-                                <Lock className="w-3 h-3 text-emerald-400" /> Khóa IP
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 text-[11px] font-bold rounded-md bg-slate-700 text-slate-400 flex items-center gap-1">
-                                <Globe className="w-3 h-3" /> Mọi IP
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="flex items-center gap-1">
-                            <button
-                              onClick={() => handleOpenCreateAdminModal(school.id)}
-                              className="px-2 py-1 text-[11px] font-bold rounded-lg bg-purple-600/30 text-purple-300 hover:bg-purple-600 hover:text-white transition flex items-center gap-1"
-                              title="Cấp tài khoản Admin cho trường này"
-                            >
-                              <KeyRound className="w-3 h-3" />
-                              <span>+ Cấp Admin</span>
-                            </button>
-                            <button
-                              onClick={() => handleOpenEditSchool(school)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-purple-300 hover:bg-slate-700 transition"
-                              title="Đổi tên trường & sửa thông tin"
-                            >
-                              <Edit2 className="w-4 h-4" />
-                            </button>
-                            <button
-                              onClick={() => handleOpenIpModal(school)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-400 hover:bg-slate-700 transition"
-                              title="Cấu hình giới hạn IP mạng nội bộ"
-                            >
-                              <Lock className="w-4 h-4" />
-                            </button>
-                            <button
-                              onClick={() => setSchoolToDelete(school)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-700 transition"
-                              title="Xóa trường này"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-
-                        <h3 className="text-base font-bold text-white mt-2 leading-snug">
-                          {school.name}
-                        </h3>
-
-                        {/* Thông tin tên miền & subdomain */}
-                        {(school.domain || school.subdomain) && (
-                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
-                            {school.subdomain && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-cyan-950/60 border border-cyan-800/50 text-cyan-300 font-mono text-[10.5px]">
-                                <Globe className="w-3 h-3 text-cyan-400" />
-                                <span>{school.subdomain}.*</span>
-                              </span>
-                            )}
-                            {school.domain && (
-                              <a
-                                href={`https://${school.domain}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-950/60 border border-emerald-800/50 text-emerald-300 font-mono text-[10.5px] hover:underline"
-                                title="Mở trang web cơ sở theo tên miền riêng"
-                              >
-                                <ExternalLink className="w-3 h-3 text-emerald-400" />
-                                <span>{school.domain}</span>
-                              </a>
-                            )}
-                          </div>
-                        )}
-
-                        <p className="text-xs text-slate-400 mt-1 line-clamp-2">
-                          {school.address || "Chưa có địa chỉ"}
-                        </p>
-                      </div>
-
-                      <div className="pt-3 border-t border-slate-700/60 grid grid-cols-3 gap-1 text-center text-xs">
-                        <div className="bg-slate-900/40 p-2 rounded-xl">
-                          <span className="text-slate-400 block text-[10px] uppercase font-bold">
-                            Admin
-                          </span>
-                          <span className="font-extrabold text-purple-400 text-sm">
-                            {school.admin_count}
-                          </span>
-                        </div>
-                        <div
-                          className="bg-slate-900/40 p-2 rounded-xl"
-                          title={`Tổng hồ sơ: ${school.student_count} (Đang học: ${school.active_student_count ?? school.student_count}, Bảo lưu: ${school.reserved_student_count || 0}, Đã nghỉ: ${school.dropped_student_count || 0})`}
-                        >
-                          <span className="text-slate-400 block text-[10px] uppercase font-bold">
-                            Học sinh
-                          </span>
-                          <div className="flex items-baseline justify-center gap-1">
-                            <span className="font-extrabold text-emerald-400 text-sm">
-                              {school.active_student_count ?? school.student_count}
-                            </span>
-                            {school.student_count >
-                              (school.active_student_count ?? school.student_count) && (
-                              <span className="text-[10px] text-slate-400">
-                                /{school.student_count}
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-[9.5px] text-emerald-400/80 block mt-0.5">
-                            đang học
-                          </span>
-                        </div>
-                        <div className="bg-slate-900/40 p-2 rounded-xl">
-                          <span className="text-slate-400 block text-[10px] uppercase font-bold">
-                            Giáo viên
-                          </span>
-                          <span className="font-extrabold text-blue-400 text-sm">
-                            {school.teacher_count}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* School Admins Section */}
-            <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                    <KeyRound className="w-5 h-5 text-purple-400" />
-                    <span>Danh Sách Tài Khoản Quản Trị Cơ Sở (Admin)</span>
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    Chủ Hệ Thống có toàn quyền bấm xem mật khẩu gốc, sao chép hoặc xóa tài khoản
-                    quản trị
-                  </p>
-                </div>
-                <button
-                  onClick={() => handleOpenCreateAdminModal()}
-                  className="flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-xl bg-purple-600 hover:bg-purple-500 text-white transition shadow-sm shadow-purple-600/30 self-start sm:self-auto"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Cấp Tài Khoản Mới</span>
-                </button>
-              </div>
-
-              <div className="bg-slate-800/80 rounded-2xl border border-slate-700/80 overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead>
-                      <tr className="bg-slate-900/60 border-b border-slate-700 text-slate-400 font-bold uppercase tracking-wider">
-                        <th className="py-3 px-4">Họ và tên Admin</th>
-                        <th className="py-3 px-4">Vai trò / Chức vụ</th>
-                        <th className="py-3 px-4">Tên đăng nhập (Username)</th>
-                        <th className="py-3 px-4">Mật khẩu (Có nút xem & copy)</th>
-                        <th className="py-3 px-4">Trường quản lý</th>
-                        <th className="py-3 px-4">Mã trường</th>
-                        <th className="py-3 px-4 text-right">Thao tác</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-700/60 text-slate-200">
-                      {admins.map((adm) => {
-                        const isRevealed = Boolean(revealedPasswords[adm.id]);
-                        return (
-                          <tr key={adm.id} className="hover:bg-slate-700/30 transition">
-                            <td className="py-3.5 px-4 font-semibold text-white">
-                              {adm.full_name}
-                            </td>
-                            <td className="py-3.5 px-4">
-                              {adm.is_owner === 1 ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-black bg-amber-500/10 text-amber-400 border border-amber-500/30">
-                                  👑 Chủ Cơ Sở (Toàn quyền)
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-500/10 text-indigo-400 border border-indigo-500/30">
-                                  Nhân viên
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-3.5 px-4 font-mono text-purple-300 font-bold flex items-center gap-2">
-                              <span>{adm.username}</span>
-                              <button
-                                onClick={() => copyToClipboard(adm.username, "tài khoản")}
-                                className="p-1 text-slate-500 hover:text-purple-300 transition"
-                                title="Sao chép tên tài khoản"
-                              >
-                                <Copy className="w-3 h-3" />
-                              </button>
-                            </td>
-                            <td className="py-3.5 px-4">
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono text-sm">
-                                  {isRevealed ? (
-                                    <span className="text-amber-300 font-bold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
-                                      {adm.password}
-                                    </span>
-                                  ) : (
-                                    <span className="text-slate-500 tracking-widest">
-                                      ••••••••••
-                                    </span>
-                                  )}
-                                </span>
-
-                                <button
-                                  onClick={() => togglePasswordVisibility(adm.id)}
-                                  className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-700 transition"
-                                  title={isRevealed ? "Ẩn mật khẩu" : "Xem mật khẩu của admin này"}
-                                >
-                                  {isRevealed ? (
-                                    <EyeOff className="w-4 h-4 text-amber-400" />
-                                  ) : (
-                                    <Eye className="w-4 h-4" />
-                                  )}
-                                </button>
-
-                                <button
-                                  onClick={() => copyToClipboard(String(adm.password), "mật khẩu")}
-                                  className="p-1 rounded text-slate-400 hover:text-purple-300 hover:bg-slate-700 transition"
-                                  title="Sao chép mật khẩu"
-                                >
-                                  <Copy className="w-3.5 h-3.5" />
-                                </button>
-
-                                <button
-                                  onClick={() => {
-                                    setAdminToResetPass(adm);
-                                    setResetAdminNewPass(generateRandomPassword(10));
-                                  }}
-                                  className="p-1 rounded text-slate-400 hover:text-amber-400 hover:bg-amber-500/10 transition"
-                                  title="Đổi mật khẩu cho admin này (Đá văng tất cả máy đang đăng nhập)"
-                                >
-                                  <KeyRound className="w-3.5 h-3.5 text-amber-400" />
-                                </button>
-                              </div>
-                            </td>
-                            <td className="py-3.5 px-4">{adm.school_name}</td>
-                            <td className="py-3.5 px-4 font-mono text-slate-400">
-                              {adm.school_code}
-                            </td>
-                            <td className="py-3.5 px-4 text-right">
-                              <button
-                                onClick={() => setAdminToDelete(adm)}
-                                className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition"
-                                title="Xóa tài khoản admin này"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                      {admins.length === 0 && (
-                        <tr>
-                          <td colSpan={6} className="py-8 text-center text-slate-500">
-                            Chưa có tài khoản admin nào. Hãy bấm &quot;Cấp Tài Khoản Admin&quot; ở
-                            trên!
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          </div>
+          <SchoolsManagementTab
+            schools={schools}
+            admins={admins}
+            onOpenCreateSchool={() => setIsSchoolModalOpen(true)}
+            onOpenCreateAdmin={handleOpenCreateAdminModal}
+            onOpenEditSchool={handleOpenEditSchool}
+            onOpenIpModal={handleOpenIpModal}
+            onRequestDeleteSchool={setSchoolToDelete}
+            onRequestDeleteAdmin={setAdminToDelete}
+            onRequestResetAdminPass={(adm) => {
+              setAdminToResetPass(adm);
+              setResetAdminNewPass(generateRandomPassword(10));
+            }}
+            onCopyToClipboard={copyToClipboard}
+          />
         )}
 
-        {/* TAB 2: FEEDBACKS & TASK WORKFLOW FROM SCHOOLS */}
-        {activeSystemTab === "feedbacks" &&
-          (() => {
-            const pendingFeedbacks = systemFeedbacks.filter(
-              (fb) => fb.status === "pending" || !fb.status
-            );
-            const inProgressFeedbacks = systemFeedbacks.filter(
-              (fb) =>
-                fb.status === "in_progress" || fb.status === "in_review" || fb.status === "planned"
-            );
-            const completedFeedbacks = systemFeedbacks.filter((fb) => fb.status === "completed");
-
-            const currentList =
-              feedbackTaskTab === "pending"
-                ? pendingFeedbacks
-                : feedbackTaskTab === "in_progress"
-                  ? inProgressFeedbacks
-                  : completedFeedbacks;
-
-            return (
-              <div className="space-y-4 animate-in fade-in duration-150">
-                {/* Header Tab 2 & Nút quản lý đội ngũ */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                      <Inbox className="w-5 h-5 text-amber-400" />
-                      <span>Nhiệm Vụ & Phản Hồi Từ Các Trung Tâm ({systemFeedbacks.length})</span>
-                    </h2>
-                    <p className="text-xs text-slate-400">
-                      Quy trình xử lý công việc: <strong>Chưa làm ➔ Đang làm ➔ Đã làm</strong> dành
-                      riêng cho đội ngũ phát triển TpTeam
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => setIsTeamModalOpen(true)}
-                      className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl bg-purple-600/30 hover:bg-purple-600/50 text-purple-200 border border-purple-500/40 transition cursor-pointer"
-                      title="Quản lý thành viên đội ngũ hệ thống"
-                    >
-                      <Users className="w-3.5 h-3.5 text-purple-300" />
-                      <span>Đội Ngũ TpTeam ({teamMembers.length})</span>
-                    </button>
-
-                    <button
-                      onClick={loadSystemFeedbacks}
-                      className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 transition shrink-0 cursor-pointer"
-                    >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 ${isLoadingFeedbacks ? "animate-spin" : ""}`}
-                      />
-                      <span>Làm mới</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Bộ 3 Tab Nhiệm Vụ: Chưa làm / Đang làm / Đã làm */}
-                <div className="grid grid-cols-3 gap-2 p-1.5 rounded-2xl bg-slate-800/90 border border-slate-700/80">
-                  <button
-                    type="button"
-                    onClick={() => setFeedbackTaskTab("pending")}
-                    className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition cursor-pointer ${
-                      feedbackTaskTab === "pending"
-                        ? "bg-amber-500 text-slate-950 shadow-md shadow-amber-500/25"
-                        : "text-slate-400 hover:text-white hover:bg-slate-700/50"
-                    }`}
-                  >
-                    <Clock className="w-3.5 h-3.5" />
-                    <span>Chưa làm</span>
-                    <span
-                      className={`px-2 py-0.2 rounded-full text-[10px] font-black ${
-                        feedbackTaskTab === "pending"
-                          ? "bg-slate-950/20 text-slate-950"
-                          : "bg-slate-700 text-slate-300"
-                      }`}
-                    >
-                      {pendingFeedbacks.length}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setFeedbackTaskTab("in_progress")}
-                    className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition cursor-pointer ${
-                      feedbackTaskTab === "in_progress"
-                        ? "bg-blue-600 text-white shadow-md shadow-blue-600/30"
-                        : "text-slate-400 hover:text-white hover:bg-slate-700/50"
-                    }`}
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>Đang làm</span>
-                    <span
-                      className={`px-2 py-0.2 rounded-full text-[10px] font-black ${
-                        feedbackTaskTab === "in_progress"
-                          ? "bg-white/20 text-white"
-                          : "bg-slate-700 text-slate-300"
-                      }`}
-                    >
-                      {inProgressFeedbacks.length}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setFeedbackTaskTab("completed")}
-                    className={`py-2 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-2 transition cursor-pointer ${
-                      feedbackTaskTab === "completed"
-                        ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/30"
-                        : "text-slate-400 hover:text-white hover:bg-slate-700/50"
-                    }`}
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Đã làm xong</span>
-                    <span
-                      className={`px-2 py-0.2 rounded-full text-[10px] font-black ${
-                        feedbackTaskTab === "completed"
-                          ? "bg-white/20 text-white"
-                          : "bg-slate-700 text-slate-300"
-                      }`}
-                    >
-                      {completedFeedbacks.length}
-                    </span>
-                  </button>
-                </div>
-
-                {/* Danh sách nhiệm vụ theo Tab đã chọn */}
-                <div className="bg-slate-800/80 rounded-2xl border border-slate-700/80 overflow-hidden">
-                  {isLoadingFeedbacks ? (
-                    <div className="py-12 text-center text-xs text-slate-400">
-                      Đang tải danh sách nhiệm vụ...
-                    </div>
-                  ) : currentList.length === 0 ? (
-                    <div className="py-12 text-center text-xs text-slate-500">
-                      {feedbackTaskTab === "pending" &&
-                        "Không có nhiệm vụ nào đang chờ xử lý! Tuyệt vời!"}
-                      {feedbackTaskTab === "in_progress" &&
-                        "Chưa có nhiệm vụ nào đang được nhận làm."}
-                      {feedbackTaskTab === "completed" &&
-                        "Chưa có nhiệm vụ nào hoàn thành trong danh mục này."}
-                    </div>
-                  ) : (
-                    <div className="divide-y divide-slate-700/60">
-                      {currentList.map((fb) => (
-                        <div
-                          key={fb.id}
-                          className="p-5 space-y-3.5 hover:bg-slate-700/20 transition"
-                        >
-                          <div className="flex items-start justify-between gap-3 flex-wrap">
-                            <div className="space-y-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="px-2 py-0.5 rounded text-[11px] font-black uppercase bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                                  {fb.school_name || fb.school_code}
-                                </span>
-                                <span className="text-sm font-bold text-white">{fb.title}</span>
-                                <span
-                                  className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                    fb.priority === "high"
-                                      ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
-                                      : "bg-slate-700 text-slate-300"
-                                  }`}
-                                >
-                                  {fb.priority === "high" ? "Ưu tiên cao" : "Bình thường"}
-                                </span>
-                              </div>
-                              {fb.sender_contact && (
-                                <p className="text-xs text-slate-400">
-                                  Người liên hệ:{" "}
-                                  <strong className="text-slate-200">{fb.sender_contact}</strong>
-                                </p>
-                              )}
-                            </div>
-
-                            {/* Action Buttons: Nhận Việc, Đang làm bởi ai, Đánh dấu Đã xong */}
-                            <div className="flex items-center gap-2 flex-wrap">
-                              {/* Trạng thái 1: CHƯA LÀM => Nút BẤM NHẬN NHIỆM VỤ */}
-                              {(fb.status === "pending" || !fb.status) && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setAssignModalTask(fb);
-                                    setSelectedAssigneeId(teamMembers[0]?.id || "");
-                                    setCustomAssigneeName("");
-                                  }}
-                                  className="px-3.5 py-1.5 text-xs font-bold rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-md shadow-amber-500/20 transition flex items-center gap-1.5 cursor-pointer"
-                                >
-                                  <Play className="w-3.5 h-3.5 fill-current" />
-                                  <span>Nhận Nhiệm Vụ Này</span>
-                                </button>
-                              )}
-
-                              {/* Trạng thái 2: ĐANG LÀM => Hiển thị Người nhận + Nút HOÀN THÀNH */}
-                              {(fb.status === "in_progress" ||
-                                fb.status === "in_review" ||
-                                fb.status === "planned") && (
-                                <div className="flex items-center gap-2">
-                                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-extrabold bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                                    <UserCheck className="w-3.5 h-3.5 text-blue-400" />
-                                    <span>Đang làm: {fb.assignee_name || "Thành viên TpTeam"}</span>
-                                  </span>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setCompleteModalTask(fb);
-                                      setCompleteReplyNote(fb.admin_reply || "");
-                                    }}
-                                    className="px-3.5 py-1.5 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-600/30 transition flex items-center gap-1.5 cursor-pointer"
-                                    title="Bấm để đánh dấu đã làm xong nhiệm vụ này"
-                                  >
-                                    <CheckSquare className="w-3.5 h-3.5" />
-                                    <span>Đã Làm Xong</span>
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => handleUnassignTask(fb.id)}
-                                    className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition"
-                                    title="Hủy nhận việc (chuyển về Chưa làm)"
-                                  >
-                                    <RotateCcw className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              )}
-
-                              {/* Trạng thái 3: ĐÃ LÀM XONG => Hiển thị Badge + Nút Mở lại nếu cần */}
-                              {fb.status === "completed" && (
-                                <div className="flex items-center gap-2">
-                                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                                    <span>
-                                      Hoàn thành bởi:{" "}
-                                      {fb.completed_by || fb.assignee_name || "TpTeam"}
-                                    </span>
-                                  </span>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => handleReopenTask(fb.id)}
-                                    className="px-2.5 py-1 text-xs rounded-lg border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700 transition"
-                                    title="Mở lại nhiệm vụ"
-                                  >
-                                    Mở lại
-                                  </button>
-                                </div>
-                              )}
-
-                              {/* Nút gửi lời nhắn phản hồi lại cơ sở */}
-                              <button
-                                onClick={() => {
-                                  setActiveFeedbackReplyId(fb.id);
-                                  setFeedbackReplyText(fb.admin_reply || "");
-                                  setFeedbackStatusUpdate(fb.status);
-                                }}
-                                className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-purple-600/30 hover:bg-purple-600/50 text-purple-300 border border-purple-500/30 transition cursor-pointer"
-                              >
-                                Phản hồi cơ sở
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Nội dung chi tiết */}
-                          <p className="text-xs text-slate-300 leading-relaxed bg-slate-900/50 p-3.5 rounded-xl border border-slate-700/50 whitespace-pre-wrap">
-                            {fb.content}
-                          </p>
-
-                          {/* Hiển thị ảnh chụp màn hình cơ sở gửi lên */}
-                          {fb.images && fb.images.length > 0 && (
-                            <div className="space-y-1.5">
-                              <span className="text-[10px] uppercase font-bold text-slate-400">
-                                Ảnh đính kèm ({fb.images.length}):
-                              </span>
-                              <div className="flex items-center gap-3 overflow-x-auto py-1">
-                                {fb.images.map((imgUrl, i) => (
-                                  <a
-                                    key={i}
-                                    href={imgUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="block rounded-xl overflow-hidden border border-slate-700 hover:border-purple-400 transition shrink-0"
-                                  >
-                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img
-                                      src={imgUrl}
-                                      alt={`Ảnh đính kèm ${i + 1}`}
-                                      className="w-24 h-16 object-cover"
-                                    />
-                                  </a>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          {fb.admin_reply && (
-                            <div className="p-3 rounded-xl bg-purple-950/30 border border-purple-900/40 text-xs text-purple-200">
-                              <strong className="block text-[10px] uppercase tracking-wider text-purple-400">
-                                Phản hồi của TpTeam đã gửi tới trung tâm:
-                              </strong>
-                              <p className="mt-0.5">{fb.admin_reply}</p>
-                            </div>
-                          )}
-
-                          {/* Form phản hồi khi bấm nút */}
-                          {activeFeedbackReplyId === fb.id && (
-                            <div className="p-4 rounded-xl bg-slate-900/90 border border-purple-500/40 space-y-3 animate-in fade-in">
-                              <div className="flex items-center justify-between">
-                                <span className="text-xs font-bold text-white">
-                                  Lời nhắn gửi lại trung tâm
-                                </span>
-                                <button
-                                  onClick={() => setActiveFeedbackReplyId(null)}
-                                  className="text-xs text-slate-400 hover:text-white"
-                                >
-                                  Đóng
-                                </button>
-                              </div>
-
-                              <div>
-                                <textarea
-                                  rows={3}
-                                  placeholder="Nhập nội dung giải đáp hoặc thông báo phiên bản cập nhật..."
-                                  value={feedbackReplyText}
-                                  onChange={(e) => setFeedbackReplyText(e.target.value)}
-                                  className="w-full px-3 py-2 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white outline-none resize-none"
-                                />
-                              </div>
-
-                              <div className="flex items-center justify-end gap-2 pt-1">
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveFeedbackReplyId(null)}
-                                  className="px-3 py-1.5 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
-                                >
-                                  Hủy
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleUpdateFeedbackStatus(fb.id)}
-                                  className="px-4 py-1.5 text-xs font-bold rounded-lg bg-purple-600 hover:bg-purple-500 text-white shadow-xs"
-                                >
-                                  Lưu & Gửi Phản Hồi
-                                </button>
-                              </div>
-                            </div>
-                          )}
-
-                          <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1">
-                            <span>Gửi lúc: {fb.created_at}</span>
-                            {fb.assigned_at && fb.assignee_name && (
-                              <span>
-                                Đã nhận: {fb.assigned_at.slice(0, 16).replace("T", " ")} (
-                                {fb.assignee_name})
-                              </span>
-                            )}
-                            {fb.completed_at && (
-                              <span className="text-emerald-400 font-bold">
-                                Xong lúc: {fb.completed_at.slice(0, 16).replace("T", " ")}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
+        {/* TAB 2: FEEDBACKS & TASK WORKFLOW */}
+        {activeSystemTab === "feedbacks" && (
+          <FeedbackTasksTab
+            systemFeedbacks={systemFeedbacks}
+            teamMembers={teamMembers}
+            isLoadingFeedbacks={isLoadingFeedbacks}
+            onRefreshFeedbacks={() => void loadSystemFeedbacks()}
+            onOpenTeamModal={() => setIsTeamModalOpen(true)}
+            onOpenAssignTaskModal={(fb) => {
+              setAssignModalTask(fb);
+              setSelectedAssigneeId(teamMembers[0]?.id || "");
+              setCustomAssigneeName("");
+            }}
+            onOpenCompleteTaskModal={(fb) => {
+              setCompleteModalTask(fb);
+              setCompleteReplyNote(fb.admin_reply || "");
+            }}
+            onUnassignTask={(id) => void handleUnassignTask(id)}
+            onReopenTask={(id) => void handleReopenTask(id)}
+            onSaveFeedbackReply={handleSaveFeedbackReply}
+          />
+        )}
 
         {/* TAB 3: AUTO UPGRADE & MAINTENANCE */}
         {activeSystemTab === "maintenance" && (
@@ -2104,7 +1342,7 @@ export default function SystemAdminPage() {
           />
         )}
 
-        {/* TAB 4: CẤU HÌNH AI TRỢ LÝ TOÀN HỆ THỐNG */}
+        {/* TAB 4: GLOBAL AI CONFIGURATION */}
         {activeSystemTab === "ai" && (
           <AiConfigTab
             aiBaseUrl={aiBaseUrl}
@@ -2125,7 +1363,7 @@ export default function SystemAdminPage() {
           />
         )}
 
-        {/* TAB 5: ĐỔI TÀI KHOẢN & MẬT KHẨU HỆ THỐNG */}
+        {/* TAB 5: CHANGE SYSTEM CREDENTIALS */}
         {activeSystemTab === "account" && (
           <SystemAccountTab
             authUsername={authUsername}
@@ -2150,1359 +1388,90 @@ export default function SystemAdminPage() {
         )}
       </main>
 
-      {/* Modal: Đổi Tên Trung Tâm / Chỉnh Sửa Trường */}
-      {isEditSchoolModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-lg p-6 space-y-5 shadow-2xl max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Edit2 className="w-5 h-5 text-purple-400" />
-                <span>Đổi Tên & Cập Nhật Thông Tin Trường</span>
-              </h3>
-              <button
-                onClick={() => setIsEditSchoolModalOpen(false)}
-                className="text-slate-400 hover:text-white text-lg font-bold"
-              >
-                ✕
-              </button>
-            </div>
+      <SchoolCrudModals
+        isEditOpen={isEditSchoolModalOpen}
+        editValues={editSchoolForm}
+        isSavingEdit={isSavingSchoolEdit}
+        onChangeEdit={(patch) => setEditSchoolForm((prev) => ({ ...prev, ...patch }))}
+        onCloseEdit={() => setIsEditSchoolModalOpen(false)}
+        onSubmitEdit={handleSaveEditSchool}
+        isCreateOpen={isSchoolModalOpen}
+        createValues={createSchoolForm}
+        onChangeCreate={(patch) => setCreateSchoolForm((prev) => ({ ...prev, ...patch }))}
+        onCloseCreate={() => setIsSchoolModalOpen(false)}
+        onSubmitCreate={handleCreateSchool}
+        isIpOpen={isIpModalOpen}
+        editingSchoolForIp={editingSchoolForIp}
+        ipEnabled={ipEnabled}
+        allowedIpsText={allowedIpsText}
+        isSavingIp={isSavingIp}
+        onChangeIpEnabled={setIpEnabled}
+        onChangeAllowedIpsText={setAllowedIpsText}
+        onCloseIp={() => setIsIpModalOpen(false)}
+        onSubmitIp={handleSaveIpConfig}
+        schoolToDelete={schoolToDelete}
+        isDeletingSchool={isDeletingSchool}
+        onCancelDelete={() => setSchoolToDelete(null)}
+        onConfirmDelete={confirmDeleteSchool}
+      />
 
-            <form onSubmit={handleSaveEditSchool} className="space-y-4">
-              {/* Loại cơ sở & Tên trường */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-1">
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Loại Cơ Sở *
-                  </label>
-                  <select
-                    value={editSchoolType}
-                    onChange={(e) => setEditSchoolType(e.target.value as "TT" | "TH")}
-                    className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                  >
-                    <option value="TT">TT - Trung Tâm</option>
-                    <option value="TH">TH - Trường Học</option>
-                  </select>
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Tên Trường / Trung Tâm *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="VD: Hồng Ân, Sáng Tạo..."
-                    value={editSchoolName}
-                    onChange={(e) => setEditSchoolName(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                  />
-                </div>
-              </div>
+      <AdminAccountModals
+        schools={schools}
+        isCreateOpen={isAdminModalOpen}
+        selectedSchoolId={selectedSchoolId}
+        adminFullName={adminFullName}
+        adminUsername={adminUsername}
+        adminPassword={adminPassword}
+        isSubmittingAdmin={isSubmittingAdmin}
+        onSelectSchool={applyAutoCredentialsForSchool}
+        onChangeFullName={setAdminFullName}
+        onChangeUsername={setAdminUsername}
+        onChangePassword={setAdminPassword}
+        onRegenerateUsername={handleRegenerateUsername}
+        onGenerateOnlyPassword={handleGenerateOnlyPassword}
+        onCopyToClipboard={copyToClipboard}
+        onCloseCreate={() => setIsAdminModalOpen(false)}
+        onSubmitCreate={handleCreateAdmin}
+        adminToDelete={adminToDelete}
+        isDeletingAdmin={isDeletingAdmin}
+        onCancelDelete={() => setAdminToDelete(null)}
+        onConfirmDelete={confirmDeleteAdmin}
+        adminToResetPass={adminToResetPass}
+        resetAdminNewPass={resetAdminNewPass}
+        isResettingAdminPass={isResettingAdminPass}
+        onChangeResetPass={setResetAdminNewPass}
+        onCancelResetPass={() => setAdminToResetPass(null)}
+        onSubmitResetPass={handleConfirmResetAdminPass}
+      />
 
-              {/* Tên đường riêng, Tỉnh thành & Chi nhánh số mấy */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-1">
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Tên Đường Riêng *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="VD: Hiền Vương, Quang Trung..."
-                    value={editSchoolStreet}
-                    onChange={(e) => setEditSchoolStreet(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                  />
-                </div>
-                <div className="sm:col-span-1">
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Tỉnh / Thành Phố *
-                  </label>
-                  <select
-                    value={editSchoolCity}
-                    onChange={(e) => setEditSchoolCity(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                  >
-                    <option value="TPHCM">TP. Hồ Chí Minh (TPHCM)</option>
-                    <option value="HN">Hà Nội (HN)</option>
-                    <option value="DN">Đà Nẵng (DN)</option>
-                    <option value="BD">Bình Dương (BD)</option>
-                    <option value="DNAI">Đồng Nai (DNAI)</option>
-                    <option value="CT">Cần Thơ (CT)</option>
-                    <option value="HP">Hải Phòng (HP)</option>
-                  </select>
-                </div>
-                <div className="sm:col-span-1">
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Chi Nhánh Số Mấy *
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="number"
-                      min="1"
-                      max="99"
-                      required
-                      value={editSchoolBranchNum}
-                      onChange={(e) => setEditSchoolBranchNum(e.target.value)}
-                      className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                    />
-                    <span className="absolute right-3 top-2 text-xs font-bold text-slate-400">
-                      CN{editSchoolBranchNum || 1}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Mã trường & Hotline */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Mã Trường (Viết tắt) *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Mã trường (TT-HA, TT-01...)"
-                    value={editSchoolCode}
-                    onChange={(e) => setEditSchoolCode(e.target.value)}
-                    className="w-full px-3 py-2 text-sm uppercase rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Số điện thoại hotline
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Hotline liên hệ"
-                    value={editSchoolPhone}
-                    onChange={(e) => setEditSchoolPhone(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                  />
-                </div>
-              </div>
-
-              {/* Địa chỉ chi tiết */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Địa chỉ đầy đủ
-                </label>
-                <input
-                  type="text"
-                  placeholder="VD: 123 Hiền Vương, P. Phú Thạnh, Q. Tân Phú"
-                  value={editSchoolAddress}
-                  onChange={(e) => setEditSchoolAddress(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                />
-              </div>
-
-              {/* Tên miền riêng (Custom Domain) & Tên miền con (Subdomain) */}
-              <div className="p-3.5 rounded-2xl bg-indigo-950/30 border border-indigo-800/50 space-y-3">
-                <div className="flex items-center gap-1.5 text-indigo-300 text-xs font-bold uppercase tracking-wider">
-                  <Globe className="w-4 h-4 text-indigo-400" />
-                  <span>Cấu Hình Tên Miền Tự Động (SaaS Custom Domain)</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Tên miền con (Subdomain)
-                    </label>
-                    <div className="flex items-center">
-                      <input
-                        type="text"
-                        placeholder="VD: hongan"
-                        value={editSchoolSubdomain}
-                        onChange={(e) =>
-                          setEditSchoolSubdomain(
-                            e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "")
-                          )
-                        }
-                        className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-cyan-300 font-mono font-bold focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                      />
-                    </div>
-                    <p className="text-[10px] text-slate-400 mt-1">
-                      Dành cho trung tâm <strong>không mua domain riêng</strong> (VD:{" "}
-                      <em>hongan</em>.tenmienban.com)
-                    </p>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Tên miền riêng (Custom Domain)
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="VD: edu.trungtamhongan.vn"
-                      value={editSchoolDomain}
-                      onChange={(e) => setEditSchoolDomain(e.target.value.toLowerCase().trim())}
-                      className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-emerald-300 font-mono font-bold focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                    />
-                    <p className="text-[10px] text-slate-400 mt-1">
-                      Dành cho trung tâm <strong>tự mua tên miền riêng</strong> (chỉ cần trỏ CNAME
-                      về server bạn)
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Live Preview định dạng tài khoản Admin sẽ tạo */}
-              <div className="p-3.5 rounded-2xl bg-purple-950/40 border border-purple-800/60 text-xs space-y-1">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-purple-300 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-                  Mẫu Tài Khoản Admin Sẽ Tự Sinh Chuẩn Xác:
-                </span>
-                <p className="font-mono text-sm font-black text-purple-200">
-                  {generateAdminUsernameFromSchool(
-                    {
-                      name: editSchoolName || "Trung tâm",
-                      school_type: editSchoolType,
-                      street: editSchoolStreet || "Hiền Vương",
-                      city: editSchoolCity || "TPHCM",
-                      branch_num: editSchoolBranchNum || "1",
-                    },
-                    1
-                  )}
-                </p>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setIsEditSchoolModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingSchoolEdit}
-                  className="px-4 py-2 text-xs font-bold rounded-xl bg-purple-600 hover:bg-purple-500 text-white shadow-md shadow-purple-600/30 disabled:opacity-50"
-                >
-                  {isSavingSchoolEdit ? "Đang lưu..." : "Lưu Thay Đổi"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Cấp Tài Khoản Admin Với Bộ Sinh Thông Minh */}
-      {isAdminModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-lg p-6 space-y-5 shadow-2xl max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-9 h-9 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-400 flex items-center justify-center">
-                  <KeyRound className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-white">
-                    Cấp Tài Khoản Quản Trị Viên (Admin)
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    Tự động sinh tài khoản & mật khẩu 10 ký tự mạnh
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setIsAdminModalOpen(false)}
-                className="text-slate-400 hover:text-white text-lg font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Thông tin tự động sinh theo trường đã chọn */}
-            <div className="p-4 rounded-2xl bg-purple-950/40 border border-purple-800/60 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-purple-300 flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-purple-400" />
-                  Hệ Thống Đã Tự Động Thiết Lập Tài Khoản & Mật Khẩu
-                </span>
-                <span className="px-2 py-0.5 rounded text-[11px] font-black uppercase bg-amber-500 text-slate-950">
-                  👑 Chủ Cơ Sở (Toàn quyền)
-                </span>
-              </div>
-              <p className="text-[11px] text-purple-200/80 leading-relaxed">
-                Tài khoản và mật khẩu 10 ký tự mạnh đã được sinh sẵn theo thông tin trường. Tài
-                khoản được cấp với tư cách <strong>Chủ Cơ Sở (Toàn quyền quản trị)</strong>. Bạn chỉ
-                việc bấm <strong>&quot;Cấp Tài Khoản Admin&quot;</strong> bên dưới là hoàn tất!
-              </p>
-            </div>
-
-            <form onSubmit={handleCreateAdmin} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Trường phân công *
-                </label>
-                <select
-                  required
-                  value={selectedSchoolId}
-                  onChange={(e) => applyAutoCredentialsForSchool(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                >
-                  {schools.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      [{s.code}] {s.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Họ tên quản trị viên *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Họ và tên người quản lý"
-                  value={adminFullName}
-                  onChange={(e) => setAdminFullName(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                />
-              </div>
-
-              {/* Tên đăng nhập */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-slate-300">
-                    Tên đăng nhập (Username) *
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleRegenerateUsername}
-                      className="text-[11px] text-purple-400 hover:text-purple-300 flex items-center gap-1"
-                    >
-                      <RefreshCw className="w-3 h-3" />
-                      <span>Sinh lại theo trường</span>
-                    </button>
-                    {adminUsername && (
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard(adminUsername, "tên đăng nhập")}
-                        className="text-[11px] text-purple-400 hover:text-purple-300 flex items-center gap-1"
-                      >
-                        <Copy className="w-3 h-3" />
-                        <span>Copy username</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <input
-                  type="text"
-                  required
-                  placeholder="Tên tài khoản quản trị"
-                  value={adminUsername}
-                  onChange={(e) => setAdminUsername(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono uppercase rounded-xl bg-slate-800 border border-slate-700 text-purple-300 font-bold focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                />
-              </div>
-
-              {/* Mật khẩu 10 ký tự */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-slate-300">
-                    Mật khẩu khởi tạo (10 ký tự mạnh) *
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleGenerateOnlyPassword}
-                      className="text-[11px] text-purple-400 hover:text-purple-300 flex items-center gap-1"
-                    >
-                      <RefreshCw className="w-3 h-3" />
-                      <span>Đổi mật khẩu khác</span>
-                    </button>
-                    {adminPassword && (
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard(adminPassword, "mật khẩu")}
-                        className="text-[11px] text-amber-400 hover:text-amber-300 flex items-center gap-1 font-bold"
-                      >
-                        <Copy className="w-3 h-3" />
-                        <span>Copy mật khẩu</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="relative">
-                  <input
-                    type="text"
-                    required
-                    placeholder="Mật khẩu bảo mật"
-                    value={adminPassword}
-                    onChange={(e) => setAdminPassword(e.target.value)}
-                    className="w-full pl-3 pr-20 py-2 text-sm font-mono rounded-xl bg-slate-800 border border-slate-700 text-amber-300 font-bold focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                  />
-                  {adminPassword && (
-                    <button
-                      type="button"
-                      onClick={() => copyToClipboard(adminPassword, "mật khẩu")}
-                      className="absolute right-2 top-1.5 px-2 py-1 rounded bg-amber-500/20 text-amber-300 text-xs font-bold hover:bg-amber-500/30 transition flex items-center gap-1"
-                    >
-                      <Copy className="w-3 h-3" />
-                      <span>Copy</span>
-                    </button>
-                  )}
-                </div>
-                <p className="text-[10px] text-slate-400 mt-1">
-                  Mật khẩu gồm 10 ký tự ngẫu nhiên (chữ hoa, chữ thường, số, ký tự đặc biệt). Bạn
-                  chỉ việc bấm Copy để gửi cho quản trị cơ sở!
-                </p>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setIsAdminModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingAdmin}
-                  className="px-5 py-2.5 text-xs font-bold rounded-xl bg-purple-600 hover:bg-purple-500 active:scale-[0.98] text-white shadow-md shadow-purple-600/30 disabled:opacity-50 flex items-center gap-1.5"
-                >
-                  {isSubmittingAdmin ? (
-                    <>
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>Đang tạo tài khoản...</span>
-                    </>
-                  ) : (
-                    <span>Cấp Tài Khoản Admin</span>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Cấu hình Giới Hạn IP Cho Trường (IP Whitelist) */}
-      {isIpModalOpen && editingSchoolForIp && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-md p-6 space-y-5 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-9 h-9 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-400 flex items-center justify-center">
-                  <Globe className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-white">Cấu Hình Bảo Vệ IP Cho Trường</h3>
-                  <p className="text-xs text-slate-400">{editingSchoolForIp.name}</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setIsIpModalOpen(false)}
-                className="text-slate-400 hover:text-white text-lg font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveIpConfig} className="space-y-4">
-              <div className="p-3.5 rounded-2xl bg-slate-800/80 border border-slate-700 space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-white flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={ipEnabled}
-                      onChange={(e) => setIpEnabled(e.target.checked)}
-                      className="w-4 h-4 rounded text-purple-600 focus:ring-purple-500"
-                    />
-                    <span>Kích hoạt giới hạn IP truy cập Admin</span>
-                  </label>
-                  <span
-                    className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                      ipEnabled
-                        ? "bg-emerald-500/20 text-emerald-300"
-                        : "bg-slate-700 text-slate-400"
-                    }`}
-                  >
-                    {ipEnabled ? "Đang Bật" : "Đang Tắt"}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Khi bật tính năng này, người dùng khi vào trang{" "}
-                  <code className="text-purple-300">/admin</code> sẽ được kiểm tra IP. Nếu không
-                  thuộc danh sách bên dưới, hệ thống sẽ báo <strong>Web Error</strong> ngay lập tức.
-                </p>
-              </div>
-
-              {ipEnabled && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="block text-xs font-semibold text-slate-300">
-                      Danh sách IP được phép truy cập (IP Whitelist):
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const current = allowedIpsText
-                          ? `${allowedIpsText}, 192.168.1.235, 127.0.0.1`
-                          : "192.168.1.235, 127.0.0.1";
-                        setAllowedIpsText(current);
-                      }}
-                      className="text-[11px] text-purple-400 hover:text-purple-300 underline"
-                    >
-                      + Thêm IP 192.168.1.235 & Localhost
-                    </button>
-                  </div>
-                  <textarea
-                    rows={4}
-                    required={ipEnabled}
-                    placeholder="192.168.1.235, 127.0.0.1, 14.161.20.15"
-                    value={allowedIpsText}
-                    onChange={(e) => setAllowedIpsText(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-xs font-mono rounded-xl bg-slate-800 border border-slate-700 text-white placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                  />
-                  <p className="text-[10px] text-slate-500">
-                    Phân tách nhiều địa chỉ IP bằng dấu phẩy (,) hoặc xuống dòng.
-                  </p>
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsIpModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingIp}
-                  className="px-4 py-2 text-xs font-bold rounded-xl bg-purple-600 hover:bg-purple-500 text-white shadow-md shadow-purple-600/30 disabled:opacity-50"
-                >
-                  {isSavingIp ? "Đang lưu..." : "Lưu Cấu Hình IP"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Tạo trường mới */}
-      {isSchoolModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-lg p-6 space-y-5 shadow-2xl max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-purple-400" />
-                <span>Thêm Trường / Trung Tâm Mới</span>
-              </h3>
-              <button
-                onClick={() => setIsSchoolModalOpen(false)}
-                className="text-slate-400 hover:text-white text-lg font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateSchool} className="space-y-4">
-              {/* Loại cơ sở & Tên trường */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-1">
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Loại Cơ Sở *
-                  </label>
-                  <select
-                    value={newSchoolType}
-                    onChange={(e) => setNewSchoolType(e.target.value as "TT" | "TH")}
-                    className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                  >
-                    <option value="TT">TT - Trung Tâm</option>
-                    <option value="TH">TH - Trường Học</option>
-                  </select>
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Tên Trường / Trung Tâm *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="VD: Hồng Ân, Sáng Tạo..."
-                    value={newSchoolName}
-                    onChange={(e) => setNewSchoolName(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                  />
-                </div>
-              </div>
-
-              {/* Tên đường riêng, Tỉnh thành & Chi nhánh số mấy */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-1">
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Tên Đường Riêng *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="VD: Hiền Vương, Quang Trung..."
-                    value={newSchoolStreet}
-                    onChange={(e) => setNewSchoolStreet(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                  />
-                </div>
-                <div className="sm:col-span-1">
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Tỉnh / Thành Phố *
-                  </label>
-                  <select
-                    value={newSchoolCity}
-                    onChange={(e) => setNewSchoolCity(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                  >
-                    <option value="TPHCM">TP. Hồ Chí Minh (TPHCM)</option>
-                    <option value="HN">Hà Nội (HN)</option>
-                    <option value="DN">Đà Nẵng (DN)</option>
-                    <option value="BD">Bình Dương (BD)</option>
-                    <option value="DNAI">Đồng Nai (DNAI)</option>
-                    <option value="CT">Cần Thơ (CT)</option>
-                    <option value="HP">Hải Phòng (HP)</option>
-                  </select>
-                </div>
-                <div className="sm:col-span-1">
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Chi Nhánh Số Mấy *
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="number"
-                      min="1"
-                      max="99"
-                      required
-                      value={newSchoolBranchNum}
-                      onChange={(e) => setNewSchoolBranchNum(e.target.value)}
-                      className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                    />
-                    <span className="absolute right-3 top-2 text-xs font-bold text-slate-400">
-                      CN{newSchoolBranchNum || 1}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Mã trường & Hotline */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Mã Trường (Viết tắt) *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Mã cơ sở (TT-HA, TT-01...)"
-                    value={newSchoolCode}
-                    onChange={(e) => setNewSchoolCode(e.target.value)}
-                    className="w-full px-3 py-2 text-sm uppercase rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Số điện thoại hotline
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Hotline liên hệ"
-                    value={newSchoolPhone}
-                    onChange={(e) => setNewSchoolPhone(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                  />
-                </div>
-              </div>
-
-              {/* Địa chỉ chi tiết */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Địa chỉ đầy đủ
-                </label>
-                <input
-                  type="text"
-                  placeholder="VD: 123 Hiền Vương, P. Phú Thạnh, Q. Tân Phú"
-                  value={newSchoolAddress}
-                  onChange={(e) => setNewSchoolAddress(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-white focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                />
-              </div>
-
-              {/* Tên miền riêng (Custom Domain) & Tên miền con (Subdomain) */}
-              <div className="p-3.5 rounded-2xl bg-indigo-950/30 border border-indigo-800/50 space-y-3">
-                <div className="flex items-center gap-1.5 text-indigo-300 text-xs font-bold uppercase tracking-wider">
-                  <Globe className="w-4 h-4 text-indigo-400" />
-                  <span>Cấu Hình Tên Miền Tự Động (SaaS Custom Domain)</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Tên miền con (Subdomain)
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="VD: hongan"
-                      value={newSchoolSubdomain}
-                      onChange={(e) =>
-                        setNewSchoolSubdomain(
-                          e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "")
-                        )
-                      }
-                      className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-cyan-300 font-mono font-bold focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                    />
-                    <p className="text-[10px] text-slate-400 mt-1">
-                      Dành cho trung tâm <strong>không mua domain riêng</strong> (VD:{" "}
-                      <em>hongan</em>.tenmienban.com)
-                    </p>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Tên miền riêng (Custom Domain)
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="VD: edu.trungtamhongan.vn"
-                      value={newSchoolDomain}
-                      onChange={(e) => setNewSchoolDomain(e.target.value.toLowerCase().trim())}
-                      className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-emerald-300 font-mono font-bold focus:outline-hidden focus:ring-2 focus:ring-purple-500"
-                    />
-                    <p className="text-[10px] text-slate-400 mt-1">
-                      Dành cho trung tâm <strong>tự mua tên miền riêng</strong> (chỉ cần trỏ CNAME
-                      về server bạn)
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Live Preview định dạng tài khoản Admin sẽ tạo */}
-              <div className="p-3.5 rounded-2xl bg-purple-950/40 border border-purple-800/60 text-xs space-y-1">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-purple-300 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-                  Mẫu Tài Khoản Admin Sẽ Tự Sinh Chuẩn Xác:
-                </span>
-                <p className="font-mono text-sm font-black text-purple-200">
-                  {generateAdminUsernameFromSchool(
-                    {
-                      name: newSchoolName || "Trung tâm",
-                      school_type: newSchoolType,
-                      street: newSchoolStreet || "Hiền Vương",
-                      city: newSchoolCity || "TPHCM",
-                      branch_num: newSchoolBranchNum || "1",
-                    },
-                    1
-                  )}
-                </p>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setIsSchoolModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-xs font-bold rounded-xl bg-purple-600 hover:bg-purple-500 text-white shadow-md shadow-purple-600/30"
-                >
-                  Khởi Tạo Trường
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-      {/* Modal: Xác Nhận Xóa Trường Học (Custom Modal - không bao giờ bị trình duyệt chặn) */}
-      {schoolToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-slate-900 border border-rose-500/40 rounded-3xl w-full max-w-md p-6 space-y-5 shadow-2xl">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-500 flex items-center justify-center shrink-0">
-                <Trash2 className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-white leading-snug">
-                  Xác Nhận Xóa Trường Học
-                </h3>
-                <p className="text-xs text-rose-400 font-semibold">
-                  Hành động này không thể hoàn tác!
-                </p>
-              </div>
-            </div>
-
-            <div className="p-3.5 rounded-2xl bg-slate-800/80 border border-slate-700 space-y-1.5 text-xs text-slate-300">
-              <p>
-                Trường học: <span className="font-bold text-white">{schoolToDelete.name}</span> (
-                {schoolToDelete.code})
-              </p>
-              <p className="text-slate-400 text-[11px] pt-1 border-t border-slate-700/60 leading-relaxed">
-                Khi xóa trường, tất cả các tài khoản Quản trị viên, danh sách học sinh, giáo viên và
-                ca học thuộc trường này cũng sẽ được xóa sạch hoàn toàn khỏi hệ thống.
-              </p>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                disabled={isDeletingSchool}
-                onClick={() => setSchoolToDelete(null)}
-                className="px-4 py-2.5 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
-              >
-                Hủy Bỏ
-              </button>
-              <button
-                type="button"
-                disabled={isDeletingSchool}
-                onClick={confirmDeleteSchool}
-                className="px-5 py-2.5 text-xs font-bold rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-lg shadow-rose-600/30 transition flex items-center gap-1.5 disabled:opacity-50"
-              >
-                <Trash2 className="w-4 h-4" />
-                <span>{isDeletingSchool ? "Đang xóa..." : "Xác Nhận Xóa Ngay"}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Xác Nhận Xóa Admin (Custom Modal) */}
-      {adminToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-slate-900 border border-rose-500/40 rounded-3xl w-full max-w-md p-6 space-y-5 shadow-2xl">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-500 flex items-center justify-center shrink-0">
-                <Trash2 className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-white leading-snug">
-                  Xóa Tài Khoản Quản Trị Viên
-                </h3>
-                <p className="text-xs text-rose-400 font-semibold">
-                  Tài khoản sẽ bị vô hiệu hóa vĩnh viễn
-                </p>
-              </div>
-            </div>
-
-            <div className="p-3.5 rounded-2xl bg-slate-800/80 border border-slate-700 space-y-1.5 text-xs text-slate-300">
-              <p>
-                Quản trị viên:{" "}
-                <span className="font-bold text-white">{adminToDelete.full_name}</span>
-              </p>
-              <p>
-                Tên đăng nhập:{" "}
-                <span className="font-mono text-purple-300 font-bold">
-                  {adminToDelete.username}
-                </span>
-              </p>
-              <p className="text-slate-400 text-[11px] pt-1 border-t border-slate-700/60">
-                Trường: {adminToDelete.school_name} ({adminToDelete.school_code})
-              </p>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                disabled={isDeletingAdmin}
-                onClick={() => setAdminToDelete(null)}
-                className="px-4 py-2.5 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
-              >
-                Hủy Bỏ
-              </button>
-              <button
-                type="button"
-                disabled={isDeletingAdmin}
-                onClick={confirmDeleteAdmin}
-                className="px-5 py-2.5 text-xs font-bold rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-lg shadow-rose-600/30 transition flex items-center gap-1.5 disabled:opacity-50"
-              >
-                <Trash2 className="w-4 h-4" />
-                <span>{isDeletingAdmin ? "Đang xóa..." : "Xác Nhận Xóa Admin"}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Đổi Mật Khẩu Admin Cơ Sở (Đá văng toàn bộ phiên cũ) */}
-      {adminToResetPass && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-slate-900 border border-amber-500/40 rounded-3xl w-full max-w-md p-6 space-y-5 shadow-2xl">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
-                <KeyRound className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-white leading-snug">
-                  Đổi Mật Khẩu Admin Cơ Sở
-                </h3>
-                <p className="text-xs text-slate-400">
-                  Cập nhật mật khẩu mới và hủy toàn bộ phiên đang đăng nhập
-                </p>
-              </div>
-            </div>
-
-            <form onSubmit={handleConfirmResetAdminPass} className="space-y-4">
-              <div className="p-3.5 rounded-2xl bg-slate-800/80 border border-slate-700/60 text-xs space-y-1.5">
-                <div className="flex justify-between text-slate-400">
-                  <span>Quản trị viên:</span>
-                  <span className="font-bold text-white">{adminToResetPass.full_name}</span>
-                </div>
-                <div className="flex justify-between text-slate-400">
-                  <span>Tên đăng nhập:</span>
-                  <span className="font-mono font-bold text-purple-300">
-                    {adminToResetPass.username}
-                  </span>
-                </div>
-                <div className="flex justify-between text-slate-400">
-                  <span>Trường:</span>
-                  <span className="text-slate-300">{adminToResetPass.school_name}</span>
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-bold text-slate-300">
-                    Mật khẩu mới (Tối thiểu 6 ký tự) *
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setResetAdminNewPass(generateRandomPassword(10))}
-                    className="text-[11px] text-amber-400 hover:text-amber-300 flex items-center gap-1 font-semibold"
-                  >
-                    <Sparkles className="w-3 h-3" />
-                    <span>Sinh ngẫu nhiên 10 ký tự</span>
-                  </button>
-                </div>
-                <div className="relative">
-                  <input
-                    type="text"
-                    required
-                    value={resetAdminNewPass}
-                    onChange={(e) => setResetAdminNewPass(e.target.value)}
-                    placeholder="Nhập mật khẩu mới..."
-                    className="w-full pl-3.5 pr-20 py-2.5 text-sm font-mono font-bold text-amber-300 bg-slate-800 border border-slate-700 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none"
-                  />
-                  {resetAdminNewPass && (
-                    <button
-                      type="button"
-                      onClick={() => copyToClipboard(resetAdminNewPass, "mật khẩu mới")}
-                      className="absolute right-2 top-2 px-2 py-1 rounded bg-amber-500/20 text-amber-300 text-xs font-bold hover:bg-amber-500/30 transition flex items-center gap-1"
-                    >
-                      <Copy className="w-3 h-3" />
-                      <span>Copy</span>
-                    </button>
-                  )}
-                </div>
-                <p className="text-[11px] text-rose-300/80 mt-1.5 flex items-center gap-1">
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    Sau khi lưu, tất cả các máy đang đăng nhập tài khoản này sẽ bị đăng xuất ngay
-                    lập tức.
-                  </span>
-                </p>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
-                <button
-                  type="button"
-                  disabled={isResettingAdminPass}
-                  onClick={() => setAdminToResetPass(null)}
-                  className="px-4 py-2.5 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
-                >
-                  Hủy Bỏ
-                </button>
-                <button
-                  type="submit"
-                  disabled={isResettingAdminPass}
-                  className="px-5 py-2.5 text-xs font-bold rounded-xl bg-amber-600 hover:bg-amber-500 text-white shadow-lg shadow-amber-600/30 transition flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>{isResettingAdminPass ? "Đang lưu..." : "Xác Nhận Đổi Mật Khẩu"}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Cập Nhật Hệ Thống Từ GitHub (Tự động tải & Khởi động lại) */}
-      {isUpgradeModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-slate-900 border border-emerald-500/40 rounded-3xl w-full max-w-lg p-6 space-y-5 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
-                  <RefreshCw className={`w-6 h-6 ${isUpgrading ? "animate-spin" : ""}`} />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-white leading-snug">
-                    Cập Nhật Hệ Thống Từ GitHub
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    Tự động kéo commit mới nhất, build và khởi động lại
-                  </p>
-                </div>
-              </div>
-              {!isUpgrading && (
-                <button
-                  onClick={() => setIsUpgradeModalOpen(false)}
-                  className="text-slate-400 hover:text-white"
-                >
-                  ✕
-                </button>
-              )}
-            </div>
-
-            <div className="p-4 rounded-2xl bg-slate-800/80 border border-slate-700 space-y-3 text-xs">
-              {updateCheckResult && (
-                <div
-                  className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
-                    updateCheckResult.has_update
-                      ? "bg-amber-500/10 border-amber-500/30 text-amber-300"
-                      : "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    {updateCheckResult.has_update ? (
-                      <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
-                    ) : (
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                    )}
-                    <span className="font-bold text-[11px]">
-                      {updateCheckResult.has_update
-                        ? `Phát hiện ${updateCheckResult.commits_behind || 1} bản cập nhật mới sẵn sàng tải về`
-                        : "Máy chủ hiện đã ở phiên bản mới nhất!"}
-                    </span>
-                  </div>
-                  <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-black/40">
-                    {updateCheckResult.remote_commit}
-                  </span>
-                </div>
-              )}
-
-              <div className="flex items-center gap-2 text-amber-300 font-bold">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>Chế độ bảo vệ & trải nghiệm người dùng:</span>
-              </div>
-              <p className="text-slate-300 leading-relaxed text-[11px]">
-                Khi bắt đầu nâng cấp, hệ thống sẽ <strong>tự động bật màn hình bảo trì</strong>. Bất
-                kỳ ai vào web lúc này sẽ nhận được thông báo{" "}
-                <em>&quot;Server Đang Được Nâng Cấp&quot;</em>. Khi quá trình hoàn tất, máy chủ tự
-                gỡ bảo trì và cho người dùng truy cập bình thường.
-              </p>
-
-              {upgradeLogs.length > 0 && (
-                <div className="pt-2 border-t border-slate-700/60 space-y-1 font-mono text-[11px] text-emerald-400 max-h-40 overflow-y-auto">
-                  {upgradeLogs.map((log, idx) => (
-                    <div key={idx} className="flex items-center gap-1.5">
-                      <span className="text-slate-500">&gt;</span>
-                      <span>{log}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                disabled={isUpgrading}
-                onClick={() => setIsUpgradeModalOpen(false)}
-                className="px-4 py-2.5 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition"
-              >
-                Đóng
-              </button>
-              <button
-                type="button"
-                disabled={isUpgrading}
-                onClick={handleTriggerUpgrade}
-                className="px-5 py-2.5 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/30 transition flex items-center gap-1.5 disabled:opacity-50"
-              >
-                <RefreshCw className={`w-4 h-4 ${isUpgrading ? "animate-spin" : ""}`} />
-                <span>{isUpgrading ? "Đang Tải & Build..." : "Bắt Đầu Cập Nhật Ngay"}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal 1: Quản lý Đội Ngũ TpTeam (Thêm / Xóa thành viên) */}
-      {isTeamModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-lg p-6 space-y-5 shadow-2xl max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Users className="w-5 h-5 text-purple-400" />
-                <span>Quản Lý Đội Ngũ TpTeam</span>
-              </h3>
-              <button
-                onClick={() => setIsTeamModalOpen(false)}
-                className="text-slate-400 hover:text-white text-lg font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Form thêm thành viên mới */}
-            <form
-              onSubmit={handleAddTeamMember}
-              className="p-4 rounded-2xl bg-slate-800/80 border border-slate-700 space-y-3"
-            >
-              <span className="text-xs font-bold text-white block">
-                Thêm thành viên mới vào team
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">
-                    Tên thành viên *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="VD: Thầy Phát, Quang, Huy..."
-                    value={newMemberName}
-                    onChange={(e) => setNewMemberName(e.target.value)}
-                    className="w-full px-3 py-1.5 text-xs rounded-xl bg-slate-900 border border-slate-700 text-white outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">
-                    Vai trò
-                  </label>
-                  <select
-                    value={newMemberRole}
-                    onChange={(e) =>
-                      setNewMemberRole(
-                        e.target.value as "developer" | "tester" | "manager" | "support"
-                      )
-                    }
-                    className="w-full px-3 py-1.5 text-xs rounded-xl bg-slate-900 border border-slate-700 text-white outline-none"
-                  >
-                    <option value="developer">Lập trình viên (Developer)</option>
-                    <option value="tester">Kiểm thử (Tester / QA)</option>
-                    <option value="manager">Quản lý (Project Manager)</option>
-                    <option value="support">Hỗ trợ kỹ thuật (Support)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">
-                  Số điện thoại liên hệ (Tùy chọn)
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    placeholder="VD: 0901234567"
-                    value={newMemberPhone}
-                    onChange={(e) => setNewMemberPhone(e.target.value)}
-                    className="w-full px-3 py-1.5 text-xs rounded-xl bg-slate-900 border border-slate-700 text-white outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={isSavingMember}
-                    className="px-4 py-1.5 text-xs font-bold rounded-xl bg-purple-600 hover:bg-purple-500 text-white shrink-0 disabled:opacity-50 cursor-pointer"
-                  >
-                    {isSavingMember ? "Đang thêm..." : "+ Thêm"}
-                  </button>
-                </div>
-              </div>
-            </form>
-
-            {/* Danh sách thành viên */}
-            <div className="space-y-2">
-              <span className="text-xs font-bold text-slate-400 block">
-                Danh sách thành viên hiện tại ({teamMembers.length})
-              </span>
-              <div className="divide-y divide-slate-800 border border-slate-800 rounded-2xl overflow-hidden bg-slate-950/40">
-                {teamMembers.map((mem) => (
-                  <div key={mem.id} className="p-3 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-xl bg-purple-500/20 border border-purple-500/30 text-purple-300 font-black text-xs flex items-center justify-center">
-                        {mem.name.charAt(0).toUpperCase()}
-                      </div>
-                      <div>
-                        <span className="text-xs font-bold text-white block">{mem.name}</span>
-                        <span className="text-[10px] text-slate-400 capitalize">
-                          {mem.role} {mem.phone ? `• ${mem.phone}` : ""}
-                        </span>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteTeamMember(mem.id, mem.name)}
-                      className="p-1.5 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition"
-                      title="Xóa thành viên"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex justify-end pt-2">
-              <button
-                type="button"
-                onClick={() => setIsTeamModalOpen(false)}
-                className="px-4 py-2 text-xs font-bold rounded-xl bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
-              >
-                Đóng
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal 2: Nhận Nhiệm Vụ (Chọn Mình Là Ai) */}
-      {assignModalTask && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-md p-6 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Play className="w-4 h-4 text-amber-400 fill-current" />
-                <span>Nhận Xử Lý Nhiệm Vụ</span>
-              </h3>
-              <button
-                onClick={() => setAssignModalTask(null)}
-                className="text-slate-400 hover:text-white"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="p-3 rounded-2xl bg-slate-800/60 border border-slate-700/60 space-y-1">
-              <span className="text-[10px] font-bold text-purple-400 uppercase tracking-wider block">
-                {assignModalTask.school_name || assignModalTask.school_code}
-              </span>
-              <p className="text-xs font-bold text-white">{assignModalTask.title}</p>
-            </div>
-
-            <form onSubmit={handleConfirmAssignTask} className="space-y-4">
-              <div>
-                <label className="text-xs font-bold text-slate-300 block mb-1.5">
-                  Bạn là ai trong đội ngũ TpTeam? <span className="text-rose-500">*</span>
-                </label>
-                <div className="space-y-2">
-                  <select
-                    value={selectedAssigneeId}
-                    onChange={(e) => {
-                      setSelectedAssigneeId(e.target.value);
-                      if (e.target.value) setCustomAssigneeName("");
-                    }}
-                    className="w-full px-3 py-2 text-xs font-bold rounded-xl bg-slate-800 border border-slate-700 text-white outline-none"
-                  >
-                    <option value="">-- Chọn thành viên trong danh sách --</option>
-                    {teamMembers.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name} ({m.role})
-                      </option>
-                    ))}
-                  </select>
-
-                  <div className="text-center text-[10px] text-slate-500 font-bold uppercase tracking-wider">
-                    — Hoặc nhập tên nhanh nếu chưa có trong danh sách —
-                  </div>
-
-                  <input
-                    type="text"
-                    placeholder="Nhập họ tên của bạn (VD: Thầy Phát...)"
-                    value={customAssigneeName}
-                    onChange={(e) => {
-                      setCustomAssigneeName(e.target.value);
-                      if (e.target.value) setSelectedAssigneeId("");
-                    }}
-                    className="w-full px-3 py-2 text-xs font-semibold rounded-xl bg-slate-800 border border-slate-700 text-white outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setAssignModalTask(null)}
-                  className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingAssign}
-                  className="px-5 py-2 text-xs font-bold rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-md shadow-amber-500/20 disabled:opacity-50 cursor-pointer"
-                >
-                  {isSubmittingAssign ? "Đang lưu..." : "Xác Nhận Nhận Việc"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal 3: Đánh Dấu Làm Xong (Complete Task) */}
-      {completeModalTask && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-md p-6 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                <span>Hoàn Thành Nhiệm Vụ</span>
-              </h3>
-              <button
-                onClick={() => setCompleteModalTask(null)}
-                className="text-slate-400 hover:text-white"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="p-3.5 rounded-2xl bg-emerald-950/30 border border-emerald-900/40 text-xs text-emerald-200 space-y-1">
-              <span className="font-bold block">Bạn đã giải quyết xong yêu cầu này:</span>
-              <p className="font-bold text-white">{completeModalTask.title}</p>
-              <span className="text-[10px] text-emerald-400 block">
-                Người thực hiện: {completeModalTask.assignee_name || "Thành viên team"}
-              </span>
-            </div>
-
-            <form onSubmit={handleConfirmCompleteTask} className="space-y-3.5">
-              <div>
-                <label className="text-xs font-bold text-slate-300 block mb-1">
-                  Lời nhắn phản hồi gửi cơ sở (Tùy chọn):
-                </label>
-                <textarea
-                  rows={3}
-                  placeholder="VD: Đã fix xong lỗi trên phiên bản v2.6.2, trung tâm vui lòng kiểm tra lại nhé!"
-                  value={completeReplyNote}
-                  onChange={(e) => setCompleteReplyNote(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white outline-none resize-none"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setCompleteModalTask(null)}
-                  className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingComplete}
-                  className="px-5 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-600/30 disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
-                >
-                  <CheckSquare className="w-4 h-4" />
-                  <span>{isSubmittingComplete ? "Đang lưu..." : "Xác Nhận Đã Xong"}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <SystemWorkflowModals
+        isUpgradeModalOpen={isUpgradeModalOpen}
+        isUpgrading={isUpgrading}
+        updateCheckResult={updateCheckResult}
+        upgradeLogs={upgradeLogs}
+        onCloseUpgradeModal={() => setIsUpgradeModalOpen(false)}
+        onTriggerUpgrade={handleTriggerUpgrade}
+        isTeamModalOpen={isTeamModalOpen}
+        teamMembers={teamMembers}
+        isSavingMember={isSavingMember}
+        onCloseTeamModal={() => setIsTeamModalOpen(false)}
+        onAddTeamMember={handleAddTeamMember}
+        onDeleteTeamMember={handleDeleteTeamMember}
+        assignModalTask={assignModalTask}
+        selectedAssigneeId={selectedAssigneeId}
+        customAssigneeName={customAssigneeName}
+        isSubmittingAssign={isSubmittingAssign}
+        onChangeSelectedAssigneeId={setSelectedAssigneeId}
+        onChangeCustomAssigneeName={setCustomAssigneeName}
+        onCloseAssignModal={() => setAssignModalTask(null)}
+        onConfirmAssignTask={handleConfirmAssignTask}
+        completeModalTask={completeModalTask}
+        completeReplyNote={completeReplyNote}
+        isSubmittingComplete={isSubmittingComplete}
+        onChangeCompleteReplyNote={setCompleteReplyNote}
+        onCloseCompleteModal={() => setCompleteModalTask(null)}
+        onConfirmCompleteTask={handleConfirmCompleteTask}
+      />
     </div>
   );
 }

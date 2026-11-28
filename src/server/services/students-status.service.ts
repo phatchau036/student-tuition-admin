@@ -9,7 +9,8 @@
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import { StudentStatus } from "@/lib/types";
-import { requireAdminPermission } from "@/lib/authHelper";
+import { assertEntityInAdminScope, requireAdminPermission } from "@/lib/authHelper";
+import { getTodayDateStr } from "@/lib/tuition";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/students/status");
@@ -40,6 +41,20 @@ export async function handleStudentsStatusPost(req: Request) {
       );
     }
 
+    if (!["reserve", "drop", "resume"].includes(String(action_type))) {
+      return NextResponse.json(
+        { success: false, message: "Loại trạng thái chuyển đổi không hợp lệ!" },
+        { status: 400 }
+      );
+    }
+
+    const scopeCheck = await assertEntityInAdminScope(
+      "students",
+      String(student_id),
+      authCheck.admin!
+    );
+    if (!scopeCheck.ok) return scopeCheck.errorResponse;
+
     // 1. Lấy thông tin học sinh hiện tại
     const stRes = await db.execute({
       sql: "SELECT id, name, status FROM students WHERE id = ?",
@@ -61,7 +76,7 @@ export async function handleStudentsStatusPost(req: Request) {
     else if (action_type === "drop") toStatus = "dropped";
     else if (action_type === "resume") toStatus = "studying";
 
-    const effDate = effective_date || new Date().toISOString().slice(0, 10);
+    const effDate = effective_date || getTodayDateStr();
     const month = effDate.slice(0, 7);
     const nowTimestamp = new Date().toISOString().replace("T", " ").slice(0, 19);
 

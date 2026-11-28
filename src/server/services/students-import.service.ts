@@ -8,7 +8,7 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { getSchoolIdFromRequest, requireAdminPermission } from "@/lib/authHelper";
+import { requireAdminPermission, resolveSchoolScopeForAdmin } from "@/lib/authHelper";
 import { parseStudyTimeToSchedule } from "@/lib/tuition";
 import { createLogger } from "@/lib/logger";
 
@@ -22,7 +22,6 @@ export async function handleStudentsImportPost(req: Request) {
       return authCheck.errorResponse!;
     }
     const db = getDb();
-    const targetSchoolId = getSchoolIdFromRequest(req);
     const body = await req.json();
     const {
       students: rawStudents,
@@ -31,7 +30,7 @@ export async function handleStudentsImportPost(req: Request) {
       default_teacher_id,
       school_id,
     } = body;
-    const finalSchoolId = school_id || targetSchoolId || "school-default";
+    const finalSchoolId = await resolveSchoolScopeForAdmin(req, authCheck.admin!, school_id);
 
     if (!Array.isArray(rawStudents) || rawStudents.length === 0) {
       return NextResponse.json(
@@ -68,9 +67,9 @@ export async function handleStudentsImportPost(req: Request) {
       name: String(r.name),
     }));
 
-    // Get all existing teachers for this school
+    // Get all existing teachers for this school (cô lập tuyệt đối theo finalSchoolId)
     const teachersRes = await db.execute({
-      sql: "SELECT id, name FROM teachers WHERE school_id = ? OR school_id = 'school-default'",
+      sql: "SELECT id, name FROM teachers WHERE school_id = ?",
       args: [finalSchoolId],
     });
     const existingTeachers: Array<{ id: string; name: string }> = teachersRes.rows.map((r) => ({
@@ -85,17 +84,17 @@ export async function handleStudentsImportPost(req: Request) {
     });
     const _defaultSlotId = slotsRes.rows.length > 0 ? String(slotsRes.rows[0].id) : "";
 
-    // Lấy gói học phí mặc định (Theo tháng) nếu có
+    // Lấy gói học phí mặc định (Theo tháng) của chính cơ sở này
     const defaultPkgRes = await db.execute({
-      sql: "SELECT id FROM tuition_packages WHERE (school_id = ? OR school_id = 'school-default') AND cycle_unit = 'month' AND cycle_value = 1 LIMIT 1",
+      sql: "SELECT id FROM tuition_packages WHERE school_id = ? AND cycle_unit = 'month' AND cycle_value = 1 LIMIT 1",
       args: [finalSchoolId],
     });
     const defaultPackageId =
       defaultPkgRes.rows.length > 0 ? String(defaultPkgRes.rows[0].id) : null;
 
-    // Lấy danh sách tất cả student_code hiện có trong trường để tính toán mã tự tăng chuẩn (HS01, HS02...)
+    // Lấy danh sách tất cả student_code hiện có trong trường này để tính toán mã tự tăng chuẩn (HS01, HS02...)
     const allCodesRes = await db.execute({
-      sql: "SELECT student_code FROM students WHERE school_id = ? OR school_id = 'school-default'",
+      sql: "SELECT student_code FROM students WHERE school_id = ?",
       args: [finalSchoolId],
     });
     let maxStudentCodeNum = 0;
@@ -127,11 +126,6 @@ export async function handleStudentsImportPost(req: Request) {
         const mainName = words[words.length - 1];
         if (tcName.length >= 2 && clean.includes(tcName)) return tc.id;
         if (mainName && mainName.length >= 3 && clean.includes(mainName)) return tc.id;
-        if (
-          (mainName === "phonk" || mainName === "phong") &&
-          (clean.includes("phong") || clean.includes("phonk"))
-        )
-          return tc.id;
       }
       return default_teacher_id || null;
     };
@@ -246,7 +240,7 @@ export async function handleStudentsImportPost(req: Request) {
       let existingStudentId: string | null = null;
       if (inputCode) {
         const existByCode = await db.execute({
-          sql: "SELECT id FROM students WHERE UPPER(student_code) = UPPER(?) AND (school_id = ? OR school_id = 'school-default')",
+          sql: "SELECT id FROM students WHERE UPPER(student_code) = UPPER(?) AND school_id = ?",
           args: [inputCode, finalSchoolId],
         });
         if (existByCode.rows.length > 0) {

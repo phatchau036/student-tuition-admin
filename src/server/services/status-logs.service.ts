@@ -8,7 +8,12 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { getSchoolIdFromRequest, requireAdminPermission } from "@/lib/authHelper";
+import {
+  assertEntityInAdminScope,
+  requireAdminPermission,
+  resolveSchoolScopeForAdmin,
+} from "@/lib/authHelper";
+import { getTodayDateStr } from "@/lib/tuition";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/status-logs");
@@ -19,13 +24,11 @@ export async function handleStatusLogsGet(req: Request) {
   if (!auth.authorized) return auth.errorResponse!;
   let month = "";
   let student_id = "";
-  let querySchoolId = "";
   let type = "";
   try {
     const url = new URL(req.url);
     month = url.searchParams.get("month") || "";
     student_id = url.searchParams.get("student_id") || "";
-    querySchoolId = url.searchParams.get("school_id") || "";
     type = url.searchParams.get("type") || "";
   } catch (err) {
     log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (route)", { error: err });
@@ -34,10 +37,13 @@ export async function handleStatusLogsGet(req: Request) {
   try {
     await initDb();
     const db = getDb();
-    const schoolId = querySchoolId || getSchoolIdFromRequest(req) || "school-default";
+    const schoolId = await resolveSchoolScopeForAdmin(req, auth.admin!);
 
     // 0. Lấy lịch sử buổi học & nhận xét của học sinh nếu type === 'lessons'
     if (type === "lessons" && student_id) {
+      const scopeCheck = await assertEntityInAdminScope("students", student_id, auth.admin!);
+      if (!scopeCheck.ok) return scopeCheck.errorResponse;
+
       const lessonsRes = await db.execute({
         sql: `
           SELECT l.*, tc.name as teacher_name, c.name as class_name, sub.name as subject_name
@@ -54,6 +60,11 @@ export async function handleStatusLogsGet(req: Request) {
       return NextResponse.json({ success: true, data: lessonsRes.rows });
     }
 
+    if (student_id) {
+      const scopeCheck = await assertEntityInAdminScope("students", student_id, auth.admin!);
+      if (!scopeCheck.ok) return scopeCheck.errorResponse;
+    }
+
     // 1. Tự động đồng bộ: Nếu học sinh có status = 'reserved' hoặc 'dropped' mà chưa có log trong student_status_logs
     const unloggedStudentsRes = await db.execute({
       sql: `
@@ -67,9 +78,7 @@ export async function handleStatusLogsGet(req: Request) {
 
     for (const st of unloggedStudentsRes.rows) {
       const actType = st.status === "reserved" ? "reserve" : "drop";
-      const effDate = st.status_date
-        ? String(st.status_date)
-        : new Date().toISOString().slice(0, 10);
+      const effDate = st.status_date ? String(st.status_date) : getTodayDateStr();
       const logMonth = effDate.slice(0, 7);
       const logId = `log-sync-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
       await db.execute({

@@ -17,12 +17,28 @@ import { seedDefaults } from "./seed";
 
 export { getDb, safeMigration } from "./client";
 
+let initPromise: Promise<void> | null = null;
+
 export async function initDb(): Promise<void> {
-  const db: Client = getDb();
-  await ensureCoreSchema(db);
-  await ensureDomainSchema(db);
-  await runDataMigrations(db);
-  await seedDefaults(db);
+  if (initPromise) return initPromise;
+
+  initPromise = (async () => {
+    const db: Client = getDb();
+    try {
+      await db.execute("PRAGMA busy_timeout = 5000;");
+    } catch {
+      /* Bỏ qua nếu môi trường libSQL không hỗ trợ PRAGMA */
+    }
+    await ensureCoreSchema(db);
+    await ensureDomainSchema(db);
+    await runDataMigrations(db);
+    await seedDefaults(db);
+  })().catch((err) => {
+    initPromise = null;
+    throw err;
+  });
+
+  return initPromise;
 }
 
 export async function clearAllData(): Promise<void> {

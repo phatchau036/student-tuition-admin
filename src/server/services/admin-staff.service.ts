@@ -8,7 +8,12 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { getSchoolIdFromRequest, requireAdminPermission } from "@/lib/authHelper";
+import {
+  assertEntityInAdminScope,
+  requireAdminPermission,
+  resolveSchoolScopeForAdmin,
+} from "@/lib/authHelper";
+import { hashPassword } from "@/lib/passwordHash";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/admin/staff");
@@ -24,9 +29,11 @@ export async function handleAdminStaffGet(req: Request) {
 
     const db = getDb();
     const { searchParams } = new URL(req.url);
-    const querySchoolId = searchParams.get("school_id");
-    const headerSchoolId = getSchoolIdFromRequest(req);
-    const schoolId = querySchoolId || headerSchoolId || "school-default";
+    const schoolId = await resolveSchoolScopeForAdmin(
+      req,
+      authCheck.admin!,
+      searchParams.get("school_id")
+    );
 
     const staffRes = await db.execute({
       sql: `
@@ -93,13 +100,15 @@ export async function handleAdminStaffPost(req: Request) {
 
     const db = getDb();
     const { searchParams } = new URL(req.url);
-    const querySchoolId = searchParams.get("school_id");
-    const headerSchoolId = getSchoolIdFromRequest(req);
 
     const body = await req.json();
     const { action, id, username, password, full_name, phone, role_id, is_active, school_id } =
       body;
-    const targetSchoolId = school_id || querySchoolId || headerSchoolId || "school-default";
+    const targetSchoolId = await resolveSchoolScopeForAdmin(
+      req,
+      authCheck.admin!,
+      typeof school_id === "string" ? school_id : searchParams.get("school_id")
+    );
 
     // 1. Action: Khóa / Mở khóa tài khoản nhân viên (Toggle active)
     if (action === "toggle_active") {
@@ -108,6 +117,15 @@ export async function handleAdminStaffPost(req: Request) {
           { success: false, message: "Thiếu ID tài khoản!" },
           { status: 400 }
         );
+      }
+
+      const scopeCheck = await assertEntityInAdminScope(
+        "school_admins",
+        String(id),
+        authCheck.admin!
+      );
+      if (!scopeCheck.ok) {
+        return scopeCheck.errorResponse;
       }
 
       // Không cho phép khóa tài khoản chủ cơ sở
@@ -138,6 +156,33 @@ export async function handleAdminStaffPost(req: Request) {
 
     // 2. Action: Cập nhật tài khoản cũ
     if (id) {
+      const scopeCheck = await assertEntityInAdminScope(
+        "school_admins",
+        String(id),
+        authCheck.admin!
+      );
+      if (!scopeCheck.ok) {
+        return scopeCheck.errorResponse;
+      }
+
+      const targetCheck = await db.execute({
+        sql: "SELECT is_owner FROM school_admins WHERE id = ?",
+        args: [id],
+      });
+      if (
+        targetCheck.rows.length > 0 &&
+        Number(targetCheck.rows[0].is_owner || 0) === 1 &&
+        authCheck.admin!.id !== String(id)
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Không có quyền chỉnh sửa tài khoản Chủ cơ sở!",
+          },
+          { status: 403 }
+        );
+      }
+
       if (!full_name || !full_name.trim()) {
         return NextResponse.json(
           { success: false, message: "Vui lòng nhập họ và tên nhân viên!" },
@@ -150,7 +195,13 @@ export async function handleAdminStaffPost(req: Request) {
           sql: `UPDATE school_admins 
                 SET full_name = ?, phone = ?, role_id = ?, password = ?
                 WHERE id = ?`,
-          args: [full_name.trim(), phone?.trim() || "", role_id || null, password.trim(), id],
+          args: [
+            full_name.trim(),
+            phone?.trim() || "",
+            role_id || null,
+            hashPassword(password.trim()),
+            id,
+          ],
         });
       } else {
         await db.execute({
@@ -211,7 +262,7 @@ export async function handleAdminStaffPost(req: Request) {
         newId,
         targetSchoolId,
         cleanUser,
-        password.trim(),
+        hashPassword(password.trim()),
         full_name.trim(),
         phone?.trim() || "",
         role_id || null,
@@ -250,6 +301,15 @@ export async function handleAdminStaffDelete(req: Request) {
         { success: false, message: "Thiếu ID tài khoản cần xóa!" },
         { status: 400 }
       );
+    }
+
+    const scopeCheck = await assertEntityInAdminScope(
+      "school_admins",
+      String(id),
+      authCheck.admin!
+    );
+    if (!scopeCheck.ok) {
+      return scopeCheck.errorResponse;
     }
 
     // Kiểm tra tuyệt đối không cho xóa tài khoản chủ cơ sở

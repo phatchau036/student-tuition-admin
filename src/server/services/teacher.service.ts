@@ -11,9 +11,18 @@ import { getDb, initDb } from "@/lib/db";
 import { timeToMinutes, isTimeOverlap } from "@/lib/shiftDetection";
 import { TeacherDaySchedule, TeacherAssignedShift, DAYS_OF_WEEK, DbRow } from "@/lib/types";
 import { appendLedger } from "@/lib/wallet";
-import { formatMinutes } from "@/lib/tuition";
+import { formatMinutes, getTodayDateStr } from "@/lib/tuition";
 import { notifyAdminViaZaloBot } from "@/lib/zaloBot";
-import { resolveSchoolIdByHost } from "@/lib/authHelper";
+import {
+  assertEntityInAdminScope,
+  getAdminFromRequest,
+  getPwdHash,
+  getTeacherFromRequest,
+  resolveSchoolIdByHost,
+  resolveSchoolScopeForAdmin,
+} from "@/lib/authHelper";
+import { createTeacherToken } from "@/lib/sessionToken";
+import { hashPassword, isPasswordHashed, verifyPassword } from "@/lib/passwordHash";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/teacher");
@@ -74,22 +83,59 @@ function getStudentTimeOnDay(
 export async function handleTeacherGet(req: Request) {
   try {
     await initDb();
+    const authTeacher = await getTeacherFromRequest(req);
+    const authAdmin = authTeacher ? null : await getAdminFromRequest(req);
+    if (!authTeacher && !authAdmin) {
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            "Phiên đăng nhập giáo viên không hợp lệ hoặc đã hết hạn! Vui lòng đăng nhập lại.",
+        },
+        { status: 401 }
+      );
+    }
+
     const db = getDb();
     const { searchParams } = new URL(req.url);
-    const teacherId = searchParams.get("teacher_id");
+    const requestedTeacherId = searchParams.get("teacher_id");
 
-    if (!teacherId) {
-      // Return list of teachers for selection/login
-      const teachers = await db.execute(`
-        SELECT t.*, s.name as school_name, s.code as school_code, COUNT(st.id) as student_count
-        FROM teachers t
-        LEFT JOIN schools s ON t.school_id = s.id
-        LEFT JOIN students st ON st.teacher_id = t.id
-        WHERE t.is_active = 1
-        GROUP BY t.id
-        ORDER BY t.name ASC
-      `);
+    // 1. Danh sách giáo viên cùng cơ sở (chỉ trả các trường an toàn, tuyệt đối không trả password/PII nhạy cảm)
+    if (!requestedTeacherId) {
+      const scopedSchoolId = authTeacher
+        ? authTeacher.school_id
+        : await resolveSchoolScopeForAdmin(req, authAdmin!);
+
+      const teachers = await db.execute({
+        sql: `
+          SELECT t.id, t.school_id, t.name, t.specialty, t.color, t.is_active,
+                 s.name as school_name, s.code as school_code, COUNT(st.id) as student_count
+          FROM teachers t
+          LEFT JOIN schools s ON t.school_id = s.id
+          LEFT JOIN students st ON st.teacher_id = t.id
+          WHERE t.is_active = 1 AND t.school_id = ?
+          GROUP BY t.id
+          ORDER BY t.name ASC
+        `,
+        args: [scopedSchoolId],
+      });
       return NextResponse.json({ success: true, data: { teachers: teachers.rows } });
+    }
+
+    // Xác định teacherId hợp lệ theo đúng danh tính đăng nhập
+    const teacherId =
+      requestedTeacherId === "me" && authTeacher ? authTeacher.id : requestedTeacherId;
+
+    if (authTeacher && teacherId !== authTeacher.id) {
+      return NextResponse.json(
+        { success: false, message: "Không có quyền xem hồ sơ của giáo viên khác!" },
+        { status: 403 }
+      );
+    }
+
+    if (authAdmin) {
+      const scopeCheck = await assertEntityInAdminScope("teachers", teacherId, authAdmin);
+      if (!scopeCheck.ok) return scopeCheck.errorResponse;
     }
 
     // Get Teacher Details
@@ -111,6 +157,7 @@ export async function handleTeacherGet(req: Request) {
     }
 
     const rawTeacher = teacherRes.rows[0];
+    const teacherSchoolId = rawTeacher.school_id ? String(rawTeacher.school_id) : "school-default";
     let parsedAssignedSlotIds: string[] = [];
     try {
       if (Array.isArray(rawTeacher.assigned_slot_ids)) {
@@ -123,50 +170,57 @@ export async function handleTeacherGet(req: Request) {
       log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (route)", { error: err });
     }
 
-    const teacher = {
+    const teacher: Record<string, unknown> = {
       ...rawTeacher,
       assigned_slot_ids: parsedAssignedSlotIds,
     };
     // Không bao giờ trả mật khẩu giáo viên về client
-    delete (teacher as Record<string, unknown>).password;
+    delete teacher.password;
 
-    // 1. Get Regular Students of this teacher (kèm thông tin Lớp học và Quỹ Giờ Học Bù)
-    const walletRes = await db.execute(`
-      SELECT student_id, COALESCE(SUM(minutes), 0) as balance
-      FROM hour_ledger
-      GROUP BY student_id
-    `);
+    // 1. Get Regular Students of this teacher (cô lập chặt theo teacherSchoolId)
+    const walletRes = await db.execute({
+      sql: `SELECT h.student_id, COALESCE(SUM(h.minutes), 0) as balance
+            FROM hour_ledger h
+            JOIN students st ON h.student_id = st.id
+            WHERE st.school_id = ?
+            GROUP BY h.student_id`,
+      args: [teacherSchoolId],
+    });
     const walletMap: Record<string, number> = {};
     for (const row of walletRes.rows) {
       walletMap[String(row.student_id)] = Number(row.balance || 0);
     }
 
-    const scheduledMakeupRes = await db.execute(`
-      SELECT student_id, COALESCE(SUM(planned_minutes), 0) as scheduled
-      FROM lessons
-      WHERE kind = 'makeup' AND status = 'scheduled'
-      GROUP BY student_id
-    `);
+    const scheduledMakeupRes = await db.execute({
+      sql: `SELECT l.student_id, COALESCE(SUM(l.planned_minutes), 0) as scheduled
+            FROM lessons l
+            JOIN students st ON l.student_id = st.id
+            WHERE l.kind = 'makeup' AND l.status = 'scheduled' AND st.school_id = ?
+            GROUP BY l.student_id`,
+      args: [teacherSchoolId],
+    });
     const scheduledMakeupMap: Record<string, number> = {};
     for (const row of scheduledMakeupRes.rows) {
       scheduledMakeupMap[String(row.student_id)] = Number(row.scheduled || 0);
     }
 
-    // 1.1 Get Classes that this teacher is in charge of (hoặc được phân công giờ dạy trong teacher_assignments_json)
-    const allClassesRes = await db.execute(`
-      SELECT c.*, 
-             sub.name as subject_name, 
-             sub.color as subject_color,
-             COUNT(s.id) as student_count
-      FROM classes c
-      LEFT JOIN subjects sub ON c.subject_id = sub.id
-      LEFT JOIN students s ON s.class_id = c.id AND s.status != 'dropped'
-      WHERE c.status = 'active'
-      GROUP BY c.id
-      ORDER BY c.name ASC
-    `);
+    // 1.1 Get Classes in teacher's school
+    const allClassesRes = await db.execute({
+      sql: `
+        SELECT c.*, 
+               sub.name as subject_name, 
+               sub.color as subject_color,
+               COUNT(s.id) as student_count
+        FROM classes c
+        LEFT JOIN subjects sub ON c.subject_id = sub.id
+        LEFT JOIN students s ON s.class_id = c.id AND s.status != 'dropped'
+        WHERE c.status = 'active' AND c.school_id = ?
+        GROUP BY c.id
+        ORDER BY c.name ASC
+      `,
+      args: [teacherSchoolId],
+    });
 
-    // Lọc các lớp mà giáo viên là chủ nhiệm HOẶC có ca dạy trong teacher_assignments_json
     const teacherClasses = allClassesRes.rows.filter((cls) => {
       if (cls.teacher_id === teacherId) return true;
       try {
@@ -184,20 +238,23 @@ export async function handleTeacherGet(req: Request) {
 
     const teacherClassIds = teacherClasses.map((c) => String(c.id));
 
-    // Lấy toàn bộ học sinh đang theo học (không tính học sinh đã nghỉ hẳn 'dropped')
-    const allActiveStudentsRes = await db.execute(`
-      SELECT st.*, 
-             l.level_name, 
-             l.surcharge_amount as level_surcharge,
-             c.name as class_name,
-             c.room as class_room,
-             c.teacher_assignments_json as class_teacher_assignments_json
-      FROM students st
-      LEFT JOIN level_surcharges l ON st.level_id = l.id
-      LEFT JOIN classes c ON st.class_id = c.id
-      WHERE st.status != 'dropped'
-      ORDER BY st.name ASC
-    `);
+    // Lấy toàn bộ học sinh đang theo học thuộc cùng cơ sở
+    const allActiveStudentsRes = await db.execute({
+      sql: `
+        SELECT st.*, 
+               l.level_name, 
+               l.surcharge_amount as level_surcharge,
+               c.name as class_name,
+               c.room as class_room,
+               c.teacher_assignments_json as class_teacher_assignments_json
+        FROM students st
+        LEFT JOIN level_surcharges l ON st.level_id = l.id
+        LEFT JOIN classes c ON st.class_id = c.id
+        WHERE st.status != 'dropped' AND st.school_id = ?
+        ORDER BY st.name ASC
+      `,
+      args: [teacherSchoolId],
+    });
 
     // 1.2 Xây dựng Thời Khóa Biểu Tuần (Weekly Schedule) cho giáo viên
     const weeklySchedule: TeacherDaySchedule[] = DAYS_OF_WEEK.map((day) => {
@@ -314,14 +371,12 @@ export async function handleTeacherGet(req: Request) {
       }
     }
 
-    // Bổ sung học sinh được kèm riêng (chưa vào lớp) có teacher_id bằng teacherId
     for (const st of allActiveStudentsRes.rows) {
       if (!st.class_id && st.teacher_id === teacherId) {
         taughtStudentIds.add(String(st.id));
       }
     }
 
-    // Fallback nếu lớp chưa chia ca chi tiết nhưng giáo viên là người đứng lớp duy nhất
     if (taughtStudentIds.size === 0 && teacherClasses.length > 0) {
       for (const st of allActiveStudentsRes.rows) {
         if (teacherClassIds.includes(String(st.class_id))) {
@@ -353,41 +408,55 @@ export async function handleTeacherGet(req: Request) {
         };
       });
 
-    // 2. Get MakeUp Students attending classes (Today or Upcoming)
-    // Check if there are students who scheduled makeup with this teacher or in teacher's classes
+    // 2. Get MakeUp Students attending classes (cô lập theo teacherSchoolId)
     const makeupsRes = await db.execute({
       sql: `
         SELECT m.*, st.name as student_name, st.phone as student_phone, st.level_id, l.level_name
         FROM makeup_classes m
         JOIN students st ON m.student_id = st.id
         LEFT JOIN level_surcharges l ON st.level_id = l.id
-        WHERE (m.makeup_teacher_id = ? 
+        WHERE st.school_id = ?
+          AND (m.makeup_teacher_id = ? 
                OR (st.class_id IS NULL AND st.teacher_id = ?) 
-               OR m.class_id IN (SELECT id FROM classes WHERE teacher_id = ? OR teacher_assignments_json LIKE ?))
+               OR m.class_id IN (SELECT id FROM classes WHERE school_id = ? AND (teacher_id = ? OR teacher_assignments_json LIKE ?)))
           AND m.status IN ('scheduled', 'completed', 'pending')
         ORDER BY COALESCE(m.makeup_date, m.absence_date) DESC
       `,
-      args: [teacherId, teacherId, teacherId, `%"teacher_id":"${teacherId}"%`],
+      args: [
+        teacherSchoolId,
+        teacherId,
+        teacherId,
+        teacherSchoolId,
+        teacherId,
+        `%"teacher_id":"${teacherId}"%`,
+      ],
     });
 
-    // 3. Get all Levels for Level upgrade dropdown
-    const levelsRes = await db.execute("SELECT * FROM level_surcharges ORDER BY sort_order ASC");
+    // 3. Get all Levels for Level upgrade dropdown (chỉ thuộc cơ sở của GV)
+    const levelsRes = await db.execute({
+      sql: "SELECT id, level_name, sort_order FROM level_surcharges WHERE school_id = ? ORDER BY sort_order ASC",
+      args: [teacherSchoolId],
+    });
 
-    // 4. Get all Time Slots for displaying teacher's assigned slots
-    const slotsRes = await db.execute("SELECT * FROM time_slots ORDER BY id ASC");
+    // 4. Get all Time Slots for teacher's school
+    const slotsRes = await db.execute({
+      sql: "SELECT * FROM time_slots WHERE school_id = ? ORDER BY id ASC",
+      args: [teacherSchoolId],
+    });
 
-    // 5. Zalo Bot của cơ sở mà giáo viên trực thuộc (không dùng bot cơ sở khác).
-    const teacherSchoolId = String(rawTeacher.school_id || "school-default");
+    // 5. Zalo Bot của cơ sở mà giáo viên trực thuộc
     const { getSchoolSettings } = await import("@/server/settings/schoolSettings");
     const schoolCfg = await getSchoolSettings(teacherSchoolId);
     const zaloBotName = schoolCfg.zalo_bot_name;
     const isBotConfigured = Boolean(schoolCfg.zalo_bot_token);
 
-    // 6. Get attendance/lessons for the selected date if provided
-    const targetDate = searchParams.get("date") || new Date().toISOString().slice(0, 10);
+    // 6. Get attendance/lessons for the selected date (cô lập theo teacherSchoolId)
+    const targetDate = searchParams.get("date") || getTodayDateStr();
     const lessonsRes = await db.execute({
-      sql: `SELECT * FROM lessons WHERE date = ?`,
-      args: [targetDate],
+      sql: `SELECT l.* FROM lessons l
+            JOIN students st ON l.student_id = st.id
+            WHERE l.date = ? AND st.school_id = ?`,
+      args: [targetDate, teacherSchoolId],
     });
     const lessonsMap: DbRow = {};
     for (const r of lessonsRes.rows) {
@@ -414,11 +483,11 @@ export async function handleTeacherGet(req: Request) {
         FROM teacher_leaves l
         LEFT JOIN teachers sub ON l.substitute_teacher_id = sub.id
         LEFT JOIN classes c ON l.class_id = c.id
-        WHERE l.teacher_id = ?
+        WHERE l.teacher_id = ? AND l.school_id = ?
         ORDER BY l.leave_date DESC, l.created_at DESC
         LIMIT 30
       `,
-      args: [teacherId],
+      args: [teacherId, teacherSchoolId],
     });
 
     return NextResponse.json({
@@ -451,7 +520,6 @@ export async function handleTeacherGet(req: Request) {
   }
 }
 
-// Update student level directly from teacher portal or login by phone
 export async function handleTeacherPost(req: Request) {
   try {
     await initDb();
@@ -459,19 +527,40 @@ export async function handleTeacherPost(req: Request) {
     const body = await req.json();
     const { action, student_id, new_level_id, phone } = body;
 
+    // 0. Đăng xuất giáo viên
+    if (action === "logout") {
+      const response = NextResponse.json({
+        success: true,
+        message: "Đã đăng xuất khỏi Cổng Giáo Viên!",
+      });
+      response.cookies.set("teacher_session_token", "", {
+        httpOnly: true,
+        path: "/",
+        maxAge: 0,
+        expires: new Date(0),
+      });
+      return response;
+    }
+
     // 1. Giáo viên đăng nhập bằng Số Điện Thoại & Mật Khẩu (mặc định '123456')
     if (action === "login_by_phone") {
       const { password } = body;
-      if (!phone || !phone.trim()) {
+      if (!phone || !String(phone).trim()) {
         return NextResponse.json(
           { success: false, message: "Vui lòng nhập số điện thoại của giáo viên!" },
           { status: 400 }
         );
       }
 
-      const cleanPhone = phone.trim().replace(/\D/g, "");
+      const cleanPhone = String(phone).trim().replace(/\D/g, "");
+      if (cleanPhone.length < 8) {
+        return NextResponse.json(
+          { success: false, message: "Số điện thoại không hợp lệ!" },
+          { status: 400 }
+        );
+      }
 
-      // Cô lập tên miền (Domain Isolation): nếu truy cập qua domain riêng / subdomain cơ sở
+      // Cô lập tên miền (Domain Isolation): không fallback chéo sang school-default
       const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
       const domainSchoolId = await resolveSchoolIdByHost(rawHost);
 
@@ -481,7 +570,7 @@ export async function handleTeacherPost(req: Request) {
           FROM teachers t
           LEFT JOIN schools s ON t.school_id = s.id
           WHERE replace(replace(replace(t.phone, ' ', ''), '.', ''), '-', '') LIKE ? AND t.is_active = 1
-            ${domainSchoolId ? "AND (t.school_id = ? OR t.school_id = 'school-default')" : ""}
+            ${domainSchoolId ? "AND t.school_id = ?" : ""}
         `,
         args: domainSchoolId ? [`%${cleanPhone}%`, domainSchoolId] : [`%${cleanPhone}%`],
       });
@@ -498,13 +587,10 @@ export async function handleTeacherPost(req: Request) {
       }
 
       const teacher = teacherRes.rows[0];
-
-      // Kiểm tra mật khẩu (mặc định là '123456' nếu chưa thiết lập)
-      const expectedPassword = teacher.password ? String(teacher.password).trim() : "123456";
+      const storedPassword = teacher.password ? String(teacher.password).trim() : "123456";
       const inputPassword =
         password !== undefined && password !== null ? String(password).trim() : "";
 
-      // Bắt buộc nhập mật khẩu (không cho phép đăng nhập khi bỏ trống).
       if (!inputPassword) {
         return NextResponse.json(
           {
@@ -515,7 +601,7 @@ export async function handleTeacherPost(req: Request) {
         );
       }
 
-      if (inputPassword !== expectedPassword) {
+      if (!verifyPassword(inputPassword, storedPassword)) {
         return NextResponse.json(
           {
             success: false,
@@ -525,28 +611,75 @@ export async function handleTeacherPost(req: Request) {
         );
       }
 
-      return NextResponse.json({
+      const teacherId = String(teacher.id);
+      const schoolId = teacher.school_id ? String(teacher.school_id) : "school-default";
+      let tokenPasswordRef = storedPassword;
+
+      // Nâng cấp ngầm mật khẩu plaintext/rỗng sang `scrypt$`
+      if (!teacher.password || !isPasswordHashed(storedPassword)) {
+        const hashed = hashPassword(inputPassword);
+        await db.execute({
+          sql: "UPDATE teachers SET password = ? WHERE id = ?",
+          args: [hashed, teacherId],
+        });
+        tokenPasswordRef = hashed;
+      }
+
+      const token = createTeacherToken({
+        teacherId,
+        schoolId,
+        pwdHash: getPwdHash(tokenPasswordRef),
+      });
+
+      const response = NextResponse.json({
         success: true,
         message: `Đăng nhập thành công! Chào mừng thầy/cô ${teacher.name}.`,
+        token,
         teacher: {
-          id: String(teacher.id),
+          id: teacherId,
           name: String(teacher.name),
           phone: String(teacher.phone),
           specialty: String(teacher.specialty || ""),
           color: String(teacher.color || "indigo"),
           zalo_chat_id: teacher.zalo_chat_id ? String(teacher.zalo_chat_id) : undefined,
           zalo_link: teacher.zalo_link ? String(teacher.zalo_link) : undefined,
-          school_id: String(teacher.school_id || ""),
+          school_id: schoolId,
           school_name: String(teacher.school_name || ""),
           school_code: String(teacher.school_code || ""),
         },
       });
+
+      response.cookies.set("teacher_session_token", token, {
+        httpOnly: true,
+        secure: false,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 7,
+      });
+
+      return response;
     }
+
+    // Toàn bộ các hành động thay đổi dữ liệu phía dưới BẮT BUỘC phiên Giáo viên hợp lệ
+    const authTeacher = await getTeacherFromRequest(req);
+    if (!authTeacher) {
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            "Phiên đăng nhập giáo viên không hợp lệ hoặc đã hết hạn! Vui lòng đăng nhập lại.",
+        },
+        { status: 401 }
+      );
+    }
+
+    const teacherId = authTeacher.id;
+    const teacherSchoolId = authTeacher.school_id;
 
     // 1b. Giáo viên tự đổi mật khẩu cá nhân
     if (action === "change_password") {
-      const { teacher_id, current_password, new_password, confirm_password } = body;
-      if (!teacher_id || !current_password || !new_password || !confirm_password) {
+      const { current_password, new_password, confirm_password } = body;
+      if (!current_password || !new_password || !confirm_password) {
         return NextResponse.json(
           {
             success: false,
@@ -576,7 +709,7 @@ export async function handleTeacherPost(req: Request) {
 
       const tcCheck = await db.execute({
         sql: "SELECT id, password FROM teachers WHERE id = ?",
-        args: [teacher_id],
+        args: [teacherId],
       });
 
       if (tcCheck.rows.length === 0) {
@@ -589,38 +722,50 @@ export async function handleTeacherPost(req: Request) {
       const currentDbPass = tcCheck.rows[0].password
         ? String(tcCheck.rows[0].password).trim()
         : "123456";
-      if (cleanCurrentPass !== currentDbPass) {
+      if (!verifyPassword(cleanCurrentPass, currentDbPass)) {
         return NextResponse.json(
           { success: false, message: "Mật khẩu hiện tại không chính xác!" },
           { status: 400 }
         );
       }
 
+      const hashedNewPass = hashPassword(cleanNewPass);
       await db.execute({
         sql: "UPDATE teachers SET password = ? WHERE id = ?",
-        args: [cleanNewPass, teacher_id],
+        args: [hashedNewPass, teacherId],
       });
 
-      return NextResponse.json({
+      const newToken = createTeacherToken({
+        teacherId,
+        schoolId: teacherSchoolId,
+        pwdHash: getPwdHash(hashedNewPass),
+      });
+
+      const response = NextResponse.json({
         success: true,
         message:
           "Đổi mật khẩu thành công! Thầy/cô hãy ghi nhớ mật khẩu mới để đăng nhập các lần sau.",
+        token: newToken,
       });
+
+      response.cookies.set("teacher_session_token", newToken, {
+        httpOnly: true,
+        secure: false,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 7,
+      });
+
+      return response;
     }
 
-    // 2. Cập nhật kết nối Zalo Chat ID cho giáo viên
+    // 2. Cập nhật kết nối Zalo Chat ID cho chính giáo viên đang đăng nhập
     if (action === "update_zalo_chat_id") {
-      const { teacher_id, zalo_chat_id } = body;
-      if (!teacher_id) {
-        return NextResponse.json(
-          { success: false, message: "Thiếu mã giáo viên!" },
-          { status: 400 }
-        );
-      }
+      const { zalo_chat_id } = body;
       const val = zalo_chat_id ? String(zalo_chat_id).trim() : null;
       await db.execute({
         sql: "UPDATE teachers SET zalo_chat_id = ? WHERE id = ?",
-        args: [val, teacher_id],
+        args: [val, teacherId],
       });
       return NextResponse.json({
         success: true,
@@ -629,6 +774,7 @@ export async function handleTeacherPost(req: Request) {
       });
     }
 
+    // 3. Nâng Level học sinh (chỉ học sinh và level thuộc đúng cơ sở của giáo viên)
     if (action === "update_level") {
       if (!student_id || !new_level_id) {
         return NextResponse.json(
@@ -637,37 +783,79 @@ export async function handleTeacherPost(req: Request) {
         );
       }
 
-      await db.execute({
-        sql: "UPDATE students SET level_id = ? WHERE id = ?",
-        args: [new_level_id, student_id],
+      const stCheck = await db.execute({
+        sql: "SELECT school_id FROM students WHERE id = ? LIMIT 1",
+        args: [student_id],
       });
+      if (stCheck.rows.length === 0) {
+        return NextResponse.json(
+          { success: false, message: "Không tìm thấy học sinh!" },
+          { status: 404 }
+        );
+      }
+      const stSchoolId = stCheck.rows[0].school_id
+        ? String(stCheck.rows[0].school_id)
+        : "school-default";
+      if (stSchoolId !== teacherSchoolId) {
+        return NextResponse.json(
+          { success: false, message: "Không có quyền cập nhật học sinh của cơ sở khác!" },
+          { status: 403 }
+        );
+      }
 
-      // Get level name
       const lvlRes = await db.execute({
-        sql: "SELECT level_name FROM level_surcharges WHERE id = ?",
+        sql: "SELECT id, level_name, school_id FROM level_surcharges WHERE id = ? LIMIT 1",
         args: [new_level_id],
       });
-      const levelName = lvlRes.rows.length > 0 ? lvlRes.rows[0].level_name : "mới";
+      if (lvlRes.rows.length === 0) {
+        return NextResponse.json(
+          { success: false, message: "Không tìm thấy trình độ / level này!" },
+          { status: 404 }
+        );
+      }
+      const lvlSchoolId = lvlRes.rows[0].school_id
+        ? String(lvlRes.rows[0].school_id)
+        : "school-default";
+      if (lvlSchoolId !== teacherSchoolId) {
+        return NextResponse.json(
+          { success: false, message: "Level không thuộc cơ sở của giáo viên!" },
+          { status: 403 }
+        );
+      }
 
+      await db.execute({
+        sql: "UPDATE students SET level_id = ? WHERE id = ? AND school_id = ?",
+        args: [new_level_id, student_id, teacherSchoolId],
+      });
+
+      const levelName = String(lvlRes.rows[0].level_name || "mới");
       return NextResponse.json({
         success: true,
         message: `Đã nâng trình độ học sinh lên: ${levelName}!`,
       });
     }
 
-    // 4. Giáo viên Điểm danh & Nhận xét buổi học (Có mặt / Vắng có phép / Vắng không phép, Nhận xét, Bài tập, Sao)
+    // 4. Giáo viên Điểm danh & Nhận xét buổi học
     if (action === "save_attendance") {
-      const { teacher_id, date, records } = body;
-      if (!teacher_id || !date || !Array.isArray(records) || records.length === 0) {
+      const { date, records } = body;
+      if (!date || !Array.isArray(records) || records.length === 0) {
         return NextResponse.json(
           { success: false, message: "Vui lòng chọn ngày và danh sách học sinh cần điểm danh!" },
           { status: 400 }
         );
       }
 
+      // Chỉ chấp nhận học sinh thuộc đúng cơ sở của giáo viên
+      const schoolStudentsRes = await db.execute({
+        sql: "SELECT id FROM students WHERE school_id = ?",
+        args: [teacherSchoolId],
+      });
+      const validStudentIds = new Set(schoolStudentsRes.rows.map((r) => String(r.id)));
+
+      let savedCount = 0;
       for (const rec of records) {
         const {
-          student_id,
+          student_id: recStudentId,
           class_id,
           start_time,
           planned_minutes,
@@ -676,14 +864,16 @@ export async function handleTeacherPost(req: Request) {
           homework,
           rating,
         } = rec;
-        if (!student_id || !start_time || !status) continue;
+        if (!recStudentId || !start_time || !status) continue;
+        if (!validStudentIds.has(String(recStudentId))) continue;
+        if (!["attended", "absent_excused", "absent_unexcused"].includes(String(status))) continue;
 
-        const pMinutes = Number(planned_minutes) || 90;
+        const rawMinutes = Number(planned_minutes) || 90;
+        const pMinutes = Math.min(360, Math.max(15, rawMinutes));
         const actualMin = status === "attended" ? pMinutes : 0;
         const starRating = Math.min(5, Math.max(1, Number(rating) || 5));
-        const lessonId = `les-${student_id.slice(0, 8)}-${date}-${start_time.replace(":", "")}`;
+        const lessonId = `les-${String(recStudentId).slice(0, 8)}-${date}-${String(start_time).replace(":", "")}`;
 
-        // Lưu / cập nhật bảng lessons
         await db.execute({
           sql: `
             INSERT INTO lessons (
@@ -702,26 +892,26 @@ export async function handleTeacherPost(req: Request) {
           `,
           args: [
             lessonId,
-            student_id,
+            recStudentId,
             date,
             start_time,
             pMinutes,
             actualMin,
             class_id || null,
-            teacher_id,
+            teacherId,
             status,
             teacher_notes ? String(teacher_notes).trim() : "",
             homework ? String(homework).trim() : "",
             starRating,
           ],
         });
+        savedCount++;
 
-        // Xử lý học bù nếu học sinh này có lịch bù đã xếp vào ngày này
         if (status === "attended") {
           const mkCheck = await db.execute({
             sql: `SELECT id, makeup_minutes, absence_minutes FROM makeup_classes
                   WHERE student_id = ? AND makeup_date = ? AND status = 'scheduled' LIMIT 1`,
-            args: [student_id, date],
+            args: [recStudentId, date],
           });
           if (mkCheck.rows.length > 0) {
             const mk = mkCheck.rows[0];
@@ -731,7 +921,7 @@ export async function handleTeacherPost(req: Request) {
               args: [mk.id],
             });
             await appendLedger({
-              studentId: student_id,
+              studentId: String(recStudentId),
               type: "CONSUME",
               minutes: -usedMin,
               refType: "makeup_completed",
@@ -742,11 +932,10 @@ export async function handleTeacherPost(req: Request) {
           }
         }
 
-        // Tự động tích lũy giờ bù nếu giáo viên đánh dấu vắng có phép
         if (status === "absent_excused") {
           const mkExist = await db.execute({
             sql: `SELECT id FROM makeup_classes WHERE student_id = ? AND absence_date = ? LIMIT 1`,
-            args: [student_id, date],
+            args: [recStudentId, date],
           });
           if (mkExist.rows.length === 0) {
             const mkId = `mk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -757,7 +946,7 @@ export async function handleTeacherPost(req: Request) {
                     ) VALUES (?, ?, ?, ?, ?, ?, 'pending')`,
               args: [
                 mkId,
-                student_id,
+                recStudentId,
                 date,
                 teacher_notes ? `Thầy cô ghi nhận: ${teacher_notes}` : "Điểm danh vắng có phép",
                 start_time,
@@ -765,7 +954,7 @@ export async function handleTeacherPost(req: Request) {
               ],
             });
             await appendLedger({
-              studentId: student_id,
+              studentId: String(recStudentId),
               type: "REFUND",
               minutes: pMinutes,
               refType: "absence",
@@ -779,14 +968,13 @@ export async function handleTeacherPost(req: Request) {
 
       return NextResponse.json({
         success: true,
-        message: `Đã lưu điểm danh và nhận xét thành công cho ${records.length} học viên!`,
+        message: `Đã lưu điểm danh và nhận xét thành công cho ${savedCount} học viên!`,
       });
     }
 
     // 5. Giáo viên gửi đơn xin nghỉ dạy
     if (action === "request_leave") {
       const {
-        teacher_id,
         leave_date,
         shift_desc,
         start_time,
@@ -795,23 +983,14 @@ export async function handleTeacherPost(req: Request) {
         reason,
         substitute_teacher_id,
       } = body;
-      if (!teacher_id || !leave_date || !reason || !String(reason).trim()) {
+      if (!leave_date || !reason || !String(reason).trim()) {
         return NextResponse.json(
           { success: false, message: "Vui lòng chọn ngày nghỉ và nhập lý do xin nghỉ!" },
           { status: 400 }
         );
       }
 
-      const tcRes = await db.execute({
-        sql: "SELECT name, school_id FROM teachers WHERE id = ?",
-        args: [teacher_id],
-      });
-      const teacherName =
-        tcRes.rows.length > 0 && tcRes.rows[0].name ? String(tcRes.rows[0].name) : "Giáo viên";
-      const schoolId =
-        tcRes.rows.length > 0 && tcRes.rows[0].school_id
-          ? String(tcRes.rows[0].school_id)
-          : "school-default";
+      const teacherName = authTeacher.name || "Giáo viên";
       const leaveId = `tl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
       await db.execute({
@@ -823,8 +1002,8 @@ export async function handleTeacherPost(req: Request) {
         `,
         args: [
           leaveId,
-          schoolId,
-          teacher_id,
+          teacherSchoolId,
+          teacherId,
           leave_date,
           shift_desc || "Cả ngày",
           start_time || null,
@@ -835,12 +1014,11 @@ export async function handleTeacherPost(req: Request) {
         ],
       });
 
-      // 🔔 Bắn thông báo Zalo cho Admin khi giáo viên nộp đơn xin nghỉ
       let subName = "";
       if (substitute_teacher_id) {
         const subRes = await db.execute({
-          sql: "SELECT name FROM teachers WHERE id = ?",
-          args: [substitute_teacher_id],
+          sql: "SELECT name FROM teachers WHERE id = ? AND school_id = ?",
+          args: [substitute_teacher_id, teacherSchoolId],
         });
         if (subRes.rows.length > 0) subName = String(subRes.rows[0].name);
       }
@@ -851,7 +1029,7 @@ export async function handleTeacherPost(req: Request) {
 • Lý do: ${String(reason).trim()}${subName ? `\n• Đề xuất dạy thay: ${subName}` : ""}
 • Trạng thái: Đang chờ quản lý cơ sở phê duyệt & phân công dạy thay.`;
 
-      notifyAdminViaZaloBot(msgForAdmin, "teacher_leave").catch(() => {});
+      notifyAdminViaZaloBot(msgForAdmin, "teacher_leave", teacherSchoolId).catch(() => {});
 
       return NextResponse.json({
         success: true,
@@ -862,8 +1040,8 @@ export async function handleTeacherPost(req: Request) {
 
     // 6. Giáo viên hủy đơn xin nghỉ đang chờ duyệt
     if (action === "cancel_leave") {
-      const { leave_id, teacher_id } = body;
-      if (!leave_id || !teacher_id) {
+      const { leave_id } = body;
+      if (!leave_id) {
         return NextResponse.json(
           { success: false, message: "Thiếu mã đơn xin nghỉ!" },
           { status: 400 }
@@ -872,7 +1050,7 @@ export async function handleTeacherPost(req: Request) {
 
       await db.execute({
         sql: "DELETE FROM teacher_leaves WHERE id = ? AND teacher_id = ? AND status = 'pending'",
-        args: [leave_id, teacher_id],
+        args: [leave_id, teacherId],
       });
 
       return NextResponse.json({

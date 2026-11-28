@@ -10,6 +10,7 @@ import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import { resolveSchoolIdByHost, getPwdHash } from "@/lib/authHelper";
 import { createLogger } from "@/lib/logger";
+import { hashPassword, isPasswordHashed, verifyPassword } from "@/lib/passwordHash";
 import { createSchoolAdminToken, decodeSchoolAdminToken } from "@/lib/sessionToken";
 
 const log = createLogger("api/admin/auth");
@@ -24,6 +25,9 @@ export async function handleAdminAuthPost(req: Request) {
     if (body.action === "logout") {
       const response = NextResponse.json({ success: true, message: "Đã đăng xuất thành công!" });
       response.cookies.set("admin_session_token", "", {
+        httpOnly: true,
+        secure: false,
+        sameSite: "lax",
         path: "/",
         maxAge: 0,
         expires: new Date(0),
@@ -52,12 +56,15 @@ export async function handleAdminAuthPost(req: Request) {
         FROM school_admins a
         JOIN schools s ON a.school_id = s.id
         LEFT JOIN admin_roles r ON a.role_id = r.id
-        WHERE LOWER(a.username) = ? AND a.password = ?
+        WHERE LOWER(a.username) = ?
       `,
-      args: [cleanUser, cleanPass],
+      args: [cleanUser],
     });
 
-    if (adminRes.rows.length === 0) {
+    if (
+      adminRes.rows.length === 0 ||
+      !verifyPassword(cleanPass, String(adminRes.rows[0].password || ""))
+    ) {
       return NextResponse.json(
         {
           success: false,
@@ -101,6 +108,15 @@ export async function handleAdminAuthPost(req: Request) {
       );
     }
 
+    let storedPassForToken = String(admin.password || "");
+    if (!isPasswordHashed(storedPassForToken)) {
+      storedPassForToken = hashPassword(cleanPass);
+      await db.execute({
+        sql: "UPDATE school_admins SET password = ? WHERE id = ?",
+        args: [storedPassForToken, admin.id],
+      });
+    }
+
     let permissions: string[] = [];
     if (admin.is_owner === 1) {
       permissions = ["*"];
@@ -118,7 +134,7 @@ export async function handleAdminAuthPost(req: Request) {
       permissions = [];
     }
 
-    const pwdHash = getPwdHash(String(admin.password || ""));
+    const pwdHash = getPwdHash(storedPassForToken);
     const token = createSchoolAdminToken({
       adminId: String(admin.id),
       schoolId: String(admin.school_id),
@@ -152,7 +168,7 @@ export async function handleAdminAuthPost(req: Request) {
     });
 
     response.cookies.set("admin_session_token", token, {
-      httpOnly: false,
+      httpOnly: true,
       secure: false, // Luôn cho phép chạy cả trên HTTP IP Server LAN/VPS lẫn HTTPS
       sameSite: "lax",
       path: "/",

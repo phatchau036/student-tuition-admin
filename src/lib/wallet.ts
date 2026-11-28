@@ -24,7 +24,12 @@ export interface WalletBalance {
   available_minutes: number; // = balance − scheduled_makeup (dùng được để xếp bù mới)
 }
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
+interface WalletScheduleItem {
+  start_time?: string;
+  end_time?: string;
+  day?: string;
+  hours?: number | string;
+}
 
 const DAY_MS = 86400000;
 
@@ -81,9 +86,9 @@ export async function getStudentWeekdays(studentId: string): Promise<StudentWall
   // minutes_per_session: suy ra từ schedule_details_json (tổng tiếng/tuần / số buổi)
   let minutesPerSession = 90;
   try {
-    const items = JSON.parse(String(st.schedule_details_json || "[]"));
+    const items = JSON.parse(String(st.schedule_details_json || "[]")) as WalletScheduleItem[];
     if (Array.isArray(items) && items.length > 0) {
-      const totalMin = items.reduce((sum, it: any) => {
+      const totalMin = items.reduce((sum, it: WalletScheduleItem) => {
         if (!it.start_time || !it.end_time) return sum;
         const [sh, sm] = String(it.start_time).split(":").map(Number);
         const [eh, em] = String(it.end_time).split(":").map(Number);
@@ -224,8 +229,9 @@ export async function grantCycleForPayment(p: {
     };
   }
 
-  const cycleId = `cyc-${p.studentId.slice(0, 8)}-${p.cycleMonth}-${Date.now().toString(36)}`;
-  const ledgerId = `lg-${p.studentId.slice(0, 8)}-grant-${p.cycleMonth}`;
+  const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const cycleId = `cyc-${p.studentId.slice(0, 8)}-${p.cycleMonth}-${suffix}`;
+  const ledgerId = `lg-${p.studentId.slice(0, 8)}-grant-${p.cycleMonth}-${suffix}`;
 
   await db.batch(
     [
@@ -254,7 +260,7 @@ export async function grantCycleForPayment(p: {
           p.studentId,
           cycleId,
           grant.minutes,
-          `${p.studentId}:${p.cycleMonth}`,
+          cycleId,
           `Cấp giờ tháng ${p.cycleMonth}: ${grant.fullWeeks} tuần + ${grant.leftoverDays} ngày = ${grant.sessions} buổi × ${info.minutesPerSession} phút`,
           p.createdBy || "system",
         ],
@@ -264,6 +270,53 @@ export async function grantCycleForPayment(p: {
   );
 
   return { granted: true, minutes: grant.minutes, sessions: grant.sessions };
+}
+
+/**
+ * Thu hồi giờ đã cấp của 1 chu kỳ tháng khi admin hủy đối soát (unpaid).
+ * Xóa bản ghi billing_cycles tương ứng (cho phép đóng lại về sau) và ghi bút toán ADJUST âm.
+ */
+export async function revokeCycleForUnpaid(p: {
+  studentId: string;
+  cycleMonth: string;
+  createdBy?: string;
+}): Promise<{ revoked: boolean; minutes: number }> {
+  const db = getDb();
+  const cycleRes = await db.execute({
+    sql: "SELECT id, granted_minutes FROM billing_cycles WHERE student_id = ? AND cycle_month = ? LIMIT 1",
+    args: [p.studentId, p.cycleMonth],
+  });
+  if (cycleRes.rows.length === 0) {
+    return { revoked: false, minutes: 0 };
+  }
+
+  const cycleId = String(cycleRes.rows[0].id);
+  const grantedMinutes = Number(cycleRes.rows[0].granted_minutes || 0);
+  const ledgerId = `lg-${p.studentId.slice(0, 8)}-revoke-${p.cycleMonth}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+
+  await db.batch(
+    [
+      {
+        sql: "DELETE FROM billing_cycles WHERE id = ?",
+        args: [cycleId],
+      },
+      {
+        sql: `INSERT INTO hour_ledger (id, student_id, cycle_id, type, minutes, ref_type, ref_id, note, created_by)
+              VALUES (?, ?, NULL, 'ADJUST', ?, 'payment_revoke', ?, ?, ?)`,
+        args: [
+          ledgerId,
+          p.studentId,
+          -grantedMinutes,
+          cycleId,
+          `Thu hồi giờ tháng ${p.cycleMonth} do hủy đối soát thanh toán (-${grantedMinutes} phút)`,
+          p.createdBy || "system",
+        ],
+      },
+    ],
+    "write"
+  );
+
+  return { revoked: true, minutes: grantedMinutes };
 }
 
 /**
@@ -417,7 +470,10 @@ export async function getStudentSessionMinutes(
           const items = JSON.parse(String(st.schedule_details_json));
           if (Array.isArray(items) && items.length > 0) {
             const matched = dayName
-              ? items.find((i: any) => String(i.day || "").toLowerCase() === dayName.toLowerCase())
+              ? items.find(
+                  (i: WalletScheduleItem) =>
+                    String(i.day || "").toLowerCase() === dayName.toLowerCase()
+                )
               : items[0];
             const target = matched || items[0];
             if (target && target.hours) {
@@ -473,7 +529,7 @@ export async function syncPendingMakeupsToWallet(studentIds?: string[]): Promise
   try {
     let query =
       "SELECT id, student_id, absence_date, status FROM makeup_classes WHERE status = 'pending'";
-    const args: any[] = [];
+    const args: (string | number)[] = [];
     if (studentIds && studentIds.length > 0) {
       query += ` AND student_id IN (${studentIds.map(() => "?").join(",")})`;
       args.push(...studentIds);

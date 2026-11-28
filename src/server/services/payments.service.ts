@@ -9,13 +9,17 @@
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import {
+  countCoveredMonths,
   getPreviousMonthStr,
   getNextMonthStr,
+  getTodayDateStr,
+  proRatePaymentAmount,
   calculateStudentTuition,
   computeEndMonth,
 } from "@/lib/tuition";
-import { grantCycleForPayment } from "@/lib/wallet";
-import { requireAdminPermission } from "@/lib/authHelper";
+import { grantCycleForPayment, revokeCycleForUnpaid } from "@/lib/wallet";
+import { assertEntityInAdminScope, requireAdminPermission } from "@/lib/authHelper";
+import { getSchoolSettings } from "@/server/settings/schoolSettings";
 import { createLogger } from "@/lib/logger";
 import type { DbRow } from "@/lib/types";
 
@@ -45,6 +49,102 @@ async function grantHoursForPeriod(studentId: string, startPeriod: string, endPe
   }
 }
 
+// Helper: Co ngắn hoặc tách đôi kỳ đóng tiền (chia tỷ lệ pro-rate) và thu hồi giờ trong ví khi hủy đối soát tháng
+async function revokePaidMonth(studentId: string, targetMonth: string, createdBy: string) {
+  const db = getDb();
+  const activePaymentsRes = await db.execute({
+    sql: `SELECT * FROM student_payments 
+          WHERE student_id = ? AND ? >= start_period AND ? <= end_period AND status = 'paid'`,
+    args: [studentId, targetMonth, targetMonth],
+  });
+
+  for (const pay of activePaymentsRes.rows) {
+    const sp = String(pay.start_period);
+    const ep = String(pay.end_period);
+    const totalMonths = countCoveredMonths(sp, ep);
+    const totalAmount = Number(pay.amount || 0);
+
+    if (sp === ep) {
+      await db.execute({
+        sql: "DELETE FROM student_payments WHERE id = ?",
+        args: [pay.id],
+      });
+    } else if (targetMonth === sp) {
+      const nextStart = getNextMonthStr(targetMonth);
+      if (nextStart <= ep) {
+        const remMonths = countCoveredMonths(nextStart, ep);
+        const newAmount = proRatePaymentAmount(totalAmount, totalMonths, remMonths);
+        await db.execute({
+          sql: "UPDATE student_payments SET start_period = ?, amount = ? WHERE id = ?",
+          args: [nextStart, newAmount, pay.id],
+        });
+      } else {
+        await db.execute({
+          sql: "DELETE FROM student_payments WHERE id = ?",
+          args: [pay.id],
+        });
+      }
+    } else if (targetMonth === ep) {
+      const prevEnd = getPreviousMonthStr(targetMonth);
+      if (prevEnd >= sp) {
+        const remMonths = countCoveredMonths(sp, prevEnd);
+        const newAmount = proRatePaymentAmount(totalAmount, totalMonths, remMonths);
+        await db.execute({
+          sql: "UPDATE student_payments SET end_period = ?, amount = ? WHERE id = ?",
+          args: [prevEnd, newAmount, pay.id],
+        });
+      } else {
+        await db.execute({
+          sql: "DELETE FROM student_payments WHERE id = ?",
+          args: [pay.id],
+        });
+      }
+    } else {
+      const prevEnd = getPreviousMonthStr(targetMonth);
+      const nextStart = getNextMonthStr(targetMonth);
+      const leftMonths = countCoveredMonths(sp, prevEnd);
+      const rightMonths = countCoveredMonths(nextStart, ep);
+      const leftAmount = proRatePaymentAmount(totalAmount, totalMonths, leftMonths);
+      const rightAmount = proRatePaymentAmount(totalAmount, totalMonths, rightMonths);
+
+      await db.execute({
+        sql: "UPDATE student_payments SET end_period = ?, amount = ? WHERE id = ?",
+        args: [prevEnd, leftAmount, pay.id],
+      });
+
+      if (nextStart <= ep) {
+        const splitId = `pay-split-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+        await db.execute({
+          sql: `INSERT INTO student_payments (id, student_id, package_id, package_name, amount, paid_date, start_period, end_period, status, note, receipt_number)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?, ?)`,
+          args: [
+            splitId,
+            pay.student_id,
+            pay.package_id,
+            pay.package_name,
+            rightAmount,
+            pay.paid_date,
+            nextStart,
+            ep,
+            pay.note || "Bảo lưu các tháng khác sau khi hủy đối soát tháng giữa",
+            pay.receipt_number || null,
+          ],
+        });
+      }
+    }
+  }
+
+  try {
+    await revokeCycleForUnpaid({
+      studentId,
+      cycleMonth: targetMonth,
+      createdBy,
+    });
+  } catch (err) {
+    log.error("revokeCycleForUnpaid Error (không chặn cập nhật thanh toán):", { error: err });
+  }
+}
+
 // GET /api/payments?student_id=... Lấy danh sách các kỳ thanh toán của học sinh
 export async function handlePaymentsGet(req: Request) {
   try {
@@ -59,6 +159,11 @@ export async function handlePaymentsGet(req: Request) {
 
     if (!studentId) {
       return NextResponse.json({ success: false, message: "Thiếu mã học sinh!" }, { status: 400 });
+    }
+
+    const scopeCheck = await assertEntityInAdminScope("students", studentId, authCheck.admin!);
+    if (!scopeCheck.ok) {
+      return scopeCheck.errorResponse;
     }
 
     const res = await db.execute({
@@ -108,13 +213,24 @@ export async function handlePaymentsPost(req: Request) {
       );
     }
 
+    const scopeCheck = await assertEntityInAdminScope(
+      "students",
+      String(student_id),
+      authCheck.admin!
+    );
+    if (!scopeCheck.ok) {
+      return scopeCheck.errorResponse;
+    }
+
+    const schoolSettings = await getSchoolSettings(scopeCheck.schoolId);
+    const defaultBaseTuition = schoolSettings.base_tuition || 1000000;
     const currentMonth = month || new Date().toISOString().slice(0, 7);
 
     // 1. ĐỐI SOÁT: ĐÁNH DẤU ĐÃ ĐÓNG (Paid)
     if (action === "mark_paid") {
       let cycleMonths = 1;
       let packageName = "Gói 1 Tháng (Chuẩn)";
-      let paymentAmount = Number(amount) || 1000000;
+      let paymentAmount = amount !== undefined ? Number(amount) : defaultBaseTuition;
       let targetPackageId = package_id || null;
 
       // Nếu có chọn gói học phí cụ thể
@@ -172,7 +288,7 @@ export async function handlePaymentsPost(req: Request) {
 
       const startPeriod = currentMonth;
       const endPeriod = computeEndMonth(startPeriod, cycleMonths);
-      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayStr = getTodayDateStr();
       const paymentId = `pay-${Date.now()}`;
 
       // Xóa các thanh toán trùng kỳ nếu có
@@ -219,83 +335,7 @@ export async function handlePaymentsPost(req: Request) {
 
     // 2. ĐỐI SOÁT: ĐÁNH DẤU CHƯA ĐÓNG / HỦY ĐỐI SOÁT (Unpaid)
     if (action === "mark_unpaid") {
-      // Tìm các bản ghi thanh toán đang bao phủ currentMonth
-      const activePaymentsRes = await db.execute({
-        sql: `SELECT * FROM student_payments 
-              WHERE student_id = ? AND ? >= start_period AND ? <= end_period AND status = 'paid'`,
-        args: [student_id, currentMonth, currentMonth],
-      });
-
-      for (const pay of activePaymentsRes.rows) {
-        const sp = String(pay.start_period);
-        const ep = String(pay.end_period);
-
-        if (sp === ep) {
-          // Gói đơn 1 tháng: Xóa bản ghi này
-          await db.execute({
-            sql: "DELETE FROM student_payments WHERE id = ?",
-            args: [pay.id],
-          });
-        } else if (currentMonth === sp) {
-          // Hủy tháng đầu tiên của gói: co ngắn gói lại bắt đầu từ tháng kế tiếp
-          const nextStart = getNextMonthStr(currentMonth);
-          if (nextStart <= ep) {
-            await db.execute({
-              sql: "UPDATE student_payments SET start_period = ? WHERE id = ?",
-              args: [nextStart, pay.id],
-            });
-          } else {
-            await db.execute({
-              sql: "DELETE FROM student_payments WHERE id = ?",
-              args: [pay.id],
-            });
-          }
-        } else if (currentMonth === ep) {
-          // Hủy tháng cuối cùng của gói: co ngắn gói lại kết thúc tại tháng trước
-          const prevEnd = getPreviousMonthStr(currentMonth);
-          if (prevEnd >= sp) {
-            await db.execute({
-              sql: "UPDATE student_payments SET end_period = ? WHERE id = ?",
-              args: [prevEnd, pay.id],
-            });
-          } else {
-            await db.execute({
-              sql: "DELETE FROM student_payments WHERE id = ?",
-              args: [pay.id],
-            });
-          }
-        } else {
-          // Tháng bị hủy nằm ở giữa chu kỳ: bảo lưu tháng cũ từ sp -> prevMonth, tách tháng mới từ nextMonth -> ep
-          const prevEnd = getPreviousMonthStr(currentMonth);
-          const nextStart = getNextMonthStr(currentMonth);
-
-          // Cập nhật nửa đầu (các tháng cũ đã đóng giữ nguyên)
-          await db.execute({
-            sql: "UPDATE student_payments SET end_period = ? WHERE id = ?",
-            args: [prevEnd, pay.id],
-          });
-
-          // Tách nửa sau nếu còn tháng hiệu lực
-          if (nextStart <= ep) {
-            const splitId = `pay-split-${Date.now()}`;
-            await db.execute({
-              sql: `INSERT INTO student_payments (id, student_id, package_id, package_name, amount, paid_date, start_period, end_period, status, note)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?)`,
-              args: [
-                splitId,
-                pay.student_id,
-                pay.package_id,
-                pay.package_name,
-                pay.amount,
-                pay.paid_date,
-                nextStart,
-                ep,
-                pay.note || "Bảo lưu các tháng khác sau khi hủy đối soát tháng giữa",
-              ],
-            });
-          }
-        }
-      }
+      await revokePaidMonth(String(student_id), currentMonth, "payment_unpaid");
 
       return NextResponse.json({
         success: true,
@@ -310,81 +350,13 @@ export async function handlePaymentsPost(req: Request) {
       // Xử lý các tháng được đánh dấu Cần đóng tiền (unpaid)
       if (Array.isArray(unpaid_months)) {
         for (const unMonth of unpaid_months) {
-          const activePaymentsRes = await db.execute({
-            sql: `SELECT * FROM student_payments 
-                  WHERE student_id = ? AND ? >= start_period AND ? <= end_period AND status = 'paid'`,
-            args: [student_id, unMonth, unMonth],
-          });
-
-          for (const pay of activePaymentsRes.rows) {
-            const sp = String(pay.start_period);
-            const ep = String(pay.end_period);
-
-            if (sp === ep) {
-              await db.execute({
-                sql: "DELETE FROM student_payments WHERE id = ?",
-                args: [pay.id],
-              });
-            } else if (unMonth === sp) {
-              const nextStart = getNextMonthStr(unMonth);
-              if (nextStart <= ep) {
-                await db.execute({
-                  sql: "UPDATE student_payments SET start_period = ? WHERE id = ?",
-                  args: [nextStart, pay.id],
-                });
-              } else {
-                await db.execute({
-                  sql: "DELETE FROM student_payments WHERE id = ?",
-                  args: [pay.id],
-                });
-              }
-            } else if (unMonth === ep) {
-              const prevEnd = getPreviousMonthStr(unMonth);
-              if (prevEnd >= sp) {
-                await db.execute({
-                  sql: "UPDATE student_payments SET end_period = ? WHERE id = ?",
-                  args: [prevEnd, pay.id],
-                });
-              } else {
-                await db.execute({
-                  sql: "DELETE FROM student_payments WHERE id = ?",
-                  args: [pay.id],
-                });
-              }
-            } else {
-              const prevEnd = getPreviousMonthStr(unMonth);
-              const nextStart = getNextMonthStr(unMonth);
-              await db.execute({
-                sql: "UPDATE student_payments SET end_period = ? WHERE id = ?",
-                args: [prevEnd, pay.id],
-              });
-              if (nextStart <= ep) {
-                const splitId = `pay-split-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-                await db.execute({
-                  sql: `INSERT INTO student_payments (id, student_id, package_id, package_name, amount, paid_date, start_period, end_period, status, note, receipt_number)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?, ?)`,
-                  args: [
-                    splitId,
-                    pay.student_id,
-                    pay.package_id,
-                    pay.package_name,
-                    pay.amount,
-                    pay.paid_date,
-                    nextStart,
-                    ep,
-                    pay.note || "",
-                    pay.receipt_number || null,
-                  ],
-                });
-              }
-            }
-          }
+          await revokePaidMonth(String(student_id), String(unMonth), "payment_unpaid");
         }
       }
 
       // Xử lý các tháng được đánh dấu Đã đóng (paid)
       if (Array.isArray(paid_months)) {
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = getTodayDateStr();
         for (const pMonth of paid_months) {
           // Kiểm tra xem đã có bản ghi bao phủ tháng này chưa
           const checkRes = await db.execute({
@@ -403,7 +375,7 @@ export async function handlePaymentsPost(req: Request) {
                 student_id,
                 package_id || null,
                 "Đã đối soát",
-                amount || 1000000,
+                amount !== undefined ? Number(amount) : defaultBaseTuition,
                 todayStr,
                 pMonth,
                 pMonth,

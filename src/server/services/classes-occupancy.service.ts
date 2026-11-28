@@ -9,7 +9,12 @@
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import { isDayInSlot, parseStudentScheduleSlots, getDayNameVi } from "@/lib/tuition";
-import { getSchoolIdFromRequest } from "@/lib/authHelper";
+import {
+  getAdminFromRequest,
+  getParentFromRequest,
+  resolveSchoolIdByHost,
+  resolveSchoolScopeForAdmin,
+} from "@/lib/authHelper";
 import { isTimeOverlap } from "@/lib/shiftDetection";
 import { createLogger } from "@/lib/logger";
 import type { DbRow } from "@/lib/types";
@@ -83,7 +88,16 @@ export async function handleClassesOccupancyGet(req: Request) {
     const thresholdPercent = Number(settingsMap["crowded_threshold_percent"] || 80);
     const capacityMode = settingsMap["capacity_mode"] || "by_slot"; // "by_slot" hoặc "by_teacher"
 
-    const schoolId = getSchoolIdFromRequest(req);
+    const admin = await getAdminFromRequest(req);
+    const parent = admin ? null : await getParentFromRequest(req);
+    const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
+    const domainSchoolId = await resolveSchoolIdByHost(rawHost);
+
+    const schoolId = admin
+      ? await resolveSchoolScopeForAdmin(req, admin)
+      : parent
+        ? parent.school_id
+        : domainSchoolId || "school-default";
 
     // 2. Get active time slots for this school
     const slotsRes = await db.execute({
@@ -228,7 +242,7 @@ export async function handleClassesOccupancyGet(req: Request) {
         };
       });
 
-      // Danh sách học sinh trong ngày (kèm khoảng giờ) để client tính sĩ số tức thì theo bất kỳ giờ nào
+      // Danh sách học sinh trong ngày (ẩn danh tên & ID khi không phải Admin để bảo vệ PII)
       const studentsInDay: Array<{
         id: string;
         name: string;
@@ -236,17 +250,17 @@ export async function handleClassesOccupancyGet(req: Request) {
         end_time: string;
         kind: "regular" | "makeup";
       }> = [
-        ...classStudentsOnDay.map((st: DbRow) => {
+        ...classStudentsOnDay.map((st: DbRow, idx: number) => {
           const { start_time, end_time } = getStudentStudyTimeForDay(st, dayName);
           return {
-            id: String(st.id),
-            name: String(st.name),
+            id: admin ? String(st.id) : `anon-reg-${idx}`,
+            name: admin ? String(st.name) : "",
             start_time: start_time || "17:00",
             end_time: end_time || "20:00",
             kind: "regular" as const,
           };
         }),
-        ...classMakeupsOnDay.map((mk: DbRow) => {
+        ...classMakeupsOnDay.map((mk: DbRow, idx: number) => {
           const mkStart = String(
             mk.makeup_start_time ||
               (mk.makeup_time ? String(mk.makeup_time).split("-")[0]?.trim() : "") ||
@@ -258,8 +272,8 @@ export async function handleClassesOccupancyGet(req: Request) {
               "19:00"
           );
           return {
-            id: String(mk.student_id),
-            name: String(mk.student_name || "Học sinh bù"),
+            id: admin ? String(mk.student_id) : `anon-mk-${idx}`,
+            name: admin ? String(mk.student_name || "Học sinh bù") : "",
             start_time: mkStart,
             end_time: mkEnd,
             kind: "makeup" as const,

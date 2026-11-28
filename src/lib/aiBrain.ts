@@ -1,6 +1,6 @@
 import { getDb, initDb } from "@/lib/db";
 import { formatVND } from "@/lib/tuition";
-import { AI_ADMIN_TOOLS, executeAiAdminTool } from "@/lib/aiTools";
+import { AI_ADMIN_TOOLS, AI_TOOL_PERMISSION_MAP, executeAiAdminTool } from "@/lib/aiTools";
 import { createLogger } from "@/lib/logger";
 import type { DbRow } from "@/lib/types";
 
@@ -144,7 +144,7 @@ export async function getSchoolOperationalContext(
 
     // 1. Thông tin trường
     const schoolRes = await db.execute({
-      sql: "SELECT name, code, phone, address FROM schools WHERE id = ? OR id = 'school-default' LIMIT 1",
+      sql: "SELECT name, code, phone, address FROM schools WHERE id = ? LIMIT 1",
       args: [schoolId],
     });
     const schoolName = schoolRes.rows[0]?.name
@@ -153,8 +153,10 @@ export async function getSchoolOperationalContext(
 
     // 2. Thống kê học sinh
     const studentsRes = await db.execute({
-      sql: `SELECT id, name, phone, student_code, status, level_id, tuition_package_id FROM students WHERE school_id = ? OR school_id = 'school-default'`,
-      args: [schoolId],
+      sql: `SELECT id, name, phone, student_code, status, level_id, tuition_package_id
+            FROM students
+            WHERE school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default'))`,
+      args: [schoolId, schoolId],
     });
 
     let studyingCount = 0;
@@ -175,8 +177,12 @@ export async function getSchoolOperationalContext(
 
     if (canViewRevenue || canViewTuition) {
       const paymentsRes = await db.execute({
-        sql: `SELECT student_id, amount FROM student_payments WHERE ? >= start_period AND ? <= end_period AND status = 'paid'`,
-        args: [currentMonth, currentMonth],
+        sql: `SELECT p.student_id, p.amount
+              FROM student_payments p
+              JOIN students s ON s.id = p.student_id
+              WHERE ? >= p.start_period AND ? <= p.end_period AND p.status = 'paid'
+                AND (s.school_id = ? OR (? = 'school-default' AND (s.school_id IS NULL OR s.school_id = '' OR s.school_id = 'school-default')))`,
+        args: [currentMonth, currentMonth, schoolId, schoolId],
       });
       paidStudentIds = new Set(paymentsRes.rows.map((p) => String(p.student_id)));
       for (const p of paymentsRes.rows) {
@@ -220,12 +226,12 @@ export async function getSchoolOperationalContext(
 
     // 5. Thống kê giáo viên và lớp học
     const teachersRes = await db.execute({
-      sql: "SELECT COUNT(*) as count FROM teachers WHERE school_id = ? OR school_id = 'school-default'",
-      args: [schoolId],
+      sql: "SELECT COUNT(*) as count FROM teachers WHERE school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default'))",
+      args: [schoolId, schoolId],
     });
     const classesRes = await db.execute({
-      sql: "SELECT COUNT(*) as count FROM classes WHERE school_id = ? OR school_id = 'school-default'",
-      args: [schoolId],
+      sql: "SELECT COUNT(*) as count FROM classes WHERE school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default'))",
+      args: [schoolId, schoolId],
     });
 
     const teacherCount = Number(teachersRes.rows[0]?.count || 0);
@@ -255,6 +261,8 @@ export async function askAiAssistant(params: {
   isZalo?: boolean;
   canViewRevenue?: boolean;
   canViewTuition?: boolean;
+  isOwner?: boolean;
+  permissions?: string[];
 }): Promise<string> {
   const {
     userMessage,
@@ -264,7 +272,10 @@ export async function askAiAssistant(params: {
     isZalo = false,
     canViewRevenue = true,
     canViewTuition = true,
+    isOwner,
+    permissions = [],
   } = params;
+  const effectiveIsOwner = isOwner ?? Boolean(isZalo);
 
   const config = await getAiConfig();
   if (!config.baseUrl || !config.apiKey || !config.isActive) {
@@ -275,6 +286,12 @@ export async function askAiAssistant(params: {
   const operationalContext = await getSchoolOperationalContext(schoolId, undefined, {
     canViewRevenue,
     canViewTuition,
+  });
+
+  const allowedTools = AI_ADMIN_TOOLS.filter((tool) => {
+    const reqPerm = AI_TOOL_PERMISSION_MAP[tool.function.name];
+    if (!reqPerm) return true;
+    return effectiveIsOwner || permissions.includes("*") || permissions.includes(reqPerm);
   });
 
   const permissionNote = `
@@ -330,15 +347,17 @@ QUY TẮC PHẢN HỒI QUAN TRỌNG:
     const url = `${config.baseUrl}/chat/completions`;
     const modelToUse = config.model || "gemini-3.8-flash";
 
-    // Vòng 1: Gửi prompt kèm tools để AI quyết định trả lời hay thực thi tác vụ
+    // Vòng 1: Gửi prompt kèm tools (nếu tài khoản được cấp quyền tương ứng) để AI quyết định trả lời hay thực thi tác vụ
     const requestBody: DbRow = {
       model: modelToUse,
       messages: messagesPayload,
       temperature: 0.5,
       max_tokens: 1500,
-      tools: AI_ADMIN_TOOLS,
-      tool_choice: "auto",
     };
+    if (allowedTools.length > 0) {
+      requestBody.tools = allowedTools;
+      requestBody.tool_choice = "auto";
+    }
 
     const response = await fetch(url, {
       method: "POST",
@@ -379,7 +398,10 @@ QUY TẮC PHẢN HỒI QUAN TRỌNG:
         }
 
         log.debug(`[AI Agent] Executing action tool: ${fnName}`, fnArgs);
-        const result = await executeAiAdminTool(fnName, fnArgs, schoolId);
+        const result = await executeAiAdminTool(fnName, fnArgs, schoolId, {
+          isOwner: effectiveIsOwner,
+          permissions,
+        });
 
         toolResultsMessages.push({
           role: "tool",

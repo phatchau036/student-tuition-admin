@@ -8,7 +8,11 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { getSchoolIdFromRequest, requireAdminPermission } from "@/lib/authHelper";
+import {
+  assertEntityInAdminScope,
+  requireAdminPermission,
+  resolveSchoolScopeForAdmin,
+} from "@/lib/authHelper";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/admin/teacher-leaves");
@@ -21,9 +25,11 @@ export async function handleAdminTeacherLeavesGet(req: Request) {
     if (!auth.authorized) return auth.errorResponse!;
     const db = getDb();
     const { searchParams } = new URL(req.url);
-    const querySchoolId = searchParams.get("school_id");
-    const headerSchoolId = getSchoolIdFromRequest(req);
-    const schoolId = querySchoolId || headerSchoolId || "school-default";
+    const schoolId = await resolveSchoolScopeForAdmin(
+      req,
+      auth.admin!,
+      searchParams.get("school_id")
+    );
 
     const leavesRes = await db.execute({
       sql: `
@@ -101,8 +107,23 @@ export async function handleAdminTeacherLeavesPost(req: Request) {
       );
     }
 
+    const leaveScope = await assertEntityInAdminScope(
+      "teacher_leaves",
+      String(leave_id),
+      auth.admin!
+    );
+    if (!leaveScope.ok) return leaveScope.errorResponse;
+
     // 1. Phê duyệt đơn xin nghỉ
     if (action === "approve") {
+      if (substitute_teacher_id) {
+        const subScope = await assertEntityInAdminScope(
+          "teachers",
+          String(substitute_teacher_id),
+          auth.admin!
+        );
+        if (!subScope.ok) return subScope.errorResponse;
+      }
       await db.execute({
         sql: `
           UPDATE teacher_leaves 

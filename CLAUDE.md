@@ -1,24 +1,25 @@
-# CLAUDE.md - HƯỚNG DẪN DÀNH CHO CLAUDE CODE & AI ASSISTANTS
+# CLAUDE.md — Hướng dẫn Nhập môn Nhanh cho AI Assistants
 
-> **Lưu ý cốt lõi:**  
-> - Bảng điều phối Subagents và Quy trình phát triển: 👉 **[AGENTS.md](./AGENTS.md)**  
-> - Danh mục toàn bộ 22 tài liệu kỹ thuật chuyên sâu nằm trong thư mục: 👉 **[docs/INDEX.md](./docs/INDEX.md)**
-
----
-
-## QUY TẮC BẤT BIẾN KHI LÀM VIỆC:
-1. **Đọc trước khi làm:** Mở `docs/INDEX.md` hoặc bảng tra cứu tại `AGENTS.md` để mở đúng tài liệu chuyên môn trong `docs/`.
-2. **Không commit Database:** TUYỆT ĐỐI KHÔNG commit `data/admin.db` hoặc bất kỳ tệp `.db` nào lên Git (`docs/GIT_WORKFLOW_RULES.md`). Chỉ giữ file `data/.gitkeep`.
-3. **Database Migration bằng Code:** Mọi bảng/cột mới phải được khai báo trong hàm `initDb()` tại `src/lib/db.ts` (`docs/DATABASE.md`).
-4. **Bảo mật nội bộ TpTeam (Strict Backoffice):** Toàn bộ quy trình, tính năng và đường dẫn liên quan đến `/he-thong` (phân công task 3 giai đoạn Chưa làm/Đang làm/Đã làm, thành viên TpTeam...) là nội bộ đội ngũ phát triển, **TUYỆT ĐỐI KHÔNG HIỂN THỊ HOẶC VIẾT VÀO CHANGELOG CHO ADMIN CƠ SỞ**.
-5. **Ghi log liên tục:** Sau mỗi lần chỉnh sửa hoặc thêm tính năng, BẮT BUỘC ghi lại trạng thái mới vào bảng nhật ký ở cuối tài liệu tương ứng trong `docs/`.
+> **Bản đồ điều phối đầy đủ:** [AGENTS.md](./AGENTS.md)  
+> **Engineering Handbook (13 canonical files):** [docs/INDEX.md](./docs/INDEX.md) · [docs/ONBOARDING.md](./docs/ONBOARDING.md)
 
 ---
 
-## LỆNH VẬN HÀNH DỰ ÁN:
+## Quy tắc Bất biến
+
+1. **Đọc tài liệu trước khi sửa:** Tra cứu [docs/INDEX.md](./docs/INDEX.md) hoặc bảng điều phối tại [AGENTS.md](./AGENTS.md) trước khi chạm vào code.
+2. **Không commit Database & Secrets:** Tuyệt đối không đưa `data/*.db` (chỉ giữ `data/.gitkeep`) hay `.env` lên Git.
+3. **Database Migration bằng Code:** Mọi bảng/cột SQLite mới khai báo idempotent trong `src/server/db/` (`initDb()` + `safeMigration()`) với đầy đủ `school_id`.
+4. **Thin API Wrappers:** Mọi `src/app/api/**/route.ts` phải `<= 60` dòng và ủy quyền toàn bộ nghiệp vụ/SQL cho `src/server/services/*.service.ts`.
+5. **Strict Backoffice & Server Safety:** Không để lộ đường dẫn/quy trình `/he-thong` ra portal public hoặc changelog cơ sở; không tự chạy `npm start`/`npm run dev` nền và không deploy server khi chưa được yêu cầu.
+6. **Zero-Residue & Ghi Log:** Cấm `console.*` (trừ `src/lib/logger.ts`), `alert()`, `confirm()`, `prompt()`, `debugger`, class `slate-850`/`amber-850`. Cập nhật bảng log cuối file `docs/` liên quan sau khi xong.
+
+---
+
+## Lệnh Kiểm tra Bắt buộc (Windows dùng `npm.cmd`)
+
 ```bash
-npm run dev      # Môi trường phát triển
-npm run lint     # Kiểm tra lỗi linter
-npm run build    # Build bản sản xuất
-npm start        # Chạy máy chủ (mở toàn mạng LAN)
+npm run format            # Chuẩn hóa định dạng Prettier
+npm run check             # format:check + typecheck + lint + check:guardrails + test
+npm run verify            # Chạy toàn bộ check + next build (bắt buộc PASS trước khi hoàn thành)
 ```

@@ -8,10 +8,14 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { getSchoolIdFromRequest, requireAdminPermission } from "@/lib/authHelper";
+import { requireAdminPermission, resolveSchoolScopeForAdmin } from "@/lib/authHelper";
 import crypto from "crypto";
 import { createLogger } from "@/lib/logger";
 import { getErrorMessage } from "@/lib/errors";
+import {
+  syncLegacyDefaultSchoolSettings,
+  updateSchoolSettings,
+} from "@/server/settings/schoolSettings";
 
 const log = createLogger("api/zalo-bot");
 
@@ -27,7 +31,11 @@ export async function handleZaloBotPost(req: Request) {
     const body = await req.json();
     const { action, bot_token, chat_id, text, school_id } = body;
 
-    const currentSchoolId = school_id || getSchoolIdFromRequest(req) || "school-default";
+    const currentSchoolId = await resolveSchoolScopeForAdmin(
+      req,
+      auth.admin!,
+      typeof school_id === "string" ? school_id : undefined
+    );
 
     // Lấy token từ body hoặc từ trường cụ thể hoặc từ bảng settings
     let token = bot_token?.trim();
@@ -85,10 +93,8 @@ export async function handleZaloBotPost(req: Request) {
             "";
 
           if (bName) {
-            await db.execute({
-              sql: "INSERT INTO settings (key, value) VALUES ('zalo_bot_name', ?) ON CONFLICT(key) DO UPDATE SET value = ?",
-              args: [bName, bName],
-            });
+            await updateSchoolSettings(currentSchoolId, { zalo_bot_name: bName });
+            await syncLegacyDefaultSchoolSettings(currentSchoolId);
           }
 
           return NextResponse.json({

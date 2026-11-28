@@ -9,9 +9,10 @@
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import {
-  getSchoolIdFromRequest,
+  assertEntityInAdminScope,
   requireAdminPermission,
   requireAnyAdminPermission,
+  resolveSchoolScopeForAdmin,
 } from "@/lib/authHelper";
 import { createLogger } from "@/lib/logger";
 
@@ -30,9 +31,11 @@ export async function handleClassesGet(req: Request) {
     if (!auth.authorized) return auth.errorResponse!;
     const db = getDb();
     const { searchParams } = new URL(req.url);
-    const querySchoolId = searchParams.get("school_id");
-    const headerSchoolId = getSchoolIdFromRequest(req);
-    const schoolId = querySchoolId || headerSchoolId || "school-default";
+    const schoolId = await resolveSchoolScopeForAdmin(
+      req,
+      auth.admin!,
+      searchParams.get("school_id")
+    );
     const teacherId = searchParams.get("teacher_id");
 
     let sql = `
@@ -115,7 +118,6 @@ export async function handleClassesPost(req: Request) {
     const auth = await requireAdminPermission(req, "classes.manage");
     if (!auth.authorized) return auth.errorResponse!;
     const db = getDb();
-    const headerSchoolId = getSchoolIdFromRequest(req);
     const body = await req.json();
 
     const {
@@ -135,7 +137,11 @@ export async function handleClassesPost(req: Request) {
       assigned_student_ids, // Mảng ID học sinh gán vào lớp
     } = body;
 
-    const targetSchoolId = school_id || headerSchoolId || "school-default";
+    const targetSchoolId = await resolveSchoolScopeForAdmin(
+      req,
+      auth.admin!,
+      typeof school_id === "string" ? school_id : undefined
+    );
 
     if (!name || !name.trim()) {
       return NextResponse.json(
@@ -154,6 +160,10 @@ export async function handleClassesPost(req: Request) {
 
     // Cập nhật lớp học cũ
     if (id) {
+      const scopeCheck = await assertEntityInAdminScope("classes", String(id), auth.admin!);
+      if (!scopeCheck.ok) return scopeCheck.errorResponse;
+      const classSchoolId = scopeCheck.schoolId || targetSchoolId;
+
       await db.execute({
         sql: `UPDATE classes 
               SET name = ?, code = ?, subject_id = ?, teacher_id = ?, max_students = ?, 
@@ -185,8 +195,9 @@ export async function handleClassesPost(req: Request) {
         // Gán các học sinh mới (học sinh vào lớp sẽ do các ca dạy của lớp phụ trách, không ép teacher_id)
         for (const stId of assigned_student_ids) {
           await db.execute({
-            sql: `UPDATE students SET class_id = ?, teacher_id = NULL WHERE id = ?`,
-            args: [id, stId],
+            sql: `UPDATE students SET class_id = ?, teacher_id = NULL
+                  WHERE id = ? AND (school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default')))`,
+            args: [id, stId, classSchoolId, classSchoolId],
           });
         }
       }
@@ -229,8 +240,9 @@ export async function handleClassesPost(req: Request) {
     if (Array.isArray(assigned_student_ids) && assigned_student_ids.length > 0) {
       for (const stId of assigned_student_ids) {
         await db.execute({
-          sql: `UPDATE students SET class_id = ?, teacher_id = NULL WHERE id = ?`,
-          args: [newId, stId],
+          sql: `UPDATE students SET class_id = ?, teacher_id = NULL
+                WHERE id = ? AND (school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default')))`,
+          args: [newId, stId, targetSchoolId, targetSchoolId],
         });
       }
     }
@@ -264,6 +276,9 @@ export async function handleClassesDelete(req: Request) {
         { status: 400 }
       );
     }
+
+    const scopeCheck = await assertEntityInAdminScope("classes", String(id), auth.admin!);
+    if (!scopeCheck.ok) return scopeCheck.errorResponse;
 
     // Gỡ class_id khỏi học sinh
     await db.execute({

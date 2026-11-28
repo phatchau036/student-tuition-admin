@@ -10,15 +10,13 @@ import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import fs from "fs";
 import path from "path";
-import crypto from "crypto";
 import { createLogger } from "@/lib/logger";
 import type { DbRow } from "@/lib/types";
+import { getPwdHash, getSystemAdminFromRequest } from "@/lib/authHelper";
+import { createSystemAdminToken } from "@/lib/sessionToken";
+import { hashPassword, isPasswordHashed, verifyPassword } from "@/lib/passwordHash";
 
 const log = createLogger("api/system/auth");
-
-function getPwdHash(pwd: string): string {
-  return crypto.createHash("sha256").update(pwd).digest("hex").slice(0, 16);
-}
 
 async function getSystemCredentials() {
   await initDb();
@@ -28,20 +26,22 @@ async function getSystemCredentials() {
   );
   let username = process.env.SYSTEM_ADMIN_USERNAME || "hethong";
   let password = process.env.SYSTEM_ADMIN_PASSWORD || "hethong@2026";
+  let hasDbPassword = false;
 
   for (const r of res.rows) {
     if (r.key === "system_admin_username" && r.value) username = String(r.value);
-    if (r.key === "system_admin_password" && r.value) password = String(r.value);
+    if (r.key === "system_admin_password" && r.value) {
+      password = String(r.value);
+      hasDbPassword = true;
+    }
   }
 
-  const secretKey = process.env.SYSTEM_ADMIN_SECRET || "sec_super_admin_system_key_2026";
-  return { username, password, secretKey, pwdHash: getPwdHash(password) };
+  return { username, password, hasDbPassword, pwdHash: getPwdHash(password) };
 }
 
-function syncEnvFile(newUsername: string, newPassword: string) {
+function syncEnvUsername(newUsername: string) {
   try {
     process.env.SYSTEM_ADMIN_USERNAME = newUsername;
-    process.env.SYSTEM_ADMIN_PASSWORD = newPassword;
 
     const envPath = path.join(process.cwd(), ".env");
     if (fs.existsSync(envPath)) {
@@ -53,14 +53,6 @@ function syncEnvFile(newUsername: string, newPassword: string) {
         );
       } else {
         content += `\nSYSTEM_ADMIN_USERNAME=${newUsername}`;
-      }
-      if (content.includes("SYSTEM_ADMIN_PASSWORD=")) {
-        content = content.replace(
-          /SYSTEM_ADMIN_PASSWORD=.*/g,
-          `SYSTEM_ADMIN_PASSWORD=${newPassword}`
-        );
-      } else {
-        content += `\nSYSTEM_ADMIN_PASSWORD=${newPassword}`;
       }
       fs.writeFileSync(envPath, content, "utf-8");
     }
@@ -75,8 +67,15 @@ export async function handleSystemAuthPost(req: Request) {
     const body = await req.json();
     const { action } = body;
 
-    // Xử lý đổi tài khoản & mật khẩu hệ thống
+    // Xử lý đổi tài khoản & mật khẩu hệ thống (bắt buộc phiên Super Admin hợp lệ)
     if (action === "change_credentials") {
+      const sysAdmin = await getSystemAdminFromRequest(req);
+      if (!sysAdmin) {
+        return NextResponse.json(
+          { success: false, message: "Phiên đăng nhập hệ thống không hợp lệ hoặc đã hết hạn!" },
+          { status: 401 }
+        );
+      }
       return await handleChangeCredentials(body);
     }
 
@@ -87,6 +86,7 @@ export async function handleSystemAuthPost(req: Request) {
         message: "Đã đăng xuất khỏi cổng Quản Trị Hệ Thống",
       });
       response.cookies.set("system_auth_token", "", {
+        httpOnly: true,
         path: "/",
         expires: new Date(0),
         maxAge: 0,
@@ -104,12 +104,28 @@ export async function handleSystemAuthPost(req: Request) {
     }
 
     const creds = await getSystemCredentials();
+    const cleanUser = String(username).trim();
+    const cleanPass = String(password).trim();
 
-    if (username.trim() === creds.username && password.trim() === creds.password) {
-      // Create session token with pwdHash to invalidate immediately when password changes
-      const token = Buffer.from(
-        `${creds.username}:${creds.pwdHash}:${creds.secretKey}:${Date.now()}`
-      ).toString("base64");
+    if (cleanUser === creds.username && verifyPassword(cleanPass, creds.password)) {
+      let currentPwdHash = creds.pwdHash;
+
+      // Nâng cấp ngầm mật khẩu plaintext trong DB `settings` sang `scrypt$`
+      if (creds.hasDbPassword && !isPasswordHashed(creds.password)) {
+        const hashed = hashPassword(cleanPass);
+        const db = getDb();
+        await db.execute({
+          sql: `INSERT INTO settings (key, value) VALUES ('system_admin_password', ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+          args: [hashed],
+        });
+        currentPwdHash = getPwdHash(hashed);
+      }
+
+      const token = createSystemAdminToken({
+        username: creds.username,
+        pwdHash: currentPwdHash,
+      });
 
       const response = NextResponse.json({
         success: true,
@@ -121,9 +137,8 @@ export async function handleSystemAuthPost(req: Request) {
         },
       });
 
-      // Set cookie for browser
       response.cookies.set("system_auth_token", token, {
-        httpOnly: false,
+        httpOnly: true,
         secure: false, // Luôn cho phép chạy cả trên HTTP IP Server LAN/VPS lẫn HTTPS
         sameSite: "lax",
         path: "/",
@@ -145,9 +160,16 @@ export async function handleSystemAuthPost(req: Request) {
   }
 }
 
-// PUT /api/system/auth: Đổi tài khoản & mật khẩu hệ thống
+// PUT /api/system/auth: Đổi tài khoản & mật khẩu hệ thống (bắt buộc phiên Super Admin hợp lệ)
 export async function handleSystemAuthPut(req: Request) {
   try {
+    const sysAdmin = await getSystemAdminFromRequest(req);
+    if (!sysAdmin) {
+      return NextResponse.json(
+        { success: false, message: "Phiên đăng nhập hệ thống không hợp lệ hoặc đã hết hạn!" },
+        { status: 401 }
+      );
+    }
     const body = await req.json();
     return await handleChangeCredentials(body);
   } catch (error: unknown) {
@@ -197,14 +219,16 @@ async function handleChangeCredentials(body: DbRow) {
 
   const creds = await getSystemCredentials();
 
-  if (String(current_password).trim() !== creds.password) {
+  if (!verifyPassword(String(current_password).trim(), creds.password)) {
     return NextResponse.json(
       { success: false, message: "Mật khẩu hiện tại của hệ thống không chính xác!" },
       { status: 400 }
     );
   }
 
-  // Cập nhật vào bảng settings trong database
+  const hashedPassword = hashPassword(cleanNewPassword);
+
+  // Cập nhật vào bảng settings trong database (lưu dạng hash scrypt)
   await initDb();
   const db = getDb();
   await db.execute({
@@ -215,17 +239,17 @@ async function handleChangeCredentials(body: DbRow) {
   await db.execute({
     sql: `INSERT INTO settings (key, value) VALUES ('system_admin_password', ?)
           ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-    args: [cleanNewPassword],
+    args: [hashedPassword],
   });
 
-  // Đồng bộ file .env và cập nhật biến môi trường tức thì trong process hiện tại
-  syncEnvFile(cleanNewUsername, cleanNewPassword);
+  // Chỉ đồng bộ username sang .env (không ghi plaintext password mới vào .env)
+  syncEnvUsername(cleanNewUsername);
 
-  // Tạo token mới với pwdHash mới
-  const newPwdHash = getPwdHash(cleanNewPassword);
-  const token = Buffer.from(
-    `${cleanNewUsername}:${newPwdHash}:${creds.secretKey}:${Date.now()}`
-  ).toString("base64");
+  const newPwdHash = getPwdHash(hashedPassword);
+  const token = createSystemAdminToken({
+    username: cleanNewUsername,
+    pwdHash: newPwdHash,
+  });
 
   const response = NextResponse.json({
     success: true,
@@ -238,7 +262,7 @@ async function handleChangeCredentials(body: DbRow) {
   });
 
   response.cookies.set("system_auth_token", token, {
-    httpOnly: false,
+    httpOnly: true,
     secure: false,
     sameSite: "lax",
     path: "/",
@@ -250,45 +274,14 @@ async function handleChangeCredentials(body: DbRow) {
 
 export async function handleSystemAuthGet(req: Request) {
   try {
-    const authHeader = req.headers.get("authorization");
-    const cookieHeader = req.headers.get("cookie");
-
-    let token = "";
-    if (authHeader && authHeader.startsWith("Bearer ")) {
-      token = authHeader.substring(7);
-    } else if (cookieHeader) {
-      const match = cookieHeader.match(/system_auth_token=([^;]+)/);
-      if (match) token = match[1];
+    const sysAdmin = await getSystemAdminFromRequest(req);
+    if (sysAdmin) {
+      return NextResponse.json({
+        success: true,
+        authenticated: true,
+        user: sysAdmin,
+      });
     }
-
-    if (!token) {
-      return NextResponse.json({ success: false, authenticated: false }, { status: 401 });
-    }
-
-    const decoded = Buffer.from(token, "base64").toString("utf-8");
-    const creds = await getSystemCredentials();
-
-    // Cấu trúc token: username:pwdHash:secretKey:timestamp
-    const parts = decoded.split(":");
-    if (parts.length >= 4) {
-      const [tokenUsername, tokenPwdHash, tokenSecret] = parts;
-      if (
-        tokenSecret === creds.secretKey &&
-        tokenUsername === creds.username &&
-        tokenPwdHash === creds.pwdHash
-      ) {
-        return NextResponse.json({
-          success: true,
-          authenticated: true,
-          user: { username: creds.username, role: "SUPER_ADMIN" },
-        });
-      }
-      return NextResponse.json({ success: false, authenticated: false }, { status: 401 });
-    }
-
-    // Các token cấu trúc cũ (thiếu pwdHash) bị từ chối để đảm bảo bảo mật và hủy phiên hoàn toàn khi đổi mật khẩu
-    return NextResponse.json({ success: false, authenticated: false }, { status: 401 });
-
     return NextResponse.json({ success: false, authenticated: false }, { status: 401 });
   } catch {
     return NextResponse.json({ success: false, authenticated: false }, { status: 401 });

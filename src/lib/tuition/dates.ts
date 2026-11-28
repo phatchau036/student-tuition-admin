@@ -60,3 +60,31 @@ export function computeEndMonth(startMonth: string, cycleMonths: number): string
 
   return `${y}-${String(m).padStart(2, "0")}`;
 }
+
+/** Đếm số tháng bao phủ trong khoảng `[startPeriod, endPeriod]` (tối thiểu 1). */
+export function countCoveredMonths(startPeriod: string, endPeriod: string): number {
+  if (!startPeriod || !endPeriod || !startPeriod.includes("-") || !endPeriod.includes("-")) {
+    return 1;
+  }
+  const [y1, m1] = startPeriod.split("-").map(Number);
+  const [y2, m2] = endPeriod.split("-").map(Number);
+  if (
+    !Number.isFinite(y1) ||
+    !Number.isFinite(m1) ||
+    !Number.isFinite(y2) ||
+    !Number.isFinite(m2)
+  ) {
+    return 1;
+  }
+  return Math.max(1, (y2 - y1) * 12 + (m2 - m1) + 1);
+}
+
+/** Tính số tiền tương ứng theo tỷ lệ tháng khi co ngắn hoặc tách chu kỳ thanh toán. */
+export function proRatePaymentAmount(
+  totalAmount: number,
+  totalMonths: number,
+  remainingMonths: number
+): number {
+  if (!Number.isFinite(totalAmount) || totalAmount <= 0) return 0;
+  return Math.round((totalAmount * Math.max(0, remainingMonths)) / Math.max(1, totalMonths));
+}

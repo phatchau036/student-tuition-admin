@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "./db";
 import crypto from "crypto";
-import { decodeSchoolAdminToken } from "@/lib/sessionToken";
+import {
+  decodeParentToken,
+  decodeSchoolAdminToken,
+  decodeSystemAdminToken,
+  decodeTeacherToken,
+} from "@/lib/sessionToken";
 
 export function getPwdHash(pwd: string): string {
   return crypto.createHash("sha256").update(pwd).digest("hex").slice(0, 16);
@@ -17,6 +22,52 @@ export interface RequestAdminContext {
   role_id: string | null;
   role_name?: string;
   permissions: string[];
+}
+
+export interface RequestTeacherContext {
+  id: string;
+  school_id: string;
+  name: string;
+  phone: string;
+}
+
+export interface RequestParentContext {
+  identifier: string;
+  school_id: string;
+  student_ids: string[];
+}
+
+export type EntityScopeType =
+  | "students"
+  | "teachers"
+  | "classes"
+  | "admin_roles"
+  | "school_admins"
+  | "tuition_packages"
+  | "subjects"
+  | "teacher_leaves"
+  | "parent_feedbacks"
+  | "makeup_classes";
+
+function extractToken(req: Request, cookieName: string): string {
+  const authHeader = req.headers.get("authorization");
+  const cookieHeader = req.headers.get("cookie");
+
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    return authHeader.substring(7).trim();
+  }
+  if (cookieHeader) {
+    const parts = cookieHeader.split(";");
+    for (const part of parts) {
+      const idx = part.indexOf("=");
+      if (idx === -1) continue;
+      const name = part.slice(0, idx).trim();
+      if (name === cookieName) {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return "";
 }
 
 // In-memory cache map domain/subdomain -> school_id để xử lý siêu tốc mọi request
@@ -76,22 +127,12 @@ export function clearDomainCache() {
 
 export function getSchoolIdFromRequest(req: Request): string {
   try {
-    const authHeader = req.headers.get("authorization");
-    const cookieHeader = req.headers.get("cookie");
     const customHeader = req.headers.get("x-school-id");
-
     if (customHeader && customHeader.trim()) {
       return customHeader.trim();
     }
 
-    let token = "";
-    if (authHeader && authHeader.startsWith("Bearer ")) {
-      token = authHeader.substring(7);
-    } else if (cookieHeader) {
-      const match = cookieHeader.match(/admin_session_token=([^;]+)/);
-      if (match) token = match[1];
-    }
-
+    const token = extractToken(req, "admin_session_token");
     if (token) {
       const decoded = decodeSchoolAdminToken(token);
       if (decoded && decoded.segments[2]) {
@@ -118,17 +159,7 @@ export async function getAdminFromRequest(req: Request): Promise<RequestAdminCon
   try {
     await initDb();
     const db = getDb();
-    const authHeader = req.headers.get("authorization");
-    const cookieHeader = req.headers.get("cookie");
-
-    let token = "";
-    if (authHeader && authHeader.startsWith("Bearer ")) {
-      token = authHeader.substring(7);
-    } else if (cookieHeader) {
-      const match = cookieHeader.match(/admin_session_token=([^;]+)/);
-      if (match) token = match[1];
-    }
-
+    const token = extractToken(req, "admin_session_token");
     if (!token) return null;
 
     const decoded = decodeSchoolAdminToken(token);
@@ -207,6 +238,152 @@ export async function getAdminFromRequest(req: Request): Promise<RequestAdminCon
   }
 }
 
+/** Trả về toàn bộ danh sách `school_id` thuộc cùng tổ chức (gốc + chi nhánh) của admin. */
+export async function getAllowedSchoolIdsForAdmin(admin: RequestAdminContext): Promise<string[]> {
+  try {
+    const db = getDb();
+    const adminSchoolRes = await db.execute({
+      sql: "SELECT id, parent_school_id FROM schools WHERE id = ? LIMIT 1",
+      args: [admin.school_id],
+    });
+    const parentId =
+      adminSchoolRes.rows.length > 0 && adminSchoolRes.rows[0].parent_school_id
+        ? String(adminSchoolRes.rows[0].parent_school_id)
+        : null;
+    const rootId = parentId || admin.school_id;
+
+    const orgSchoolsRes = await db.execute({
+      sql: "SELECT id FROM schools WHERE id = ? OR parent_school_id = ?",
+      args: [rootId, rootId],
+    });
+    const ids = new Set<string>([admin.school_id]);
+    for (const row of orgSchoolsRes.rows) {
+      if (row.id) ids.add(String(row.id));
+    }
+    return Array.from(ids);
+  } catch {
+    return [admin.school_id];
+  }
+}
+
+/** Kiểm tra một `school_id` có nằm trong tổ chức hợp lệ của admin đang đăng nhập không. */
+export async function isSchoolInAdminScope(
+  admin: RequestAdminContext,
+  targetSchoolId?: string | null
+): Promise<boolean> {
+  const normalized =
+    targetSchoolId && String(targetSchoolId).trim()
+      ? String(targetSchoolId).trim()
+      : "school-default";
+  if (normalized === admin.school_id) return true;
+  const allowed = await getAllowedSchoolIdsForAdmin(admin);
+  return allowed.includes(normalized);
+}
+
+/**
+ * Kiểm tra quyền sở hữu một thực thể theo ID trước khi xem chi tiết/cập nhật/xóa.
+ * Chặn tuyệt đối lỗi IDOR cross-tenant (`WHERE id = ?` giữa các cơ sở khác nhau).
+ */
+export async function assertEntityInAdminScope(
+  entity: EntityScopeType,
+  id: string,
+  admin: RequestAdminContext
+): Promise<{ ok: true; schoolId: string } | { ok: false; errorResponse: NextResponse }> {
+  const db = getDb();
+  let res;
+
+  switch (entity) {
+    case "students":
+      res = await db.execute({
+        sql: "SELECT school_id FROM students WHERE id = ? LIMIT 1",
+        args: [id],
+      });
+      break;
+    case "teachers":
+      res = await db.execute({
+        sql: "SELECT school_id FROM teachers WHERE id = ? LIMIT 1",
+        args: [id],
+      });
+      break;
+    case "classes":
+      res = await db.execute({
+        sql: "SELECT school_id FROM classes WHERE id = ? LIMIT 1",
+        args: [id],
+      });
+      break;
+    case "admin_roles":
+      res = await db.execute({
+        sql: "SELECT school_id FROM admin_roles WHERE id = ? LIMIT 1",
+        args: [id],
+      });
+      break;
+    case "school_admins":
+      res = await db.execute({
+        sql: "SELECT school_id FROM school_admins WHERE id = ? LIMIT 1",
+        args: [id],
+      });
+      break;
+    case "tuition_packages":
+      res = await db.execute({
+        sql: "SELECT school_id FROM tuition_packages WHERE id = ? LIMIT 1",
+        args: [id],
+      });
+      break;
+    case "subjects":
+      res = await db.execute({
+        sql: "SELECT school_id FROM subjects WHERE id = ? LIMIT 1",
+        args: [id],
+      });
+      break;
+    case "teacher_leaves":
+      res = await db.execute({
+        sql: "SELECT school_id FROM teacher_leaves WHERE id = ? LIMIT 1",
+        args: [id],
+      });
+      break;
+    case "parent_feedbacks":
+      res = await db.execute({
+        sql: "SELECT school_id FROM parent_feedbacks WHERE id = ? LIMIT 1",
+        args: [id],
+      });
+      break;
+    case "makeup_classes":
+      res = await db.execute({
+        sql: `SELECT s.school_id FROM makeup_classes m
+              LEFT JOIN students s ON m.student_id = s.id
+              WHERE m.id = ? LIMIT 1`,
+        args: [id],
+      });
+      break;
+  }
+
+  if (res.rows.length === 0) {
+    return {
+      ok: false,
+      errorResponse: NextResponse.json(
+        { success: false, message: "Không tìm thấy dữ liệu cần thao tác!" },
+        { status: 404 }
+      ),
+    };
+  }
+
+  const rawSchoolId = res.rows[0].school_id ? String(res.rows[0].school_id).trim() : "";
+  const resolvedSchoolId = rawSchoolId || "school-default";
+  const allowed = await isSchoolInAdminScope(admin, resolvedSchoolId);
+
+  if (!allowed) {
+    return {
+      ok: false,
+      errorResponse: NextResponse.json(
+        { success: false, message: "Không có quyền thao tác dữ liệu của cơ sở khác!" },
+        { status: 403 }
+      ),
+    };
+  }
+
+  return { ok: true, schoolId: resolvedSchoolId };
+}
+
 /**
  * Phân giải `school_id` đáng tin cậy cho một request đã xác thực.
  *
@@ -217,7 +394,7 @@ export async function getAdminFromRequest(req: Request): Promise<RequestAdminCon
 export async function resolveSchoolScopeForAdmin(
   req: Request,
   admin: RequestAdminContext,
-  explicitSchoolId?: string
+  explicitSchoolId?: string | null
 ): Promise<string> {
   const requested = (() => {
     if (explicitSchoolId && explicitSchoolId.trim()) return explicitSchoolId.trim();
@@ -235,42 +412,12 @@ export async function resolveSchoolScopeForAdmin(
 
   if (!requested || requested === admin.school_id) return admin.school_id;
 
-  try {
-    const db = getDb();
-    const targetRes = await db.execute({
-      sql: "SELECT id, parent_school_id FROM schools WHERE id = ? LIMIT 1",
-      args: [requested],
-    });
-    if (targetRes.rows.length === 0) return admin.school_id;
-
-    const adminRes = await db.execute({
-      sql: "SELECT parent_school_id FROM schools WHERE id = ? LIMIT 1",
-      args: [admin.school_id],
-    });
-
-    const targetParent = targetRes.rows[0].parent_school_id
-      ? String(targetRes.rows[0].parent_school_id)
-      : null;
-    const adminParent =
-      adminRes.rows.length > 0 && adminRes.rows[0].parent_school_id
-        ? String(adminRes.rows[0].parent_school_id)
-        : null;
-
-    // Cùng một tổ chức: cùng parent_school_id, hoặc một bên là gốc của bên kia.
-    const rootOfAdmin = adminParent || admin.school_id;
-    const rootOfTarget = targetParent || requested;
-
-    if (rootOfAdmin === rootOfTarget) return requested;
-  } catch {
-    /* Bỏ qua có chủ đích: lỗi truy vấn thì giữ phạm vi an toàn của admin. */
-  }
-
-  return admin.school_id;
+  const allowed = await isSchoolInAdminScope(admin, requested);
+  return allowed ? requested : admin.school_id;
 }
 
 /**
- * Kiểm tra quyền hạn của Admin trước khi thực hiện các API nhạy cảm.
- * Chủ cơ sở (is_owner === 1 hoặc permissions bao gồm "*") luôn được phép.
+ * Xác thực tài khoản Chủ hệ thống (Super Admin `/he-thong`) bằng token HMAC đã ký.
  */
 export async function getSystemAdminFromRequest(
   req: Request
@@ -278,24 +425,11 @@ export async function getSystemAdminFromRequest(
   try {
     await initDb();
     const db = getDb();
-    const authHeader = req.headers.get("authorization");
-    const cookieHeader = req.headers.get("cookie");
-
-    let token = "";
-    if (authHeader && authHeader.startsWith("Bearer ")) {
-      token = authHeader.substring(7);
-    } else if (cookieHeader) {
-      const match = cookieHeader.match(/system_auth_token=([^;]+)/);
-      if (match) token = match[1];
-    }
-
+    const token = extractToken(req, "system_auth_token");
     if (!token) return null;
 
-    const decoded = Buffer.from(token, "base64").toString("utf-8");
-    const parts = decoded.split(":");
-    if (parts.length < 4) return null;
-
-    const [tokenUsername, tokenPwdHash, tokenSecret] = parts;
+    const decoded = decodeSystemAdminToken(token);
+    if (!decoded) return null;
 
     // Lấy thông tin tài khoản hệ thống hiện tại
     const res = await db.execute(
@@ -309,18 +443,66 @@ export async function getSystemAdminFromRequest(
       if (r.key === "system_admin_password" && r.value) password = String(r.value);
     }
 
-    const secretKey = process.env.SYSTEM_ADMIN_SECRET || "sec_super_admin_system_key_2026";
     const currentPwdHash = getPwdHash(password);
 
-    if (
-      tokenSecret === secretKey &&
-      tokenUsername === username &&
-      tokenPwdHash === currentPwdHash
-    ) {
+    if (decoded.username === username && decoded.pwdHash === currentPwdHash) {
       return { username, role: "SUPER_ADMIN" };
     }
 
     return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Xác thực phiên Giáo viên (/giao-vien) qua Bearer hoặc cookie `teacher_session_token`. */
+export async function getTeacherFromRequest(req: Request): Promise<RequestTeacherContext | null> {
+  try {
+    await initDb();
+    const db = getDb();
+    const token = extractToken(req, "teacher_session_token");
+    if (!token) return null;
+
+    const decoded = decodeTeacherToken(token);
+    if (!decoded) return null;
+
+    const teacherRes = await db.execute({
+      sql: "SELECT id, school_id, name, phone, password, is_active FROM teachers WHERE id = ? LIMIT 1",
+      args: [decoded.teacherId],
+    });
+    if (teacherRes.rows.length === 0) return null;
+
+    const row = teacherRes.rows[0];
+    if (Number(row.is_active ?? 1) === 0) return null;
+
+    const currentPwd = row.password ? String(row.password).trim() : "123456";
+    if (decoded.pwdHash !== getPwdHash(currentPwd)) return null;
+
+    return {
+      id: String(row.id),
+      school_id: row.school_id ? String(row.school_id) : "school-default",
+      name: String(row.name || ""),
+      phone: String(row.phone || ""),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Xác thực phiên Phụ huynh (/phu-huynh) qua Bearer hoặc cookie `parent_session_token`. */
+export async function getParentFromRequest(req: Request): Promise<RequestParentContext | null> {
+  try {
+    const token = extractToken(req, "parent_session_token");
+    if (!token) return null;
+
+    const decoded = decodeParentToken(token);
+    if (!decoded) return null;
+
+    return {
+      identifier: decoded.identifier,
+      school_id: decoded.schoolId,
+      student_ids: decoded.studentIds,
+    };
   } catch {
     return null;
   }

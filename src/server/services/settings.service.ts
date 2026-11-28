@@ -8,7 +8,11 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { getAdminFromRequest, resolveSchoolScopeForAdmin } from "@/lib/authHelper";
+import {
+  getAdminFromRequest,
+  getAllowedSchoolIdsForAdmin,
+  resolveSchoolScopeForAdmin,
+} from "@/lib/authHelper";
 import { SchedulePreset, DbRow } from "@/lib/types";
 import { syncLegacyDefaultSchoolSettings } from "@/server/settings/schoolSettings";
 import { createLogger } from "@/lib/logger";
@@ -240,8 +244,14 @@ export async function handleSettingsGet(req: Request) {
       created_at: String(row.created_at || ""),
     }));
 
-    // 5. Get Schools and specific current school
-    const schoolsRes = await db.execute("SELECT * FROM schools ORDER BY created_at ASC");
+    // 5. Get Schools (chỉ trong phạm vi tổ chức của admin) and specific current school
+    const allowedSchoolIds = await getAllowedSchoolIdsForAdmin(admin);
+    const scopedIds = allowedSchoolIds.length > 0 ? allowedSchoolIds : [admin.school_id];
+    const schoolPlaceholders = scopedIds.map(() => "?").join(", ");
+    const schoolsRes = await db.execute({
+      sql: `SELECT * FROM schools WHERE id IN (${schoolPlaceholders}) ORDER BY created_at ASC`,
+      args: scopedIds,
+    });
     const schools = schoolsRes.rows.map((s) => ({
       id: String(s.id),
       name: String(s.name),

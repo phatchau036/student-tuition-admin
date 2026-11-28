@@ -289,7 +289,7 @@ export const AppInfoModal: React.FC<AppInfoModalProps> = ({
                   Thông Tin Ứng Dụng & Trung Tâm Hỗ Trợ
                 </h2>
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
-                  Phiên bản 2.8.3
+                  Phiên bản 2.13.0
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -716,9 +716,8 @@ export const AppInfoModal: React.FC<AppInfoModalProps> = ({
                       1-click tức thì trên toàn giao diện quản trị và cổng phụ huynh.
                     </li>
                     <li>
-                      <strong>1-Click Cập nhật tự động từ GitHub:</strong> Tự động tải mã nguồn mới
-                      nhất từ kho GitHub, biên dịch bản build và khởi động lại dịch vụ ngay trên
-                      trang quản trị hệ thống.
+                      <strong>Cập nhật &amp; Đồng bộ Phiên Bản Tự Động:</strong> Tối ưu quy trình
+                      nâng cấp phiên bản và bảo trì hệ thống an toàn, không gián đoạn dữ liệu.
                     </li>
                     <li>
                       <strong>Chế độ Bảo Trì Thông Minh (Maintenance Guard):</strong> Tự động kích

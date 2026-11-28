@@ -1,6 +1,6 @@
 import { getDb, initDb } from "@/lib/db";
 import { appendLedger } from "@/lib/wallet";
-import { formatMinutes } from "@/lib/tuition";
+import { formatMinutes, getTodayDateStr } from "@/lib/tuition";
 import { StudentStatus, DbRow } from "@/lib/types";
 import { createLogger } from "@/lib/logger";
 import { getErrorMessage } from "@/lib/errors";
@@ -8,6 +8,16 @@ import { getErrorMessage } from "@/lib/errors";
 const log = createLogger("lib/aiTools");
 
 const ZALO_BOT_BASE_URL = "https://bot-api.zapps.me";
+
+export const AI_TOOL_PERMISSION_MAP: Record<string, string> = {
+  create_student_action: "students.create",
+  mark_attendance_action: "attendance.manage",
+  change_student_status_action: "students.status",
+  send_tuition_reminder_action: "tuition.remind",
+};
+
+const STRICT_SCHOOL_SCOPE =
+  "(school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default')))";
 
 /**
  * Danh sách OpenAI-compatible Tools cung cấp cho AI Agent Quản trị cơ sở
@@ -156,10 +166,26 @@ export const AI_ADMIN_TOOLS = [
 export async function executeAiAdminTool(
   toolName: string,
   args: DbRow,
-  schoolId: string = "school-default"
+  schoolId: string = "school-default",
+  authCtx?: { isOwner?: boolean; permissions?: string[] }
 ): Promise<{ success: boolean; message: string; data?: DbRow }> {
   await initDb();
   const db = getDb();
+
+  if (authCtx) {
+    const requiredPerm = AI_TOOL_PERMISSION_MAP[toolName];
+    if (
+      requiredPerm &&
+      !authCtx.isOwner &&
+      !authCtx.permissions?.includes("*") &&
+      !authCtx.permissions?.includes(requiredPerm)
+    ) {
+      return {
+        success: false,
+        message: "Tài khoản không có quyền thực hiện thao tác này!",
+      };
+    }
+  }
 
   try {
     // ----------------------------------------------------
@@ -173,8 +199,8 @@ export async function executeAiAdminTool(
 
       // Tự sinh mã học viên HSxx
       const allCodesRes = await db.execute({
-        sql: "SELECT student_code FROM students WHERE school_id = ? OR school_id = 'school-default'",
-        args: [schoolId],
+        sql: `SELECT student_code FROM students WHERE ${STRICT_SCHOOL_SCOPE}`,
+        args: [schoolId, schoolId],
       });
       let maxNum = 0;
       for (const row of allCodesRes.rows) {
@@ -195,8 +221,8 @@ export async function executeAiAdminTool(
       let subjectName = "";
       if (args.subject_name) {
         const subRes = await db.execute({
-          sql: "SELECT id, name FROM subjects WHERE (school_id = ? OR school_id = 'school-default') AND LOWER(name) LIKE ? LIMIT 1",
-          args: [schoolId, `%${String(args.subject_name).trim().toLowerCase()}%`],
+          sql: `SELECT id, name FROM subjects WHERE ${STRICT_SCHOOL_SCOPE} AND LOWER(name) LIKE ? LIMIT 1`,
+          args: [schoolId, schoolId, `%${String(args.subject_name).trim().toLowerCase()}%`],
         });
         if (subRes.rows.length > 0) {
           subjectId = String(subRes.rows[0].id);
@@ -205,8 +231,8 @@ export async function executeAiAdminTool(
       }
       if (!subjectId) {
         const defSub = await db.execute({
-          sql: "SELECT id, name FROM subjects WHERE school_id = ? OR school_id = 'school-default' LIMIT 1",
-          args: [schoolId],
+          sql: `SELECT id, name FROM subjects WHERE ${STRICT_SCHOOL_SCOPE} LIMIT 1`,
+          args: [schoolId, schoolId],
         });
         if (defSub.rows.length > 0) {
           subjectId = String(defSub.rows[0].id);
@@ -217,8 +243,8 @@ export async function executeAiAdminTool(
       // Tìm Level
       let levelId = "lvl-default";
       const lvlRes = await db.execute({
-        sql: "SELECT id FROM level_surcharges WHERE school_id = ? OR school_id = 'school-default' LIMIT 1",
-        args: [schoolId],
+        sql: `SELECT id FROM level_surcharges WHERE ${STRICT_SCHOOL_SCOPE} LIMIT 1`,
+        args: [schoolId, schoolId],
       });
       if (lvlRes.rows.length > 0) {
         levelId = String(lvlRes.rows[0].id);
@@ -227,8 +253,8 @@ export async function executeAiAdminTool(
       // Gói học phí mặc định
       let pkgId = null;
       const pkgRes = await db.execute({
-        sql: "SELECT id FROM tuition_packages WHERE (school_id = ? OR school_id = 'school-default') AND cycle_unit = 'month' AND cycle_value = 1 LIMIT 1",
-        args: [schoolId],
+        sql: `SELECT id FROM tuition_packages WHERE ${STRICT_SCHOOL_SCOPE} AND cycle_unit = 'month' AND cycle_value = 1 LIMIT 1`,
+        args: [schoolId, schoolId],
       });
       if (pkgRes.rows.length > 0) {
         pkgId = String(pkgRes.rows[0].id);
@@ -291,9 +317,7 @@ export async function executeAiAdminTool(
     if (toolName === "mark_attendance_action") {
       const searchKey = String(args.student_name_or_code || "").trim();
       const status = args.status as "attended" | "absent_excused" | "absent_unexcused";
-      const targetDate = args.date
-        ? String(args.date).trim()
-        : new Date().toISOString().slice(0, 10);
+      const targetDate = args.date ? String(args.date).trim() : getTodayDateStr();
       const notes = args.notes ? String(args.notes).trim() : "";
       const rating = Math.min(5, Math.max(1, Number(args.rating) || 5));
 
@@ -301,10 +325,10 @@ export async function executeAiAdminTool(
       const stRes = await db.execute({
         sql: `SELECT id, name, student_code, study_time_detail, schedule_details_json, class_id, teacher_id
               FROM students 
-              WHERE (school_id = ? OR school_id = 'school-default')
+              WHERE ${STRICT_SCHOOL_SCOPE}
                 AND (UPPER(student_code) = UPPER(?) OR LOWER(name) LIKE ?)
               LIMIT 1`,
-        args: [schoolId, searchKey, `%${searchKey.toLowerCase()}%`],
+        args: [schoolId, schoolId, searchKey, `%${searchKey.toLowerCase()}%`],
       });
 
       if (stRes.rows.length === 0) {
@@ -409,16 +433,16 @@ export async function executeAiAdminTool(
         ? String(args.reason).trim()
         : "Trợ lý AI cập nhật theo lệnh Admin";
       const returnDate = args.return_date ? String(args.return_date).trim() : null;
-      const effDate = new Date().toISOString().slice(0, 10);
+      const effDate = getTodayDateStr();
       const month = effDate.slice(0, 7);
       const nowTimestamp = new Date().toISOString().replace("T", " ").slice(0, 19);
 
       const stRes = await db.execute({
         sql: `SELECT id, name, student_code, status FROM students 
-              WHERE (school_id = ? OR school_id = 'school-default')
+              WHERE ${STRICT_SCHOOL_SCOPE}
                 AND (UPPER(student_code) = UPPER(?) OR LOWER(name) LIKE ?)
               LIMIT 1`,
-        args: [schoolId, searchKey, `%${searchKey.toLowerCase()}%`],
+        args: [schoolId, schoolId, searchKey, `%${searchKey.toLowerCase()}%`],
       });
 
       if (stRes.rows.length === 0) {
@@ -482,16 +506,14 @@ export async function executeAiAdminTool(
     // ----------------------------------------------------
     if (toolName === "send_tuition_reminder_action") {
       const searchKey = String(args.student_name_or_code || "").trim();
-      const currentMonth = args.month
-        ? String(args.month).trim()
-        : new Date().toISOString().slice(0, 7);
+      const currentMonth = args.month ? String(args.month).trim() : getTodayDateStr().slice(0, 7);
 
       const stRes = await db.execute({
         sql: `SELECT id, name, student_code, phone, zalo_chat_id FROM students 
-              WHERE (school_id = ? OR school_id = 'school-default')
+              WHERE ${STRICT_SCHOOL_SCOPE}
                 AND (UPPER(student_code) = UPPER(?) OR LOWER(name) LIKE ?)
               LIMIT 1`,
-        args: [schoolId, searchKey, `%${searchKey.toLowerCase()}%`],
+        args: [schoolId, schoolId, searchKey, `%${searchKey.toLowerCase()}%`],
       });
 
       if (stRes.rows.length === 0) {

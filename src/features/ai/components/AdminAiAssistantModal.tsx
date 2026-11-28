@@ -24,6 +24,7 @@ function createChatId(prefix: "user" | "ai" | "err"): string {
 interface AdminAiAssistantModalProps {
   isOpen: boolean;
   onClose: () => void;
+  schoolId?: string;
   schoolName?: string;
   adminName?: string;
 }
@@ -62,6 +63,7 @@ const DEFAULT_PROMPT_CHIPS = [
 export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
   isOpen,
   onClose,
+  schoolId,
   schoolName = "Trung tâm",
   adminName = "Quản lý",
 }) => {
@@ -114,8 +116,9 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
         headers: {
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(schoolId ? { "x-school-id": schoolId } : {}),
         },
-        body: JSON.stringify({ action: "status" }),
+        body: JSON.stringify({ action: "status", school_id: schoolId || undefined }),
       });
       const data = await res.json();
       setIsReady(Boolean(data.is_ready));
@@ -151,9 +154,11 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
         headers: {
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(schoolId ? { "x-school-id": schoolId } : {}),
         },
         body: JSON.stringify({
           action: "chat",
+          school_id: schoolId || undefined,
           message: text,
           history: historyPayload,
           sender_name: adminName,

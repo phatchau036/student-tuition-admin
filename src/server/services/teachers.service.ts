@@ -8,7 +8,7 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { getSchoolIdFromRequest, requireAdminPermission } from "@/lib/authHelper";
+import { requireAdminPermission, resolveSchoolScopeForAdmin } from "@/lib/authHelper";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/teachers");
@@ -20,9 +20,11 @@ export async function handleTeachersGet(req: Request) {
     if (!auth.authorized) return auth.errorResponse!;
     const db = getDb();
     const { searchParams } = new URL(req.url);
-    const querySchoolId = searchParams.get("school_id");
-    const headerSchoolId = getSchoolIdFromRequest(req);
-    const schoolId = querySchoolId || headerSchoolId || "school-default";
+    const schoolId = await resolveSchoolScopeForAdmin(
+      req,
+      auth.admin!,
+      searchParams.get("school_id")
+    );
 
     // Tìm giáo viên thuộc đúng cơ sở này (nếu là school-default thì lấy các giáo viên school-default hoặc chưa gán school_id)
     const teachersRes = await db.execute({
@@ -82,8 +84,6 @@ export async function handleTeachersPost(req: Request) {
     const db = getDb();
     const body = await req.json();
     const { searchParams } = new URL(req.url);
-    const querySchoolId = searchParams.get("school_id");
-    const headerSchoolId = getSchoolIdFromRequest(req);
 
     const {
       name,
@@ -96,7 +96,11 @@ export async function handleTeachersPost(req: Request) {
       working_shifts_json,
       school_id,
     } = body;
-    const targetSchoolId = school_id || querySchoolId || headerSchoolId || "school-default";
+    const targetSchoolId = await resolveSchoolScopeForAdmin(
+      req,
+      auth.admin!,
+      typeof school_id === "string" ? school_id : searchParams.get("school_id")
+    );
 
     if (!name || !phone) {
       return NextResponse.json(

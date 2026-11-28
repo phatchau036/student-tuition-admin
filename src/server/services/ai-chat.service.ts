@@ -8,7 +8,11 @@
  */
 import { NextResponse } from "next/server";
 import { askAiAssistant, generateLessonReview, getAiConfig } from "@/lib/aiBrain";
-import { getSchoolIdFromRequest, getAdminFromRequest } from "@/lib/authHelper";
+import {
+  getAdminFromRequest,
+  getTeacherFromRequest,
+  resolveSchoolScopeForAdmin,
+} from "@/lib/authHelper";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/ai/chat");
@@ -28,11 +32,16 @@ export async function handleAiChatPost(req: Request) {
       class_name,
     } = body;
 
-    const schoolId = getSchoolIdFromRequest(req) || body.school_id || "school-default";
-    const senderName = body.sender_name || "Admin";
-
-    // 1. Kiểm tra trạng thái cấu hình AI
+    // 1. Kiểm tra trạng thái cấu hình AI (Admin hoặc Giáo viên)
     if (action === "status") {
+      const admin = await getAdminFromRequest(req);
+      const teacher = admin ? null : await getTeacherFromRequest(req);
+      if (!admin && !teacher) {
+        return NextResponse.json(
+          { success: false, message: "Phiên đăng nhập không hợp lệ hoặc đã hết hạn!" },
+          { status: 401 }
+        );
+      }
       const config = await getAiConfig();
       return NextResponse.json({
         success: true,
@@ -44,6 +53,15 @@ export async function handleAiChatPost(req: Request) {
 
     // 2. Giáo viên / Admin yêu cầu AI Gợi ý nhận xét buổi học & bài tập về nhà
     if (action === "suggest_feedback") {
+      const admin = await getAdminFromRequest(req);
+      const teacher = admin ? null : await getTeacherFromRequest(req);
+      if (!admin && !teacher) {
+        return NextResponse.json(
+          { success: false, message: "Phiên đăng nhập không hợp lệ hoặc đã hết hạn!" },
+          { status: 401 }
+        );
+      }
+
       if (!student_name) {
         return NextResponse.json(
           { success: false, message: "Thiếu tên học sinh để gợi ý nhận xét!" },
@@ -64,14 +82,7 @@ export async function handleAiChatPost(req: Request) {
 
     // 3. Admin trò chuyện với Trợ lý AI (Hỏi doanh thu, công nợ, cách dùng phần mềm...)
     if (action === "chat") {
-      if (!message || !String(message).trim()) {
-        return NextResponse.json(
-          { success: false, message: "Tin nhắn không được để trống!" },
-          { status: 400 }
-        );
-      }
-
-      // Bắt buộc đăng nhập Admin và giới hạn dữ liệu tài chính theo đúng quyền
+      // Bắt buộc đăng nhập Admin và giới hạn dữ liệu theo đúng quyền & cơ sở
       const admin = await getAdminFromRequest(req);
       if (!admin) {
         return NextResponse.json(
@@ -79,6 +90,20 @@ export async function handleAiChatPost(req: Request) {
           { status: 401 }
         );
       }
+
+      if (!message || !String(message).trim()) {
+        return NextResponse.json(
+          { success: false, message: "Tin nhắn không được để trống!" },
+          { status: 400 }
+        );
+      }
+
+      const resolvedSchoolId = await resolveSchoolScopeForAdmin(
+        req,
+        admin,
+        body.school_id ? String(body.school_id) : undefined
+      );
+      const senderName = body.sender_name ? String(body.sender_name) : admin.full_name || "Admin";
       const isOwnerOrWildcard = admin.is_owner === 1 || admin.permissions.includes("*");
       const canViewRevenue = isOwnerOrWildcard || admin.permissions.includes("revenue.reports");
       const canViewTuition = isOwnerOrWildcard || admin.permissions.includes("tuition.view");
@@ -86,11 +111,13 @@ export async function handleAiChatPost(req: Request) {
       const answer = await askAiAssistant({
         userMessage: String(message).trim(),
         history,
-        schoolId,
+        schoolId: resolvedSchoolId,
         senderName,
         isZalo: false,
         canViewRevenue,
         canViewTuition,
+        isOwner: admin.is_owner === 1,
+        permissions: admin.permissions,
       });
 
       return NextResponse.json({

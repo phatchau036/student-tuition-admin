@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { StudentStatusLog, MonthFormat } from "@/lib/types";
+import { getTodayDateStr } from "@/lib/tuition";
 import { useToast } from "@/components/ui/Toast";
 import { createLogger } from "@/lib/logger";
 
@@ -110,7 +111,7 @@ export const StatusLogModal: React.FC<StatusLogModalProps> = ({
         body: JSON.stringify({
           student_id: studentId,
           action_type: "resume",
-          effective_date: new Date().toISOString().slice(0, 10),
+          effective_date: getTodayDateStr(),
           reason: "Cho học tiếp từ cửa sổ Quản lý Bảo lưu",
           school_id: schoolId,
         }),
