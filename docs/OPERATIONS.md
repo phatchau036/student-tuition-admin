@@ -88,6 +88,7 @@ Zalo Bot Platform quy định cơ chế **Long-polling (`getUpdates`)** và **We
 | **KI-010** | Thiếu Bearer token trên 3 portal phụ, `confirm()`, class 850, SĐT giả & 6 file monolith | Đã xử lý triệt để & kiểm soát tự động bằng `check-guardrails.js` | 2026-11-28 |
 | **KI-011** | Bot Zalo chạy local mất token khi test, lệch `secret_token` / payload, hoặc xung đột Webhook cũ khi gọi `getUpdates` | Đã tự lưu token khi Test Bot/Admin, thêm `deleteWebhook` + `getWebhookInfo`, thống nhất `zaloBotPayload.ts` & Trợ lý Admin Local Poller | 2026-11-29 |
 | **KI-012** | AI/Zalo từng gán nhầm Zalo Chat ID (hex/dài) vào ô SĐT, Local Poller bị nghẽn khi AI xử lý lâu, hoặc Bot xưng nhầm tên Admin thay vì tên cơ sở | Đã tách bạch SĐT vs Zalo Chat ID (`aiZaloChatId.ts`), xử lý hàng đợi theo từng `chatId` trên Poller & cố định danh tính cơ sở qua `aiSystemPrompt.ts` | 2026-11-30 |
+| **KI-013** | Máy chủ VPS bị chặn/timeout kết nối `fonts.gstatic.com` làm `next build` thất bại khi tải font Google | Đã gỡ `next/font/google` khỏi `src/app/layout.tsx`, định nghĩa `--font-geist-sans` & `--font-geist-mono` bằng system UI font stack trong `globals.css` để `next build` chạy offline 100% | 2026-11-30 |
 
 ### Nợ kỹ thuật theo dõi cho tương lai
 - [ ] Bổ sung Rate Limiting tại `/api/parent` và `/api/teacher` chống quét SĐT.
