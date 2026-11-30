@@ -139,51 +139,6 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
   // Hover preview student popover
   const [hoveredStudent, setHoveredStudent] = useState<HoveredStudentInfo | null>(null);
 
-  const hotspotIssueCount = useMemo(() => {
-    let count = 0;
-    students.forEach((st) => {
-      if (st.status === "dropped") return;
-      const isUnassigned = !st.teacher_id || st.teacher_id === "unassigned";
-      const isOverdue = Boolean(st.is_overdue);
-      if (isUnassigned || isOverdue) count++;
-    });
-    return count;
-  }, [students]);
-
-  const isStudentMatched = (st: Student) => {
-    if (isHotspotMode) {
-      const isUnassigned = !st.teacher_id || st.teacher_id === "unassigned";
-      const isOverdue = Boolean(st.is_overdue);
-      if (!isUnassigned && !isOverdue) return false;
-    }
-    if (canViewTuition && selectedPaymentStatusFilter !== "all") {
-      if (selectedPaymentStatusFilter === "paid" && st.payment_status !== "paid") return false;
-      if (selectedPaymentStatusFilter === "unpaid" && st.payment_status === "paid") return false;
-    }
-    if (selectedClassFilter !== "all" && st.class_id !== selectedClassFilter) {
-      return false;
-    }
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      st.name.toLowerCase().includes(q) ||
-      (st.phone && st.phone.includes(q)) ||
-      (st.class_name && st.class_name.toLowerCase().includes(q)) ||
-      (st.subject_name && st.subject_name.toLowerCase().includes(q)) ||
-      (st.teacher_name && st.teacher_name.toLowerCase().includes(q))
-    );
-  };
-
-  const isSubjectMatched = (subName: string, studentSubId?: string) => {
-    if (selectedSubjectFilter === "all") return true;
-    const subObj = subjects.find((s) => s.id === selectedSubjectFilter);
-    if (!subObj) return true;
-    return (
-      (subName && subName.toLowerCase() === subObj.name.toLowerCase()) ||
-      studentSubId === selectedSubjectFilter
-    );
-  };
-
   const matrixData = useMemo(() => {
     const data: Record<string, Record<string, Record<string, StudentSlotEntry[]>>> = {};
     for (const d of DAYS_OF_WEEK) {
@@ -270,6 +225,77 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
 
     return data;
   }, [students, teachers]);
+
+  const unassignedStudentIds = useMemo(() => {
+    const ids = new Set<string>();
+    const hasResolvedSlot = new Set<string>();
+    for (const d of DAYS_OF_WEEK) {
+      for (const h in matrixData[d]) {
+        const hourMap = matrixData[d][h];
+        for (const tcId in hourMap) {
+          for (const item of hourMap[tcId]) {
+            if (tcId === "unassigned") {
+              ids.add(item.student.id);
+            } else {
+              hasResolvedSlot.add(item.student.id);
+            }
+          }
+        }
+      }
+    }
+    for (const st of students) {
+      if (st.status === "dropped") continue;
+      if (!hasResolvedSlot.has(st.id) && (!st.teacher_id || st.teacher_id === "unassigned")) {
+        ids.add(st.id);
+      }
+    }
+    return ids;
+  }, [matrixData, students]);
+
+  const hotspotIssueCount = useMemo(() => {
+    let count = 0;
+    students.forEach((st) => {
+      if (st.status === "dropped") return;
+      const isUnassigned = unassignedStudentIds.has(st.id);
+      const isOverdue = Boolean(st.is_overdue);
+      if (isUnassigned || isOverdue) count++;
+    });
+    return count;
+  }, [students, unassignedStudentIds]);
+
+  const isStudentMatched = (st: Student) => {
+    if (isHotspotMode) {
+      const isUnassigned = unassignedStudentIds.has(st.id);
+      const isOverdue = Boolean(st.is_overdue);
+      if (!isUnassigned && !isOverdue) return false;
+    }
+    if (canViewTuition && selectedPaymentStatusFilter !== "all") {
+      if (selectedPaymentStatusFilter === "paid" && st.payment_status !== "paid") return false;
+      if (selectedPaymentStatusFilter === "unpaid" && st.payment_status === "paid") return false;
+    }
+    if (selectedClassFilter !== "all" && st.class_id !== selectedClassFilter) {
+      return false;
+    }
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      st.name.toLowerCase().includes(q) ||
+      (st.phone && st.phone.includes(q)) ||
+      (st.class_name && st.class_name.toLowerCase().includes(q)) ||
+      (st.subject_name && st.subject_name.toLowerCase().includes(q)) ||
+      (st.teacher_name && st.teacher_name.toLowerCase().includes(q))
+    );
+  };
+
+  const isSubjectMatched = (subName: string, studentSubId?: string) => {
+    if (selectedSubjectFilter === "all") return true;
+    const subObj = subjects.find((s) => s.id === selectedSubjectFilter);
+    if (!subObj) return true;
+    return (
+      (subName && subName.toLowerCase() === subObj.name.toLowerCase()) ||
+      studentSubId === selectedSubjectFilter
+    );
+  };
 
   const allWeekHours = useMemo(() => {
     const hourSet = new Set<string>(["08h", "09h", "10h", "17h", "18h", "19h", "20h"]);

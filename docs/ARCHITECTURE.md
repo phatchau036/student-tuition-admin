@@ -45,7 +45,7 @@ student-tuition-admin/
     │   └── api/**/route.ts          # Chỉ ủy quyền cho src/server/services/*.service.ts
     ├── features/                    # Giao diện chia theo 11 domain nghiệp vụ (Client-only)
     │   ├── ai/components/           # AdminAiAssistantModal (slash commands, nút xác nhận inline OK/Hủy, tự làm mới UI)
-    │   ├── classes/components/      # ClassManagementModal (classes.max_students SSOT)
+    │   ├── classes/components/      # ClassManagementModal, ClassFilterBar, ClassListViews, ClassDetailDrawer, ClassFormDrawer, classMetrics (SSOT sĩ số lớp, phân trang 200+ lớp)
     │   ├── dashboard/components/    # Dashboard, Header, Sidebar, WorkspaceTabs, Workspaces, FilterBar, StudentTable, BulkControls, KpiCards, Login, IpBlocked, ParentFeedbackInbox, AppInfo
     │   ├── parent/components/       # ParentPortal + 4 Tabs + ParentModals + parentTypes + parentMakeupUtils
     │   ├── schedule/components/     # ClassroomScheduleMatrix + matrix/ (StudentHoverPopover, TeacherCentricView, WeekGridView), DailyAttendance, MakeUpClasses, Availability

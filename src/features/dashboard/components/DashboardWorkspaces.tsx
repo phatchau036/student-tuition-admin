@@ -306,6 +306,7 @@ export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
             subjects={schoolSettings.subjects}
             students={students}
             schoolId={currentSchool?.id}
+            crowdedThreshold={schoolSettings.crowdedThreshold}
             onRefresh={onRefresh}
           />
         )}

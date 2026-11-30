@@ -27,7 +27,7 @@
 | # | Tên Bất biến | Cơ chế chặn | Gặp lỗi ➔ Cách sửa chuẩn |
 |---|---|---|---|
 | **1** | **Zero-Residue & Hygiene** | Cấm `console.*` (trừ `logger.ts`), `debugger`, `alert/confirm/prompt`, class Tailwind `*-850`, SĐT mẫu `0909123456`, file test trong `src/`, script sót trong `scripts/dev/` | Dùng `createLogger()`, `useToast()`, inline confirm UI; dời test về `tests/unit/`, xóa `scripts/dev/*` |
-| **2** | **File-Size Ratchet** | **File mới `<= 650` dòng** (cảnh báo `> 500`); 24 file lớn cũ bị đóng trần trong `LEGACY_LINE_CEILINGS` | Tách logic/tab/sub-modal/query sang module con thay vì nhét thêm vào file đang lớn |
+| **2** | **File-Size Ratchet** | **File mới `<= 650` dòng** (cảnh báo `> 500`); 23 file lớn cũ bị đóng trần trong `LEGACY_LINE_CEILINGS` | Tách logic/tab/sub-modal/query sang module con thay vì nhét thêm vào file đang lớn |
 | **3** | **Thin API Wrapper** | Mọi `src/app/api/**/route.ts` phải `<= 60` dòng, không import `@/server/db`/`@/lib/db`, bắt buộc gọi `@/server/services/` | Chuyển SQL, validate & logic sang `src/server/services/<name>.service.ts` |
 | **4** | **API Docs Parity** | Mọi `route.ts` mới phải có mục `` `/api/...` `` trong [API_REFERENCE.md](./API_REFERENCE.md) | Bổ sung 1 dòng mô tả route, HTTP methods & quyền RBAC vào `docs/API_REFERENCE.md` |
 | **5** | **Client/Server Boundary** | File UI (`"use client"`, `src/features/`, `src/components/`) cấm import `@/server/*`, `@/lib/db`, `@/lib/zaloBot`, `@/lib/zaloBotSecret`, `@/lib/aiBrain`, `@/lib/aiTools*`, `wallet`, `authHelper`, `crypto`/`fs`/`@libsql/client` | Tách hàm thuần (pure helper) không dùng DB/Node sang `src/lib/*Payload.ts` hoặc `src/types/` |
@@ -77,3 +77,4 @@ Dự án dùng **Node.js built-in test runner (`node:test`)**, không phụ thu�
 | 2026-11-28 | Thiết lập Automated Guardrails Harness (`check-guardrails.js`, `no-alert`, `npm run verify`, CI Node 24) | Đạt (100% PASS) | `qa-walkthrough` / Main Agent |
 | 2026-11-29 | Nâng cấp Harness từ 7 lên **13 invariants** + File-Size Ratchet + Pre-commit guardrails + thêm `zalo-bot.test.js` (12) & `harness-invariants.test.js` (4) | Đạt (39/39 PASS) | Main Agent |
 | 2026-11-30 | Mở rộng bộ test AI/Zalo (`ai-assistant-core`, `ai-catalog-match`, `ai-confirm-guard`, `ai-sepay-settings`, `ai-student-schedule`, `ai-zalo-chat-id`, `harness-invariants`) lên 10 file & rút 4 monolith khỏi `LEGACY_LINE_CEILINGS` (còn 24) | Đạt (70/70 PASS) | Main Agent |
+| 2026-11-30 | Tái thiết kế `ClassManagementModal` thành 6 module gọn (`<= 547` dòng/file), rút khỏi `LEGACY_LINE_CEILINGS` (còn 23) & xác minh toàn bộ `npm run verify` | Đạt (70/70 PASS) | Main Agent |

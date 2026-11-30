@@ -25,7 +25,6 @@ const NEW_FILE_HARD_LIMIT = 650;
 const LEGACY_LINE_CEILINGS = {
   "src/app/giao-vien/page.tsx": 1150,
   "src/app/he-thong/page.tsx": 1550,
-  "src/features/classes/components/ClassManagementModal.tsx": 1550,
   "src/features/dashboard/components/Dashboard.tsx": 1850,
   "src/features/dashboard/components/StudentTable.tsx": 950,
   "src/features/parent/components/ParentModals.tsx": 1000,

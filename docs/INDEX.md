@@ -73,3 +73,5 @@
 | 2026-11-30 | Chuẩn hóa đồng bộ toàn bộ tài liệu kỹ thuật `v2.15.0` (`README.md`, 13 file `docs/*`, phiên bản `2.15.0`), xác minh `npm run verify` & chuẩn bị phát hành GitHub | Main Agent | Hoàn thành (`v2.15.0`) |
 | 2026-11-30 | Loại bỏ phụ thuộc `next/font/google` trong `src/app/layout.tsx` & `globals.css` sang system font stack hỗ trợ tiếng Việt giúp `next build` chạy 100% offline trên VPS (`KI-013`) | Main Agent | Hoàn thành |
 | 2026-11-30 | Sửa lỗi ô nhập liệu mất chữ khi focus trong Dark Mode (`StudentFormModal.tsx`, `MonthlyTuitionModal.tsx`) và thêm `color-scheme` trong `globals.css` | Main Agent | Hoàn thành |
+| 2026-11-30 | Tái thiết kế toàn diện không gian Quản lý Lớp học cho quy mô 100–200+ lớp (`ClassFilterBar`, `ClassListViews`, `ClassDetailDrawer`, `ClassFormDrawer`, `classMetrics.ts`, `ClassManagementModal` còn 468 dòng & rút khỏi `LEGACY_LINE_CEILINGS`) | Main Agent | Hoàn thành |
+| 2026-11-30 | Sửa Sơ đồ Lịch học 7 ngày (`WeekGridView.tsx`, `ClassroomScheduleMatrix.tsx`): sửa `Chờ GV` nhận diện đúng GV từ ca lớp, tách màu `giờ lẻ` / `↳ ca trước` / `Chờ GV`, dời `● HH:MM` sang cột `GIỜ` & thêm thanh chú thích | Main Agent | Hoàn thành |

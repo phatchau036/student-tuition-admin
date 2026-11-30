@@ -84,3 +84,4 @@
 | 2026-11-28 | Hợp nhất Conventions + Development + Git Rules vào CODE_STANDARDS; nâng cấp rule `no-alert` ESLint, Thin API Wrapper `<= 60` dòng và ngưỡng cứng file monolith trong `scripts/check-guardrails.js` | Main Agent |
 | 2026-11-29 | Áp dụng File-Size Ratchet (`<= 650` dòng cho file mới + trần đóng băng file cũ), quy chuẩn tách module Client/Server & Read/Write (Scaling Playbook) và pre-commit guardrails | Main Agent |
 | 2026-11-30 | Rút gọn 4 file (`SettingsModal`, `ZaloBotTab`, `AppInfoModal`, `DashboardHeader`) khỏi `LEGACY_LINE_CEILINGS` (còn 24 file legacy) và module hóa 25 AI tools giữ dưới ngưỡng 650 dòng/file mới | Main Agent |
+| 2026-11-30 | Tách gọn `ClassManagementModal` (1.363 dòng → 468 dòng + 5 module con `<= 547` dòng) và rút khỏi `LEGACY_LINE_CEILINGS` (còn 23 file legacy) | Main Agent |
