@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { formatTimeSlotLabel, getTodayDateStr } from "@/lib/tuition";
-import { TimeSlot, TeacherDaySchedule, TeacherLeave, DbRow } from "@/lib/types";
+import React, { useState, useEffect, useRef } from "react";
+import { getTodayDateStr } from "@/lib/tuition";
+import { TeacherDaySchedule, TeacherLeave, DbRow } from "@/lib/types";
 import {
   GraduationCap,
   Clock,
@@ -12,23 +12,20 @@ import {
   Building2,
   Search,
   UserCheck,
-  CalendarCheck,
   CalendarDays,
-  Layers,
   LogOut,
   Sun,
   Moon,
-  Check,
   X,
   CalendarX,
   KeyRound,
 } from "lucide-react";
 import { useTheme } from "@/lib/ThemeContext";
+import { useToast } from "@/components/ui/Toast";
 import { DEFAULT_MINUTES_PER_SESSION } from "@/lib/constants";
 import {
   TeacherProfile,
   TeacherStudent,
-  TeacherClassItem,
   TeacherMakeupItem,
   TeacherLevelOption,
   AttendanceRecordState,
@@ -42,35 +39,41 @@ import { TeacherLeaveTab } from "@/features/teacher/components/TeacherLeaveTab";
 import { TeacherModals } from "@/features/teacher/components/TeacherModals";
 
 export default function TeacherPortal() {
+  const { showToast } = useToast();
   const { theme, toggleTheme } = useTheme();
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [isRestoringSession, setIsRestoringSession] = useState(true);
   const [inputPhone, setInputPhone] = useState("");
+  const [inputPassword, setInputPassword] = useState("");
   const [activeTeacher, setActiveTeacher] = useState<TeacherProfile | null>(null);
 
   const [students, setStudents] = useState<TeacherStudent[]>([]);
   const [weeklySchedule, setWeeklySchedule] = useState<TeacherDaySchedule[]>([]);
-  const [classes, setClasses] = useState<TeacherClassItem[]>([]);
   const [makeups, setMakeups] = useState<TeacherMakeupItem[]>([]);
   const [levels, setLevels] = useState<TeacherLevelOption[]>([]);
-  const [timeSlots, setTimeSlots] = useState<TimeSlot[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<
-    "attendance" | "schedule" | "classes" | "all" | "makeups" | "leave"
-  >("attendance");
+
+  // 4 consolidated top-level tabs + inner sub-switch on Học viên & Bù
+  const [activeTab, setActiveTab] = useState<"attendance" | "schedule" | "students" | "leave">(
+    "attendance"
+  );
+  const [studentsSubTab, setStudentsSubTab] = useState<"all" | "makeups">("all");
   const [selectedDayFilter, setSelectedDayFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Điểm danh & Nhận xét buổi học
+  // Attendance state with honest saved vs unsaved tracking
   const [selectedAttendanceDate, setSelectedAttendanceDate] = useState<string>("");
   const [todayDateStr, setTodayDateStr] = useState<string>("");
   const [attendanceRecords, setAttendanceRecords] = useState<Record<string, AttendanceRecordState>>(
     {}
   );
+  const [savedRecordKeys, setSavedRecordKeys] = useState<Set<string>>(() => new Set());
+  const [dirtyRecordKeys, setDirtyRecordKeys] = useState<Set<string>>(() => new Set());
   const [isSavingAttendance, setIsSavingAttendance] = useState(false);
   const [savedSuccessShiftId, setSavedSuccessShiftId] = useState<string | null>(null);
   const [loadingAiKey, setLoadingAiKey] = useState<string | null>(null);
 
-  // Đơn xin nghỉ của giáo viên
+  // Leave request state
   const [teacherLeaves, setTeacherLeaves] = useState<TeacherLeave[]>([]);
   const [leaveDate, setLeaveDate] = useState<string>("");
   const [leaveShiftDesc, setLeaveShiftDesc] = useState<string>("Cả ngày");
@@ -78,8 +81,9 @@ export default function TeacherPortal() {
   const [leaveSubstituteTeacherId, setLeaveSubstituteTeacherId] = useState<string>("");
   const [allSchoolTeachers, setAllSchoolTeachers] = useState<{ id: string; name: string }[]>([]);
   const [isSubmittingLeave, setIsSubmittingLeave] = useState<boolean>(false);
+  const hasLoadedTeachersRef = useRef(false);
 
-  // Level Upgrade Modal State
+  // Level Upgrade Modal
   const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
   const [targetStudent, setTargetStudent] = useState<TeacherStudent | TeacherMakeupItem | null>(
     null
@@ -87,31 +91,13 @@ export default function TeacherPortal() {
   const [newLevelId, setNewLevelId] = useState("");
   const [isSubmittingLevel, setIsSubmittingLevel] = useState(false);
 
-  // Mật khẩu & Đổi mật khẩu giáo viên
-  const [inputPassword, setInputPassword] = useState("");
+  // Password & Zalo Modals
   const [isChangePasswordModalOpen, setIsChangePasswordModalOpen] = useState(false);
-  const [currentPasswordInput, setCurrentPasswordInput] = useState("");
-  const [newPasswordInput, setNewPasswordInput] = useState("");
-  const [confirmPasswordInput, setConfirmPasswordInput] = useState("");
-  const [isSubmittingChangePass, setIsSubmittingChangePass] = useState(false);
-
-  // Zalo Connection Modal State
   const [isZaloModalOpen, setIsZaloModalOpen] = useState(false);
   const [zaloChatIdInput, setZaloChatIdInput] = useState("");
   const [isSubmittingZalo, setIsSubmittingZalo] = useState(false);
   const [zaloBotName, setZaloBotName] = useState("");
   const [isBotConfigured, setIsBotConfigured] = useState(false);
-
-  // Toast
-  const [toastMessage, setToastMessage] = useState<{
-    text: string;
-    type: "success" | "error";
-  } | null>(null);
-
-  const showToast = (text: string, type: "success" | "error" = "success") => {
-    setToastMessage({ text, type });
-    setTimeout(() => setToastMessage(null), 3000);
-  };
 
   const getTeacherHeaders = (jsonContentType = false): Record<string, string> => {
     const token = typeof window !== "undefined" ? localStorage.getItem("teacher_token") : null;
@@ -133,10 +119,8 @@ export default function TeacherPortal() {
     teacher: TeacherProfile;
     students?: TeacherStudent[];
     weekly_schedule?: TeacherDaySchedule[];
-    classes?: TeacherClassItem[];
     makeups?: TeacherMakeupItem[];
     levels?: TeacherLevelOption[];
-    time_slots?: TimeSlot[];
     zalo_bot_name?: string;
     is_bot_configured?: boolean;
     leaves?: TeacherLeave[];
@@ -144,10 +128,8 @@ export default function TeacherPortal() {
     setActiveTeacher(data.teacher);
     setStudents(data.students || []);
     setWeeklySchedule(data.weekly_schedule || []);
-    setClasses(data.classes || []);
     setMakeups(data.makeups || []);
     setLevels(data.levels || []);
-    setTimeSlots(data.time_slots || []);
     setZaloBotName(data.zalo_bot_name || "");
     setIsBotConfigured(Boolean(data.is_bot_configured));
     setTeacherLeaves(data.leaves || []);
@@ -158,11 +140,10 @@ export default function TeacherPortal() {
 
   const loadAllSchoolTeachers = async () => {
     try {
-      const res = await fetch("/api/teacher", {
-        headers: getTeacherHeaders(false),
-      });
+      const res = await fetch("/api/teacher", { headers: getTeacherHeaders(false) });
       const json = await res.json();
       if (json.success && json.data?.teachers) {
+        hasLoadedTeachersRef.current = true;
         setAllSchoolTeachers(
           (json.data.teachers as DbRow[]).map((t) => ({
             id: String(t.id),
@@ -175,48 +156,65 @@ export default function TeacherPortal() {
     }
   };
 
-  // Restore saved token session on mount
+  // Restore token session & initialize today dates safely
   useEffect(() => {
+    let active = true;
     const today = getTodayDateStr();
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo ngày hiện tại phía client để tránh SSR mismatch.
-    setTodayDateStr(today);
-    setSelectedAttendanceDate(today);
-    setLeaveDate(today);
 
     const restoreSession = async () => {
-      if (typeof window === "undefined") return;
+      await Promise.resolve();
+      if (!active) return;
+      setTodayDateStr(today);
+      setSelectedAttendanceDate(today);
+      setLeaveDate(today);
+
+      if (typeof window === "undefined") {
+        setIsRestoringSession(false);
+        return;
+      }
+
       const savedPhone = localStorage.getItem("teacher_phone");
       if (savedPhone) setInputPhone(savedPhone);
 
       const savedToken = localStorage.getItem("teacher_token");
-      if (!savedToken) return;
+      if (!savedToken) {
+        setIsRestoringSession(false);
+        return;
+      }
 
       try {
-        setIsLoading(true);
         const res = await fetch("/api/teacher?teacher_id=me", {
           headers: getTeacherHeaders(false),
         });
         const json = await res.json();
+        if (!active) return;
         if (json.success && json.data?.teacher) {
           applyTeacherPayload(json.data);
           setIsLoggedIn(true);
-          loadAllSchoolTeachers();
         } else if (res.status === 401 || res.status === 403 || !json.success) {
           clearTeacherSessionStorage();
           setIsLoggedIn(false);
         }
       } catch {
-        setIsLoggedIn(false);
+        if (active) setIsLoggedIn(false);
       } finally {
-        setIsLoading(false);
+        if (active) setIsRestoringSession(false);
       }
     };
 
     restoreSession();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Chỉ khôi phục phiên một lần khi mount.
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Login with phone number & password
+  useEffect(() => {
+    if (isLoggedIn && activeTab === "leave" && !hasLoadedTeachersRef.current) {
+      loadAllSchoolTeachers();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Tải danh sách giáo viên dạy thay theo nhu cầu khi mở tab Xin nghỉ.
+  }, [isLoggedIn, activeTab]);
+
   async function handleLoginWithPhone(phoneToAuth: string, passToAuth?: string) {
     if (!phoneToAuth || !phoneToAuth.trim()) {
       showToast("Vui lòng nhập số điện thoại giáo viên!", "error");
@@ -237,16 +235,14 @@ export default function TeacherPortal() {
       const data = await res.json();
       if (data.success && data.teacher) {
         if (typeof window !== "undefined") {
-          if (data.token) {
-            localStorage.setItem("teacher_token", data.token);
-          }
+          if (data.token) localStorage.setItem("teacher_token", data.token);
           localStorage.setItem("teacher_phone", phoneToAuth.trim());
           localStorage.setItem("active_teacher_id", data.teacher.id);
         }
         setActiveTeacher(data.teacher);
         setIsLoggedIn(true);
         setInputPassword("");
-        await Promise.all([loadTeacherDetails("me"), loadAllSchoolTeachers()]);
+        await loadTeacherDetails("me");
       } else {
         showToast(data.message || "Đăng nhập thất bại!", "error");
         setIsLoggedIn(false);
@@ -259,33 +255,21 @@ export default function TeacherPortal() {
     }
   }
 
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeTeacher?.id) return;
-    if (!currentPasswordInput || !newPasswordInput || !confirmPasswordInput) {
-      showToast("Vui lòng điền đầy đủ các trường!", "error");
-      return;
-    }
-    if (newPasswordInput !== confirmPasswordInput) {
-      showToast("Mật khẩu mới và xác nhận mật khẩu không trùng khớp!", "error");
-      return;
-    }
-    if (newPasswordInput.length < 6) {
-      showToast("Mật khẩu mới phải có ít nhất 6 ký tự!", "error");
-      return;
-    }
-
+  const handleChangePassword = async (
+    currentPassword: string,
+    newPassword: string
+  ): Promise<boolean> => {
+    if (!activeTeacher?.id) return false;
     try {
-      setIsSubmittingChangePass(true);
       const res = await fetch("/api/teacher", {
         method: "POST",
         headers: getTeacherHeaders(true),
         body: JSON.stringify({
           action: "change_password",
           teacher_id: activeTeacher.id,
-          current_password: currentPasswordInput.trim(),
-          new_password: newPasswordInput.trim(),
-          confirm_password: confirmPasswordInput.trim(),
+          current_password: currentPassword,
+          new_password: newPassword,
+          confirm_password: newPassword,
         }),
       });
       const data = await res.json();
@@ -294,17 +278,13 @@ export default function TeacherPortal() {
           localStorage.setItem("teacher_token", data.token);
         }
         showToast(data.message || "Đổi mật khẩu thành công!", "success");
-        setIsChangePasswordModalOpen(false);
-        setCurrentPasswordInput("");
-        setNewPasswordInput("");
-        setConfirmPasswordInput("");
-      } else {
-        showToast(data.message || "Đổi mật khẩu thất bại!", "error");
+        return true;
       }
+      showToast(data.message || "Đổi mật khẩu thất bại!", "error");
+      return false;
     } catch {
       showToast("Lỗi kết nối máy chủ!", "error");
-    } finally {
-      setIsSubmittingChangePass(false);
+      return false;
     }
   };
 
@@ -319,11 +299,11 @@ export default function TeacherPortal() {
       /* Bỏ qua lỗi mạng khi đăng xuất */
     }
     clearTeacherSessionStorage();
+    hasLoadedTeachersRef.current = false;
     setIsLoggedIn(false);
     setActiveTeacher(null);
     setStudents([]);
     setWeeklySchedule([]);
-    setClasses([]);
     setMakeups([]);
     setTeacherLeaves([]);
     setAllSchoolTeachers([]);
@@ -332,7 +312,6 @@ export default function TeacherPortal() {
     showToast("Đã đăng xuất khỏi Cổng Giáo Viên", "success");
   };
 
-  // Load teacher details
   const loadTeacherDetails = async (teacherId: string) => {
     if (!teacherId) return;
     try {
@@ -357,19 +336,18 @@ export default function TeacherPortal() {
     }
   };
 
-  // Load attendance for selected date
   const loadAttendanceForDate = async (teacherId: string, dateStr: string) => {
     try {
       const res = await fetch(
         `/api/teacher?teacher_id=${encodeURIComponent(teacherId)}&date=${encodeURIComponent(dateStr)}`,
-        {
-          headers: getTeacherHeaders(false),
-        }
+        { headers: getTeacherHeaders(false) }
       );
       const json = await res.json();
       if (json.success && json.data?.lessons_on_date) {
         const recordsMap: Record<string, AttendanceRecordState> = {};
+        const keys = new Set<string>();
         for (const [key, lesson] of Object.entries(json.data.lessons_on_date as DbRow)) {
+          keys.add(key);
           recordsMap[key] = {
             status: (lesson.status as AttendanceRecordState["status"]) || "attended",
             teacher_notes: lesson.teacher_notes || "",
@@ -378,6 +356,8 @@ export default function TeacherPortal() {
           };
         }
         setAttendanceRecords(recordsMap);
+        setSavedRecordKeys(keys);
+        setDirtyRecordKeys(new Set());
       }
     } catch {
       /* Bỏ qua lỗi phụ khi tải điểm danh theo ngày */
@@ -400,13 +380,12 @@ export default function TeacherPortal() {
         homework: "",
         rating: 5,
       };
-      return {
-        ...prev,
-        [key]: {
-          ...current,
-          [field]: value,
-        },
-      };
+      return { ...prev, [key]: { ...current, [field]: value } };
+    });
+    setDirtyRecordKeys((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      return next;
     });
   };
 
@@ -440,6 +419,11 @@ export default function TeacherPortal() {
             homework: data.homework || current.homework,
           },
         }));
+        setDirtyRecordKeys((prev) => {
+          const next = new Set(prev);
+          next.add(recordKey);
+          return next;
+        });
         showToast("AI đã gợi ý nhận xét và bài tập thành công!", "success");
       } else {
         showToast(data.message || "Chưa thể tạo gợi ý AI", "error");
@@ -494,6 +478,16 @@ export default function TeacherPortal() {
       const data = await res.json();
       if (data.success) {
         showToast(data.message, "success");
+        setSavedRecordKeys((prev) => {
+          const next = new Set(prev);
+          for (const st of shiftStudents) next.add(`${st.id}_${shiftStartTime}`);
+          return next;
+        });
+        setDirtyRecordKeys((prev) => {
+          const next = new Set(prev);
+          for (const st of shiftStudents) next.delete(`${st.id}_${shiftStartTime}`);
+          return next;
+        });
         setSavedSuccessShiftId(shiftId);
         setTimeout(() => setSavedSuccessShiftId(null), 3000);
         loadAttendanceForDate("me", selectedAttendanceDate);
@@ -516,7 +510,6 @@ export default function TeacherPortal() {
     setSelectedAttendanceDate(`${y}-${m}-${d}`);
   };
 
-  // Gửi đơn xin nghỉ
   const handleSubmitLeave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTeacher || !leaveDate || !leaveReason.trim()) {
@@ -555,7 +548,6 @@ export default function TeacherPortal() {
     }
   };
 
-  // Hủy đơn xin nghỉ đang chờ duyệt (xác nhận inline trong TeacherLeaveTab)
   const handleCancelLeave = async (leaveId: string) => {
     if (!activeTeacher) return;
     try {
@@ -580,7 +572,6 @@ export default function TeacherPortal() {
     }
   };
 
-  // Handle Level Upgrade
   const handleOpenUpgrade = (st: TeacherStudent | TeacherMakeupItem) => {
     setTargetStudent(st);
     setNewLevelId(st.level_id || (levels[0]?.id ?? ""));
@@ -607,9 +598,7 @@ export default function TeacherPortal() {
       if (data.success) {
         showToast(data.message, "success");
         setIsUpgradeModalOpen(false);
-        if (activeTeacher) {
-          loadTeacherDetails("me");
-        }
+        if (activeTeacher) loadTeacherDetails("me");
       } else {
         showToast(data.message || "Cập nhật thất bại", "error");
       }
@@ -620,7 +609,6 @@ export default function TeacherPortal() {
     }
   };
 
-  // Handle Save / Disconnect Zalo Chat ID
   const handleSaveZaloChatId = async (newId: string | null) => {
     if (!activeTeacher) return;
     try {
@@ -649,7 +637,6 @@ export default function TeacherPortal() {
     }
   };
 
-  // Filter students & makeups
   const filteredStudents = students.filter((s) => {
     const q = searchQuery.toLowerCase().trim();
     if (!q) return true;
@@ -671,40 +658,30 @@ export default function TeacherPortal() {
     );
   });
 
-  return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex flex-col font-sans pb-16 sm:pb-8">
-      {/* Toast Alert */}
-      {toastMessage && (
-        <div className="fixed top-4 right-4 left-4 sm:left-auto z-50 flex items-center gap-2 px-4 py-3 rounded-2xl bg-slate-900 text-white shadow-2xl border border-slate-700 animate-in fade-in slide-in-from-top-4">
-          {toastMessage.type === "success" ? (
-            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-          ) : (
-            <AlertCircle className="w-5 h-5 text-rose-400 shrink-0" />
-          )}
-          <span className="text-sm font-semibold">{toastMessage.text}</span>
-        </div>
-      )}
+  const pendingLeavesCount = teacherLeaves.filter((l) => l.status === "pending").length;
 
-      {/* Mobile-Friendly Top Bar */}
-      <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-xs">
-        <div className="max-w-md sm:max-w-2xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold shadow-md shadow-blue-600/30 shrink-0">
-              <GraduationCap className="w-5 h-5" />
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans pb-safe">
+      {/* Slim SaaS Top Bar */}
+      <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
+        <div className="max-w-2xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+              <GraduationCap className="w-4 h-4" />
             </div>
-            <div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
                   Cổng Giáo Viên
                 </span>
                 {activeTeacher?.school_name && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                    <Building2 className="w-3 h-3" />
-                    <span className="line-clamp-1">{activeTeacher.school_name}</span>
+                  <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 truncate max-w-[180px]">
+                    <Building2 className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{activeTeacher.school_name}</span>
                   </span>
                 )}
               </div>
-              <h1 className="text-base font-bold text-slate-900 dark:text-white leading-tight">
+              <h1 className="text-sm font-bold text-slate-900 dark:text-white leading-tight truncate">
                 {isLoggedIn && activeTeacher
                   ? `Thầy/Cô: ${activeTeacher.name}`
                   : "Đăng Nhập Giảng Dạy"}
@@ -712,34 +689,58 @@ export default function TeacherPortal() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={toggleTheme}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition cursor-pointer"
+              aria-label={theme === "dark" ? "Chế độ Sáng" : "Chế độ Tối"}
               title={theme === "dark" ? "Chế độ Sáng" : "Chế độ Tối"}
             >
               {theme === "dark" ? (
-                <Sun className="w-3.5 h-3.5 text-amber-400" />
+                <Sun className="w-4 h-4 text-amber-400" />
               ) : (
-                <Moon className="w-3.5 h-3.5 text-slate-600" />
+                <Moon className="w-4 h-4 text-slate-600" />
               )}
             </button>
 
-            {isLoggedIn && (
+            {isLoggedIn && activeTeacher && (
               <>
                 <button
                   type="button"
-                  onClick={() => setIsChangePasswordModalOpen(true)}
-                  className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition cursor-pointer"
-                  title="Đổi mật khẩu tài khoản giáo viên"
+                  onClick={() => {
+                    setZaloChatIdInput(activeTeacher.zalo_chat_id || "");
+                    setIsZaloModalOpen(true);
+                  }}
+                  className={`min-h-[44px] flex items-center gap-1.5 px-2.5 sm:px-3 rounded-xl text-xs font-semibold transition cursor-pointer ${
+                    activeTeacher.zalo_chat_id
+                      ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/60 border border-emerald-200/80 dark:border-emerald-800/60"
+                      : "bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-900/60 border border-amber-200/80 dark:border-amber-800/60"
+                  }`}
+                  title={
+                    activeTeacher.zalo_chat_id
+                      ? "Đã kết nối Zalo — bấm để xem hoặc cập nhật"
+                      : "Kết nối Zalo nhận lịch dạy"
+                  }
                 >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Đổi Mật Khẩu</span>
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:inline">
+                    {activeTeacher.zalo_chat_id ? "Zalo ✓" : "Zalo"}
+                  </span>
                 </button>
                 <button
+                  type="button"
+                  onClick={() => setIsChangePasswordModalOpen(true)}
+                  className="min-h-[44px] flex items-center gap-1.5 px-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-xs font-semibold transition cursor-pointer"
+                  title="Đổi mật khẩu tài khoản giáo viên"
+                >
+                  <KeyRound className="w-4 h-4" />
+                  <span className="hidden sm:inline">Đổi mật khẩu</span>
+                </button>
+                <button
+                  type="button"
                   onClick={handleLogout}
-                  className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300 transition cursor-pointer"
+                  className="min-h-[44px] flex items-center gap-1.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 text-xs font-semibold transition cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>Thoát</span>
@@ -751,8 +752,17 @@ export default function TeacherPortal() {
       </header>
 
       {/* Main Container */}
-      <main className="flex-1 max-w-md sm:max-w-2xl w-full mx-auto px-4 py-4 sm:py-6 space-y-4">
-        {!isLoggedIn ? (
+      <main className="flex-1 max-w-2xl w-full mx-auto px-4 py-5 space-y-4">
+        {isRestoringSession ? (
+          <div className="mt-6 p-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-center space-y-3 ui-fade-in">
+            <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 mx-auto flex items-center justify-center animate-spin">
+              <Clock className="w-5 h-5" />
+            </div>
+            <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+              Đang khôi phục phiên giảng dạy...
+            </p>
+          </div>
+        ) : !isLoggedIn ? (
           <TeacherLoginScreen
             inputPhone={inputPhone}
             onInputPhoneChange={setInputPhone}
@@ -762,206 +772,83 @@ export default function TeacherPortal() {
             onSubmit={handleLoginWithPhone}
           />
         ) : (
-          <div className="space-y-4">
-            {/* Teacher Overview Card */}
-            {activeTeacher && (
-              <div className="p-4 sm:p-5 rounded-3xl bg-linear-to-br from-blue-600 to-indigo-700 text-white shadow-xl shadow-blue-600/20 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-xs uppercase tracking-wider font-semibold text-blue-100">
-                      {activeTeacher.school_name || "Trung Tâm Đào Tạo"} • Mã:{" "}
-                      {activeTeacher.school_code || "TT-01"}
-                    </p>
-                    <h2 className="text-xl sm:text-2xl font-black mt-0.5">{activeTeacher.name}</h2>
-                    <p className="text-xs text-blue-100 flex items-center gap-2 mt-1">
-                      <span>Chuyên môn: {activeTeacher.specialty || "Giáo viên trung tâm"}</span>
-                      <span>•</span>
-                      <span>SĐT: {activeTeacher.phone}</span>
-                    </p>
-                  </div>
-
-                  <div className="w-14 h-14 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 flex flex-col items-center justify-center shrink-0">
-                    <span className="text-2xl font-black leading-none">{students.length}</span>
-                    <span className="text-[10px] uppercase font-bold tracking-tight text-blue-100">
-                      Học sinh
-                    </span>
-                  </div>
+          <div className="space-y-4 ui-fade-in">
+            {/* Slim Zalo Prompt Banner (shown only when Zalo Chat ID is not linked) */}
+            {activeTeacher && !activeTeacher.zalo_chat_id && (
+              <div className="p-3.5 rounded-2xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs text-amber-800 dark:text-amber-300 min-w-0">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span className="font-medium">
+                    Chưa kết nối Zalo nhận lịch dạy &amp; thông báo học bù.
+                  </span>
                 </div>
-
-                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/20 text-xs">
-                  <div className="bg-white/10 rounded-xl p-2.5 backdrop-blur-xs flex items-center justify-between">
-                    <span className="text-blue-100">Lớp chính khóa:</span>
-                    <span className="font-extrabold text-sm">{students.length} HS</span>
-                  </div>
-                  <div className="bg-white/10 rounded-xl p-2.5 backdrop-blur-xs flex items-center justify-between">
-                    <span className="text-blue-100">Lịch học bù:</span>
-                    <span className="font-extrabold text-sm text-amber-300">
-                      {makeups.length} Buổi
-                    </span>
-                  </div>
-                </div>
-
-                {Array.isArray(activeTeacher.assigned_slot_ids) &&
-                  activeTeacher.assigned_slot_ids.length > 0 && (
-                    <div className="pt-2 border-t border-white/20 text-xs">
-                      <span className="text-blue-200 block text-[10px] uppercase font-bold flex items-center gap-1">
-                        <Clock className="w-3 h-3 text-blue-200" /> Ca dạy được phân công:
-                      </span>
-                      <div className="flex flex-wrap gap-1.5 mt-1">
-                        {activeTeacher.assigned_slot_ids.map((sId) => {
-                          const s = timeSlots.find((slot) => slot.id === sId);
-                          if (!s) return null;
-                          return (
-                            <span
-                              key={sId}
-                              className="px-2.5 py-0.5 rounded-lg text-[11px] font-black bg-white/20 backdrop-blur-md text-white border border-white/30"
-                            >
-                              {formatTimeSlotLabel(s)}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                <div className="pt-2.5 border-t border-white/20 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs">
-                    <MessageCircle className="w-4 h-4 text-emerald-300 shrink-0" />
-                    {activeTeacher.zalo_chat_id ? (
-                      <span className="text-emerald-200 font-bold flex items-center gap-1">
-                        <Check className="w-3.5 h-3.5" /> Đã kết nối nhận thông báo Zalo
-                      </span>
-                    ) : (
-                      <span className="text-amber-200 font-semibold flex items-center gap-1">
-                        <AlertCircle className="w-3.5 h-3.5" /> Chưa kết nối nhận thông báo Zalo
-                      </span>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setZaloChatIdInput(activeTeacher.zalo_chat_id || "");
-                      setIsZaloModalOpen(true);
-                    }}
-                    className={`px-3 py-1 rounded-xl text-xs font-black transition shadow-xs flex items-center gap-1 shrink-0 ${
-                      activeTeacher.zalo_chat_id
-                        ? "bg-white/20 hover:bg-white/30 text-white border border-white/30"
-                        : "bg-emerald-500 hover:bg-emerald-600 text-white border border-emerald-400 animate-pulse"
-                    }`}
-                  >
-                    <MessageCircle className="w-3.5 h-3.5" />
-                    <span>{activeTeacher.zalo_chat_id ? "Sửa kết nối" : "Kết nối Zalo ngay"}</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setZaloChatIdInput("");
+                    setIsZaloModalOpen(true);
+                  }}
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0 transition cursor-pointer"
+                >
+                  Kết nối ngay
+                </button>
               </div>
             )}
 
-            {/* Navigation Tabs */}
-            <div className="flex items-center p-1 rounded-2xl bg-slate-200/80 dark:bg-slate-800/80 text-xs font-bold overflow-x-auto scrollbar-none gap-1">
+            {/* Consolidated 4 Primary Navigation Tabs */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 text-xs font-semibold">
               <button
+                type="button"
                 onClick={() => setActiveTab("attendance")}
-                className={`py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shrink-0 ${
+                className={`min-h-[44px] px-2.5 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
                   activeTab === "attendance"
-                    ? "bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
+                    ? "bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                 }`}
               >
-                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                <span>Điểm Danh & Nhận Xét</span>
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>Điểm danh</span>
               </button>
 
               <button
+                type="button"
                 onClick={() => setActiveTab("schedule")}
-                className={`py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shrink-0 ${
+                className={`min-h-[44px] px-2.5 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
                   activeTab === "schedule"
-                    ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
+                    ? "bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                 }`}
               >
-                <CalendarDays className="w-4 h-4 text-blue-500" />
-                <span>Lịch Dạy</span>
+                <CalendarDays className="w-4 h-4 shrink-0" />
+                <span>Lịch dạy</span>
               </button>
 
               <button
-                onClick={() => setActiveTab("classes")}
-                className={`py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shrink-0 ${
-                  activeTab === "classes"
-                    ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
+                type="button"
+                onClick={() => setActiveTab("students")}
+                className={`min-h-[44px] px-2.5 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                  activeTab === "students"
+                    ? "bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                 }`}
               >
-                <Layers className="w-4 h-4 text-indigo-500" />
-                <span>Lớp Đứng ({classes.length})</span>
+                <UserCheck className="w-4 h-4 shrink-0" />
+                <span>Học viên &amp; Bù</span>
               </button>
 
               <button
-                onClick={() => setActiveTab("all")}
-                className={`py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shrink-0 ${
-                  activeTab === "all"
-                    ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
-                }`}
-              >
-                <UserCheck className="w-4 h-4" />
-                <span>Học Sinh ({students.length})</span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab("makeups")}
-                className={`py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shrink-0 ${
-                  activeTab === "makeups"
-                    ? "bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
-                }`}
-              >
-                <CalendarCheck className="w-4 h-4 text-amber-500" />
-                <span>Lịch Bù ({makeups.length})</span>
-              </button>
-
-              <button
+                type="button"
                 onClick={() => setActiveTab("leave")}
-                className={`py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 shrink-0 ${
+                className={`min-h-[44px] px-2.5 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
                   activeTab === "leave"
-                    ? "bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
+                    ? "bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                 }`}
               >
-                <CalendarX className="w-4 h-4 text-rose-500" />
-                <span>Báo Nghỉ ({teacherLeaves.length})</span>
+                <CalendarX className="w-4 h-4 shrink-0" />
+                <span>Xin nghỉ{pendingLeavesCount > 0 ? ` (${pendingLeavesCount})` : ""}</span>
               </button>
             </div>
-
-            {activeTab !== "schedule" && activeTab !== "attendance" && activeTab !== "leave" && (
-              <div className="space-y-1.5">
-                <div className="relative">
-                  <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
-                  <input
-                    type="text"
-                    placeholder="Tìm theo tên học sinh, số điện thoại, trình độ..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full pl-10 pr-9 py-2 text-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery("")}
-                      className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-                {searchQuery && (
-                  <p className="text-[11px] text-slate-400 px-1 font-medium">
-                    Hiển thị{" "}
-                    {activeTab === "all" ? filteredStudents.length : filteredMakeups.length} học
-                    sinh phù hợp.
-                  </p>
-                )}
-              </div>
-            )}
 
             {activeTab === "attendance" && (
               <TeacherAttendanceTab
@@ -970,6 +857,8 @@ export default function TeacherPortal() {
                 weeklySchedule={weeklySchedule}
                 makeups={makeups}
                 attendanceRecords={attendanceRecords}
+                savedRecordKeys={savedRecordKeys}
+                dirtyRecordKeys={dirtyRecordKeys}
                 loadingAiKey={loadingAiKey}
                 isSavingAttendance={isSavingAttendance}
                 savedSuccessShiftId={savedSuccessShiftId}
@@ -990,16 +879,73 @@ export default function TeacherPortal() {
               />
             )}
 
-            {(activeTab === "classes" || activeTab === "all" || activeTab === "makeups") && (
-              <TeacherStudentsMakeupsTab
-                mode={activeTab}
-                teacherId={activeTeacher?.id}
-                students={students}
-                filteredStudents={filteredStudents}
-                classes={classes}
-                filteredMakeups={filteredMakeups}
-                onOpenUpgrade={handleOpenUpgrade}
-              />
+            {activeTab === "students" && (
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 text-xs font-semibold self-start">
+                    <button
+                      type="button"
+                      onClick={() => setStudentsSubTab("all")}
+                      className={`min-h-[44px] px-3.5 py-2 rounded-lg transition cursor-pointer ${
+                        studentsSubTab === "all"
+                          ? "bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                          : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                      }`}
+                    >
+                      Học sinh ({students.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStudentsSubTab("makeups")}
+                      className={`min-h-[44px] px-3.5 py-2 rounded-lg transition cursor-pointer ${
+                        studentsSubTab === "makeups"
+                          ? "bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                          : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                      }`}
+                    >
+                      Lịch bù ({makeups.length})
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="relative">
+                    <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="Tìm theo tên học sinh, SĐT, trình độ..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="w-full min-h-[44px] pl-10 pr-12 py-2 text-sm rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        aria-label="Xóa tìm kiếm"
+                        className="min-w-[44px] min-h-[44px] flex items-center justify-center absolute right-0.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                  {searchQuery && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 px-1 font-medium">
+                      Hiển thị{" "}
+                      {studentsSubTab === "all" ? filteredStudents.length : filteredMakeups.length}{" "}
+                      kết quả phù hợp.
+                    </p>
+                  )}
+                </div>
+
+                <TeacherStudentsMakeupsTab
+                  mode={studentsSubTab}
+                  filteredStudents={filteredStudents}
+                  filteredMakeups={filteredMakeups}
+                  hasSearchQuery={Boolean(searchQuery.trim())}
+                  onOpenUpgrade={handleOpenUpgrade}
+                />
+              </div>
             )}
 
             {activeTab === "leave" && (
@@ -1046,14 +992,7 @@ export default function TeacherPortal() {
         onSaveZaloChatId={handleSaveZaloChatId}
         isChangePasswordModalOpen={isChangePasswordModalOpen}
         onCloseChangePasswordModal={() => setIsChangePasswordModalOpen(false)}
-        currentPasswordInput={currentPasswordInput}
-        onCurrentPasswordInputChange={setCurrentPasswordInput}
-        newPasswordInput={newPasswordInput}
-        onNewPasswordInputChange={setNewPasswordInput}
-        confirmPasswordInput={confirmPasswordInput}
-        onConfirmPasswordInputChange={setConfirmPasswordInput}
-        isSubmittingChangePass={isSubmittingChangePass}
-        onSubmitChangePassword={handleChangePassword}
+        onChangePasswordSubmit={handleChangePassword}
       />
     </div>
   );

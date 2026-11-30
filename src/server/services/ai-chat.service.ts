@@ -7,13 +7,19 @@
  * Tu dong tach tu route handler trong Giai doan 2.
  */
 import { NextResponse } from "next/server";
-import { askAiAssistant, generateLessonReview, getAiConfig } from "@/lib/aiBrain";
+import { askAiAssistantDetailed, generateLessonReview, getAiConfig } from "@/lib/aiBrain";
+import { clearPendingConfirmation } from "@/lib/aiConfirmGuard";
+import { executeAiAdminTool } from "@/lib/aiTools";
+import { findStudentInSchool } from "@/lib/aiToolsQuery";
+import { extractNaturalSetZaloChatIdIntent } from "@/lib/aiZaloChatId";
+import { tryHandleZaloAdminSlashCommand } from "@/lib/zaloAssistantCommands";
 import {
   getAdminFromRequest,
   getTeacherFromRequest,
   resolveSchoolScopeForAdmin,
 } from "@/lib/authHelper";
 import { createLogger } from "@/lib/logger";
+import type { DbRow } from "@/lib/types";
 
 const log = createLogger("api/ai/chat");
 
@@ -80,9 +86,26 @@ export async function handleAiChatPost(req: Request) {
       return NextResponse.json(result);
     }
 
-    // 3. Admin trò chuyện với Trợ lý AI (Hỏi doanh thu, công nợ, cách dùng phần mềm...)
+    // 2.1 Đặt lại phiên hội thoại & xóa thao tác chờ xác nhận trên Web Admin Chat
+    if (action === "reset") {
+      const admin = await getAdminFromRequest(req);
+      if (!admin) {
+        return NextResponse.json(
+          { success: false, message: "Phiên đăng nhập không hợp lệ hoặc đã hết hạn!" },
+          { status: 401 }
+        );
+      }
+      const resolvedSchoolId = await resolveSchoolScopeForAdmin(
+        req,
+        admin,
+        body.school_id ? String(body.school_id) : undefined
+      );
+      clearPendingConfirmation(`web:${resolvedSchoolId}:${admin.id}`);
+      return NextResponse.json({ success: true });
+    }
+
+    // 3. Admin trò chuyện với Trợ lý AI (Hỏi doanh thu, công nợ, ra lệnh vận hành...)
     if (action === "chat") {
-      // Bắt buộc đăng nhập Admin và giới hạn dữ liệu theo đúng quyền & cơ sở
       const admin = await getAdminFromRequest(req);
       if (!admin) {
         return NextResponse.json(
@@ -103,16 +126,79 @@ export async function handleAiChatPost(req: Request) {
         admin,
         body.school_id ? String(body.school_id) : undefined
       );
+      const userText = String(message).trim();
       const senderName = body.sender_name ? String(body.sender_name) : admin.full_name || "Admin";
+      const schoolNameHint = body.school_name ? String(body.school_name).trim() : "";
       const isOwnerOrWildcard = admin.is_owner === 1 || admin.permissions.includes("*");
       const canViewRevenue = isOwnerOrWildcard || admin.permissions.includes("revenue.reports");
       const canViewTuition = isOwnerOrWildcard || admin.permissions.includes("tuition.view");
+      const authCtx = { isOwner: admin.is_owner === 1, permissions: admin.permissions };
+      const sessionKey = `web:${resolvedSchoolId}:${admin.id}`;
 
-      const answer = await askAiAssistant({
-        userMessage: String(message).trim(),
+      const config = await getAiConfig();
+      const aiReady = Boolean(config.baseUrl && config.apiKey && config.isActive);
+
+      let slashMutated = false;
+      let slashRequiresConfirm = false;
+      const slashReply = await tryHandleZaloAdminSlashCommand({
+        text: userText,
+        schoolId: resolvedSchoolId,
+        schoolName: schoolNameHint || "Trung tâm",
+        aiReady,
+        sessionKey,
+        authCtx,
+        onResetHistory: () => clearPendingConfirmation(sessionKey),
+        onToolExecuted: (info) => {
+          slashRequiresConfirm = info.requiresConfirmation;
+          if (info.success && !info.requiresConfirmation && !info.toolName.endsWith("_query")) {
+            slashMutated = true;
+          }
+        },
+      });
+      if (slashReply !== null) {
+        return NextResponse.json({
+          success: true,
+          answer: slashReply,
+          mutated: slashMutated,
+          requires_confirmation: slashRequiresConfirm,
+        });
+      }
+
+      const canEditStudents = isOwnerOrWildcard || admin.permissions.includes("students.edit");
+      if (canEditStudents) {
+        const naturalBind = extractNaturalSetZaloChatIdIntent(userText);
+        if (naturalBind) {
+          const matchedStudent = await findStudentInSchool(
+            resolvedSchoolId,
+            naturalBind.studentQuery
+          );
+          if (matchedStudent) {
+            const bindRes = await executeAiAdminTool(
+              "update_student_action",
+              {
+                student_name_or_code: matchedStudent.student_code || matchedStudent.name,
+                zalo_chat_id: naturalBind.zaloChatId,
+              } as DbRow,
+              resolvedSchoolId,
+              authCtx
+            );
+            return NextResponse.json({
+              success: true,
+              answer: bindRes.message,
+              mutated: bindRes.success,
+              requires_confirmation: false,
+            });
+          }
+        }
+      }
+
+      const result = await askAiAssistantDetailed({
+        userMessage: userText,
         history,
         schoolId: resolvedSchoolId,
+        schoolName: schoolNameHint || undefined,
         senderName,
+        sessionKey,
         isZalo: false,
         canViewRevenue,
         canViewTuition,
@@ -122,7 +208,9 @@ export async function handleAiChatPost(req: Request) {
 
       return NextResponse.json({
         success: true,
-        answer,
+        answer: result.reply,
+        mutated: result.mutated,
+        requires_confirmation: result.requiresConfirmation,
       });
     }
 

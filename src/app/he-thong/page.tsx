@@ -7,8 +7,6 @@ import {
   Users,
   KeyRound,
   ExternalLink,
-  CheckCircle2,
-  AlertCircle,
   LogOut,
   Sparkles,
   RefreshCw,
@@ -23,6 +21,7 @@ import { getErrorMessage } from "@/lib/errors";
 import {
   SystemLoginScreen,
   SystemLoadingScreen,
+  SystemToast,
 } from "@/features/system/components/SystemLoginScreen";
 import { AiConfigTab } from "@/features/system/components/AiConfigTab";
 import { SystemAccountTab } from "@/features/system/components/SystemAccountTab";
@@ -1071,16 +1070,7 @@ export default function SystemAdminPage() {
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col font-sans">
       {/* Toast Alert */}
-      {toastMessage && (
-        <div className="fixed top-5 right-5 z-50 flex items-center gap-2 px-4 py-3 rounded-xl bg-white text-slate-900 shadow-2xl border border-slate-200 animate-in fade-in slide-in-from-top-4">
-          {toastMessage.type === "success" ? (
-            <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-          ) : (
-            <AlertCircle className="w-5 h-5 text-rose-600" />
-          )}
-          <span className="text-sm font-semibold">{toastMessage.text}</span>
-        </div>
-      )}
+      <SystemToast message={toastMessage} />
 
       {/* Header */}
       <header className="border-b border-slate-800 bg-slate-950/70 backdrop-blur-md sticky top-0 z-30">

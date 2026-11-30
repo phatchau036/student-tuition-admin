@@ -21,6 +21,7 @@ import {
 interface DailyAttendanceModalProps {
   isOpen: boolean;
   onClose: () => void;
+  inlineMode?: boolean;
   classes: ClassRoom[];
   teachers: Teacher[];
   students: Student[];
@@ -32,6 +33,7 @@ interface DailyAttendanceModalProps {
 export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
   isOpen,
   onClose,
+  inlineMode = false,
   classes = [],
   teachers = [],
   students = [],
@@ -113,14 +115,14 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
   };
 
   useEffect(() => {
-    if (isOpen && selectedDate) {
+    if ((isOpen || inlineMode) && selectedDate) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo/tải dữ liệu một lần khi mount; modal remount bằng `key` mỗi lần mở nên không đồng bộ theo prop.
       loadAttendance(selectedDate);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component, chỉ gọi khi mở modal/mount; thêm vào deps sẽ gây gọi lại vô hạn. Sẽ chuyển sang useCallback ở Giai đoạn 2.
-  }, [isOpen, selectedDate, schoolId]);
+  }, [isOpen, inlineMode, selectedDate, schoolId]);
 
-  if (!isOpen) return null;
+  if (!isOpen && !inlineMode) return null;
 
   const dateToUse = selectedDate || todayDateStr || getTodayDateStr();
   const dayName = getDayNameVi(dateToUse);
@@ -327,6 +329,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
         return {
           student_id: st.id,
           class_id: shiftClassId,
+          teacher_id: shiftTeacherId || undefined,
           start_time: shiftStartTime,
           planned_minutes: defaultMinutesPerSession,
           status: rec.status,
@@ -364,30 +367,45 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-3xl w-full max-w-4xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+    <div
+      className={
+        inlineMode
+          ? "w-full font-sans"
+          : "fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+      }
+    >
+      <div
+        className={
+          inlineMode
+            ? "bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl w-full flex flex-col overflow-hidden ui-fade-in"
+            : "bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl w-full max-w-4xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden ui-scale-in"
+        }
+      >
         {/* Header */}
-        <div className="px-6 py-4.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-950/40 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-md shadow-emerald-500/20">
-              <CheckCircle2 className="w-5 h-5" />
+        {!inlineMode && (
+          <div className="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-950/40 shrink-0">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
+                <CheckCircle2 className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+                  Điểm Danh &amp; Sổ Bài Học Hàng Ngày
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Admin hoặc Giáo viên đều có thể điểm danh và cập nhật lời nhận xét buổi học
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-tight">
-                Điểm Danh & Sổ Bài Học Hàng Ngày
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Admin hoặc Giáo viên đều có thể điểm danh và cập nhật lời nhận xét buổi học
-              </p>
-            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+        )}
 
         {/* Top Control Bar: Date Navigation & Class Filter */}
         <div className="p-4 sm:px-6 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
@@ -644,6 +662,16 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
                                   <span>Không phép</span>
                                 </button>
                               </div>
+                              <p
+                                className={`text-[10.5px] font-medium mt-1 flex items-center gap-1 ${
+                                  currentRec.status === "absent_excused"
+                                    ? "text-amber-600 dark:text-amber-400"
+                                    : "text-slate-400 dark:text-slate-500"
+                                }`}
+                              >
+                                <Clock className="w-3 h-3 shrink-0" />
+                                <span>Vắng có phép · Tự động cộng quỹ bù khi lưu điểm danh</span>
+                              </p>
 
                               {/* Tiêu đề & Nút AI Gợi Ý */}
                               <div className="flex items-center justify-between pt-1">
@@ -742,15 +770,17 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex justify-end">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-5 py-2.5 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs hover:bg-slate-300 transition cursor-pointer"
-          >
-            Đóng
-          </button>
-        </div>
+        {!inlineMode && (
+          <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex justify-end">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-5 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-xs hover:bg-slate-300 transition cursor-pointer"
+            >
+              Đóng
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

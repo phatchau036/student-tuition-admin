@@ -57,10 +57,13 @@ export interface TeacherMakeupItem {
   student_phone: string;
   level_id: string;
   level_name: string;
+  class_id?: string;
   absence_date: string;
   absence_reason?: string;
   makeup_date: string;
   makeup_time?: string;
+  makeup_start_time?: string;
+  makeup_end_time?: string;
   status: string;
   note?: string;
 }

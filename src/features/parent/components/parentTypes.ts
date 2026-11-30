@@ -40,6 +40,7 @@ export interface StudentData {
   school_name: string;
   school_address?: string;
   school_phone?: string;
+  subject_name?: string;
   level_name: string;
   teacher_name: string;
   teacher_phone: string;
@@ -105,6 +106,8 @@ export interface ParentClassOccupancy {
   max_capacity: number;
   student_count: number;
   remaining_slots: number;
+  occupancy_rate?: number;
+  is_crowded?: boolean;
   is_full: boolean;
   shifts: Array<{
     teacher_id: string;

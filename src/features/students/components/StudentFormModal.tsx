@@ -12,27 +12,25 @@ import {
   Subject,
   SchedulePreset,
   ClassRoom,
-  DAYS_OF_WEEK,
   DbRow,
 } from "@/lib/types";
-import {
-  calculateStudentTuition,
-  formatVND,
-  formatTimeSlotLabel,
-  getTodayDateStr,
-} from "@/lib/tuition";
+import { calculateStudentTuition, formatVND, getTodayDateStr } from "@/lib/tuition";
 import { checkClassCapacityForSchedule } from "@/lib/shiftDetection";
 import { useToast } from "@/components/ui/Toast";
+import {
+  ZaloRecentChatsModal,
+  RecentZaloChat,
+} from "@/features/settings/components/tabs/ZaloBotTab";
 import {
   User,
   Phone,
   MessageSquare,
-  Clock,
   Layers,
   Percent,
   Save,
   Calendar,
   Check,
+  ChevronDown,
   X,
   AlertTriangle,
   Package,
@@ -43,6 +41,7 @@ import {
   Users,
   ShieldAlert,
   Lock,
+  RefreshCw,
 } from "lucide-react";
 
 interface StudentFormModalProps {
@@ -61,10 +60,6 @@ interface StudentFormModalProps {
   students?: Student[];
   schedulePresets?: SchedulePreset[];
   schoolId?: string;
-  defaultDurationMode?: "by_hours" | "by_sessions";
-  defaultSessions?: number;
-  defaultHours?: number;
-  defaultStudyTime?: string;
   initialTeacherId?: string;
   initialClassId?: string;
   initialDay?: string;
@@ -72,8 +67,6 @@ interface StudentFormModalProps {
   canManageTuition?: boolean;
   canViewTuition?: boolean;
 }
-
-const _ALL_DAYS = DAYS_OF_WEEK;
 
 // Helper to calculate hours between two times "09:00" and "10:30" => 1.5
 function calculateDurationHours(start: string, end: string): number {
@@ -100,10 +93,6 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
   students = [],
   schedulePresets = [],
   schoolId,
-  defaultDurationMode = "by_hours",
-  defaultSessions = 3,
-  defaultHours = 3,
-  defaultStudyTime = "18:00 - 19:00",
   initialTeacherId,
   initialClassId,
   initialDay,
@@ -115,8 +104,10 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
-  const [zaloLink, setZaloLink] = useState("");
   const [zaloChatId, setZaloChatId] = useState("");
+  const [showZaloBotSection, setShowZaloBotSection] = useState(
+    Boolean(studentToEdit?.zalo_chat_id)
+  );
   const [levelId, setLevelId] = useState("");
   const [subjectId, setSubjectId] = useState("");
   const [classId, setClassId] = useState("");
@@ -125,31 +116,63 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
   const [tuitionPackageId, setTuitionPackageId] = useState("");
   const [startDate, setStartDate] = useState("");
 
-  // Mode: "by_hours" (Theo tổng số tiếng / tuần) HOẶC "by_sessions" (Theo số buổi cố định / tuần)
-  const [_durationMode, setDurationMode] = useState<"by_hours" | "by_sessions">(
-    defaultDurationMode
-  );
-
-  // If by_sessions:
-  const [_sessionsPerWeek, setSessionsPerWeek] = useState<number>(defaultSessions);
-  const [fixedSessionTime, setFixedSessionTime] = useState<string>(defaultStudyTime);
+  const [fixedSessionTime, setFixedSessionTime] = useState<string>("18:00 - 19:00");
   const [selectedDays, setSelectedDays] = useState<string[]>(["Thứ 2", "Thứ 4", "Thứ 6"]);
   const [sessionHours, setSessionHours] = useState<number>(1.5); // Thời lượng mỗi buổi theo kiểu lịch
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const [selectedPresetName, setSelectedPresetName] = useState<string>("");
-
-  // If by_hours: Schedule items with flexible hours per day
-  const [_targetHours, setTargetHours] = useState<number>(defaultHours);
-  const [scheduleItems, setScheduleItems] = useState<ScheduleItem[]>([
-    { id: "1", day: "Thứ 7", start_time: "09:00", end_time: "10:30", hours: 1.5 },
-    { id: "2", day: "Chủ Nhật", start_time: "09:00", end_time: "10:30", hours: 1.5 },
-  ]);
 
   // Discount
   const [isDiscountEnabled, setIsDiscountEnabled] = useState(false);
   const [discountPercent, setDiscountPercent] = useState<number>(0);
   const [discountReason, setDiscountReason] = useState<string>("");
   const [isSaving, setIsSaving] = useState(false);
+  const [isFetchingZaloChats, setIsFetchingZaloChats] = useState(false);
+  const [zaloRecentChats, setZaloRecentChats] = useState<RecentZaloChat[]>([]);
+  const [showZaloChatsModal, setShowZaloChatsModal] = useState(false);
+
+  const handlePickZaloChatId = async () => {
+    try {
+      setIsFetchingZaloChats(true);
+      showToast(
+        "Đang lắng nghe Bot 20 giây — hãy nhờ phụ huynh nhắn 'Hi' cho Bot ngay bây giờ!",
+        "info"
+      );
+      const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      if (schoolId) headers["x-school-id"] = schoolId;
+
+      const res = await fetch("/api/zalo-bot", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          action: "get_updates",
+          school_id: schoolId || undefined,
+          wait_seconds: 20,
+        }),
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.recent_chats)) {
+        if (data.recent_chats.length === 0) {
+          showToast(
+            data.message ||
+              "Chưa thấy tin nhắn nào gửi tới Bot. Hãy nhờ phụ huynh nhắn 'Hi' cho Bot trước!",
+            "info"
+          );
+        } else {
+          setZaloRecentChats(data.recent_chats);
+          setShowZaloChatsModal(true);
+        }
+      } else {
+        showToast(data.message || "Không thể lấy danh sách Chat ID từ Zalo Bot!", "error");
+      }
+    } catch {
+      showToast("Lỗi kết nối khi lấy Chat ID từ Zalo Bot!", "error");
+    } finally {
+      setIsFetchingZaloChats(false);
+    }
+  };
 
   // Lớp được chọn sẵn từ Sơ đồ lớp (giữ tham chiếu ổn định để effect không chạy lặp)
   const initialClassObj = React.useMemo(
@@ -162,8 +185,8 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo form một lần khi mount (modal remount bằng `key` mỗi lần mở/đổi học sinh), không đồng bộ theo prop.
       setName(studentToEdit.name || "");
       setPhone(studentToEdit.phone || "");
-      setZaloLink(studentToEdit.zalo_link || "");
       setZaloChatId(studentToEdit.zalo_chat_id || "");
+      setShowZaloBotSection(Boolean(studentToEdit.zalo_chat_id));
       setLevelId(studentToEdit.level_id || (levels[0]?.id ?? ""));
       setSubjectId(studentToEdit.subject_id || (subjects[0]?.id ?? ""));
       setClassId(studentToEdit.class_id || "");
@@ -171,13 +194,6 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       setTeacherId(studentToEdit.class_id ? "" : studentToEdit.teacher_id || "");
       setTuitionPackageId(studentToEdit.tuition_package_id || "");
       setStartDate(studentToEdit.start_date || "");
-
-      const mode = (studentToEdit.duration_mode as "by_hours" | "by_sessions") || "by_hours";
-      setDurationMode(mode);
-      setSessionsPerWeek(
-        studentToEdit.sessions_per_week === 0 ? 0 : studentToEdit.sessions_per_week || 3
-      );
-      setTargetHours(studentToEdit.hours_per_week || 3);
 
       // sessions_per_week = 0: học viên đã được gỡ khỏi toàn bộ ca học -> không tự gợi ý lịch
       const regDays =
@@ -205,26 +221,6 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       setSelectedPresetId(matchedPreset?.id || null);
       setSelectedPresetName(studentToEdit.schedule_preset_name || matchedPreset?.name || "");
 
-      try {
-        if (studentToEdit.schedule_details_json && studentToEdit.schedule_details_json !== "[]") {
-          const parsed = JSON.parse(studentToEdit.schedule_details_json);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setScheduleItems(parsed);
-          }
-        } else {
-          const items: ScheduleItem[] = regDays.map((d, i) => ({
-            id: String(i + 1),
-            day: d,
-            start_time: "09:00",
-            end_time: "10:30",
-            hours: computedSessionH,
-          }));
-          setScheduleItems(items);
-        }
-      } catch {
-        // ignore
-      }
-
       setFixedSessionTime(studentToEdit.study_time_detail || "18:00 - 19:00");
       setIsDiscountEnabled(Boolean(studentToEdit.is_discount_enabled));
       setDiscountPercent(studentToEdit.discount_percent || 0);
@@ -232,8 +228,8 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     } else {
       setName("");
       setPhone("");
-      setZaloLink("");
       setZaloChatId("");
+      setShowZaloBotSection(false);
       setLevelId(levels[0]?.id || "");
       setClassId(initialClassId || "");
       setTimeSlotId(timeSlots[0]?.id || "");
@@ -248,7 +244,6 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       setTeacherId(foundTeacher || teachers[0]?.id || "");
       setTuitionPackageId(tuitionPackages[0]?.id || "");
       setStartDate(getTodayDateStr()); // Mặc định vào ngày hiện tại
-      setDurationMode(defaultDurationMode);
 
       const defaultPreset = schedulePresets.find((p) => p.is_default) || schedulePresets[0];
 
@@ -260,11 +255,8 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
             ? defaultPreset.days
             : ["Thứ 2", "Thứ 4", "Thứ 6"];
         setSelectedDays(days);
-        setSessionsPerWeek(days.length);
         const hPerSession = defaultPreset.hours_per_session || 1.5;
         setSessionHours(hPerSession);
-        const calcHours = Math.round(days.length * hPerSession * 10) / 10;
-        setTargetHours(calcHours);
 
         const startH = defaultPreset.default_start_time || "18:00";
         const [sH, sM] = startH.split(":").map(Number);
@@ -272,21 +264,8 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
         const eH = Math.floor(endMinutesTotal / 60);
         const eM = endMinutesTotal % 60;
         const endH = `${String(eH).padStart(2, "0")}:${String(eM).padStart(2, "0")}`;
-        const timeStr = `${startH} - ${endH}`;
-        setFixedSessionTime(timeStr);
-
-        const items: ScheduleItem[] = days.map((d, i) => ({
-          id: String(i + 1),
-          day: d,
-          start_time: startH,
-          end_time: endH,
-          hours: hPerSession,
-        }));
-        setScheduleItems(items);
+        setFixedSessionTime(`${startH} - ${endH}`);
       } else {
-        setSessionsPerWeek(1);
-        setTargetHours(defaultHours);
-
         const targetDay = initialDay || "Thứ 2";
         setSelectedDays([targetDay]);
 
@@ -308,7 +287,6 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
 
         if (initialClassObj) {
           // 1) Ưu tiên ca dạy thực tế của lớp (teacher_assignments_json) bao phủ giờ đã bấm.
-          //    Ví dụ lớp mở 17:00-20:00, ca dạy 18:00-20:00 => thêm học viên vào 18:00-20:00.
           if (clickedStart && initialClassObj.teacher_assignments_json) {
             try {
               const parsed: unknown = JSON.parse(initialClassObj.teacher_assignments_json);
@@ -317,7 +295,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                 const assignment = (parsed as Array<Record<string, unknown>>).find((item) => {
                   if (!item || typeof item !== "object") return false;
                   const day = String(item.day || "").trim();
-                  if (day && day !== "Tất cả các ngày" && day !== targetDay) return false;
+                  if (day && day !== "Tất cả các ngày" && !day.includes(targetDay)) return false;
                   const shiftStart = normalizeHm(item.start_time);
                   const shiftEnd = normalizeHm(item.end_time);
                   return Boolean(
@@ -339,7 +317,6 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
           }
 
           // 2) Khung giờ mở của lớp: chỉ dùng khi chưa xác định được giờ kết thúc
-          //    và giờ bắt đầu trùng đúng ca đang bấm (không lấy nguyên khung 17:00-20:00).
           if (!endH && initialClassObj.schedule_json) {
             try {
               const parsed: unknown = JSON.parse(initialClassObj.schedule_json);
@@ -380,9 +357,6 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
         const defaultTimeStr = `${startH} - ${endH}`;
         setFixedSessionTime(defaultTimeStr);
         setSessionHours(hours);
-        setTargetHours(Math.round(hours * 10) / 10);
-
-        setScheduleItems([{ id: "1", day: targetDay, start_time: startH, end_time: endH, hours }]);
       }
       setIsDiscountEnabled(false);
       setDiscountPercent(0);
@@ -394,10 +368,6 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     levels,
     timeSlots,
     teachers,
-    defaultDurationMode,
-    defaultSessions,
-    defaultHours,
-    defaultStudyTime,
     subjects,
     tuitionPackages,
     initialTeacherId,
@@ -407,12 +377,6 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     schedulePresets,
     initialClassObj,
   ]);
-
-  // Total hours from schedule items
-  const _totalAllocatedHours = scheduleItems.reduce(
-    (sum, item) => sum + (Number(item.hours) || 0),
-    0
-  );
 
   // Compute live preview of tuition
   const selectedLevel = levels.find((l) => l.id === levelId);
@@ -449,7 +413,6 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     setSelectedPresetName(preset.name);
     const days = preset.days && preset.days.length > 0 ? preset.days : ["Thứ 2"];
     setSelectedDays(days);
-    setSessionsPerWeek(days.length);
     const hPerSession = preset.hours_per_session || 1.5;
     setSessionHours(hPerSession);
 
@@ -460,16 +423,6 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     const eM = endMinutesTotal % 60;
     const endH = `${String(eH).padStart(2, "0")}:${String(eM).padStart(2, "0")}`;
     setFixedSessionTime(`${startH} - ${endH}`);
-
-    // Tự động sinh scheduleItems tương ứng
-    const newItems: ScheduleItem[] = days.map((day, idx) => ({
-      id: String(idx + 1),
-      day,
-      start_time: startH,
-      end_time: endH,
-      hours: hPerSession,
-    }));
-    setScheduleItems(newItems);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -545,7 +498,6 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       end_time: endPart,
       hours: sessionHours,
     }));
-    setScheduleItems(autoItems);
 
     try {
       setIsSaving(true);
@@ -565,12 +517,11 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
           school_id: schoolId || undefined,
           name: name.trim(),
           phone: phone.trim(),
-          zalo_link: zaloLink.trim(),
           zalo_chat_id: zaloChatId.trim(),
           level_id: levelId,
           subject_id: subjectId || null,
           class_id: classId || null,
-          time_slot_id: timeSlotId || "",
+          time_slot_id: timeSlotId || timeSlots[0]?.id || "",
           teacher_id: classId ? null : teacherId || null,
           tuition_package_id: tuitionPackageId || null,
           start_date: startDate.trim() || null,
@@ -655,11 +606,11 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
             </div>
           </div>
 
-          {/* Phone, Zalo & Start Date */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+          {/* Phone & Start Date */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
-                Số điện thoại liên hệ
+                Số điện thoại phụ huynh
               </label>
               <div className="relative">
                 <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
@@ -671,74 +622,86 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                   className="w-full pl-10 pr-4 py-2.5 text-sm font-mono font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none transition"
                 />
               </div>
+              <p className="text-[10px] text-slate-400 mt-1">
+                Hệ thống tự tạo link mở Zalo từ số điện thoại này.
+              </p>
             </div>
 
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
-                Link Zalo (Tùy chọn)
+                Ngày bắt đầu học
               </label>
-              <div className="relative">
-                <MessageSquare className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                <input
-                  type="text"
-                  value={zaloLink}
-                  onChange={(e) => setZaloLink(e.target.value)}
-                  placeholder="https://zalo.me/..."
-                  className="w-full pl-10 pr-4 py-2.5 text-sm font-mono font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none transition"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
-                Zalo Chat ID (Bot Tự Động)
-              </label>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={zaloChatId}
-                  onChange={(e) => setZaloChatId(e.target.value)}
-                  placeholder="ID chat từ Zalo Bot"
-                  className="w-full px-3.5 py-2.5 text-sm font-mono font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none transition"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Ngày đăng ký học (Start Date) với nút Vào hiện tại ngay */}
-          <div className="p-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="min-w-0 flex-1">
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                  Ngày bắt đầu đăng ký học
-                </label>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Thời điểm học sinh chính thức bắt đầu theo học tại trung tâm
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <div className="relative w-36 sm:w-40">
-                  <CalendarDays className="w-4 h-4 text-indigo-500 absolute left-2.5 top-2.5 pointer-events-none" />
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <CalendarDays className="w-4 h-4 text-indigo-500 absolute left-3 top-3 pointer-events-none" />
                   <input
                     type="date"
                     value={startDate}
                     onChange={(e) => setStartDate(e.target.value)}
-                    className="w-full pl-8 pr-2 py-1.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-indigo-500 outline-none transition"
+                    className="w-full pl-9 pr-3 py-2.5 text-sm font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none transition"
                   />
                 </div>
-
                 <button
                   type="button"
                   onClick={() => setStartDate(getTodayDateStr())}
-                  className="px-3 py-1.5 text-xs font-black rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white shadow-xs transition flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  className="px-3 py-2.5 text-xs font-bold rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 text-indigo-700 dark:text-indigo-300 transition shrink-0 cursor-pointer"
                   title="Chọn ngày hôm nay"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Hôm nay</span>
+                  Hôm nay
                 </button>
               </div>
             </div>
+          </div>
+
+          {/* Collapsible Zalo Bot Chat ID (Optional) */}
+          <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowZaloBotSection((p) => !p)}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/70 dark:hover:bg-slate-800/60 transition cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <MessageSquare className="w-3.5 h-3.5 text-indigo-500" />
+                <span>Kết nối Zalo Bot (Tùy chọn)</span>
+                {zaloChatId.trim() && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 font-mono">
+                    {zaloChatId.trim()}
+                  </span>
+                )}
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 text-slate-400 transition-transform ${showZaloBotSection ? "rotate-180" : ""}`}
+              />
+            </button>
+
+            {showZaloBotSection && (
+              <div className="px-3.5 pb-3.5 pt-1 border-t border-slate-200/60 dark:border-slate-800 space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={zaloChatId}
+                    onChange={(e) => setZaloChatId(e.target.value)}
+                    placeholder="Nhập hoặc dò dãy số Chat ID từ Bot"
+                    className="flex-1 min-w-0 px-3 py-2 text-xs font-mono font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-blue-500 outline-none transition"
+                  />
+                  <button
+                    type="button"
+                    disabled={isFetchingZaloChats}
+                    onClick={handlePickZaloChatId}
+                    className="px-3 py-2 text-xs font-bold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shrink-0 transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                    title="Lấy nhanh Chat ID từ người vừa nhắn cho Bot"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${isFetchingZaloChats ? "animate-spin" : ""}`}
+                    />
+                    <span>{isFetchingZaloChats ? "Đang dò..." : "Lấy từ Bot"}</span>
+                  </button>
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  Chỉ lấy được sau khi phụ huynh nhắn tin cho Bot của trung tâm.
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Class, Level & Subject (Hệ thống tự động xếp giáo viên theo ca của Lớp) */}
@@ -865,28 +828,6 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                     {canViewTuition
                       ? ` (${formatVND(pkg.amount)} • ${pkg.cycle_value} ${pkg.cycle_unit === "month" ? "tháng" : "tuần"})`
                       : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Time Slot Selection */}
-          <div>
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
-              Khung giờ mở cửa tham chiếu
-            </label>
-            <div className="relative">
-              <Clock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-              <select
-                value={timeSlotId}
-                onChange={(e) => setTimeSlotId(e.target.value)}
-                className="w-full pl-10 pr-4 py-2.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 outline-none hover:border-slate-300 transition"
-              >
-                <option value="">-- Linh hoạt theo lịch học bên dưới --</option>
-                {timeSlots.map((slot) => (
-                  <option key={slot.id} value={slot.id}>
-                    {formatTimeSlotLabel(slot)}
                   </option>
                 ))}
               </select>
@@ -1319,6 +1260,17 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
           </div>
         </form>
       </div>
+
+      <ZaloRecentChatsModal
+        isOpen={showZaloChatsModal}
+        recentChatsList={zaloRecentChats}
+        onClose={() => setShowZaloChatsModal(false)}
+        onSelectChat={(chatId, fromName) => {
+          setZaloChatId(chatId);
+          setShowZaloChatsModal(false);
+          showToast(`Đã chọn Chat ID của ${fromName}!`, "success");
+        }}
+      />
     </div>
   );
 };

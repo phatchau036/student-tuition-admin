@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { Student, MonthFormat } from "@/lib/types";
 import { formatVND, formatMonthDisplay } from "@/lib/tuition";
+import { buildTuitionReminderMessage } from "@/lib/tuitionReminderTemplate";
 import {
   X,
   MessageSquare,
@@ -14,10 +15,11 @@ import {
   Phone,
   Bot,
   Eye,
-  QrCode,
+  Receipt,
 } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
 import { MonthPicker } from "@/components/ui/MonthPicker";
+import { ZaloReminderModal } from "@/features/tuition/components/ZaloReminderModal";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("ui/TuitionReminderQueueModal");
@@ -25,6 +27,7 @@ const log = createLogger("ui/TuitionReminderQueueModal");
 interface TuitionReminderQueueModalProps {
   isOpen: boolean;
   onClose: () => void;
+  inlineMode?: boolean;
   students: Student[];
   initialMonth: string;
   monthFormat?: MonthFormat;
@@ -34,7 +37,8 @@ interface TuitionReminderQueueModalProps {
   sepayAccountNumber?: string;
   sepayPrefix?: string;
   currentAdminName?: string;
-  onRefreshData?: () => void;
+  canRemind?: boolean;
+  onOpenQuickAudit?: (student: Student) => void;
 }
 
 interface StudentReminderData {
@@ -49,6 +53,7 @@ interface StudentReminderData {
 export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps> = ({
   isOpen,
   onClose,
+  inlineMode = false,
   students,
   initialMonth,
   monthFormat = "vietnamese",
@@ -58,6 +63,8 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
   sepayAccountNumber = "",
   sepayPrefix = "HP",
   currentAdminName = "Lễ tân",
+  canRemind = true,
+  onOpenQuickAudit,
 }) => {
   const { showToast } = useToast();
 
@@ -77,9 +84,8 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
     "all" | "pending_today" | "reminded_today" | "overdue"
   >("all");
 
-  // Custom message preview state
+  // Modal xem trước & chỉnh sửa tin nhắn nhắc học phí dùng chung
   const [previewStudent, setPreviewStudent] = useState<Student | null>(null);
-  const [customMessage, setCustomMessage] = useState<string>("");
   const [isSendingBotSingle, setIsSendingBotSingle] = useState<string | null>(null);
   const [isSendingBotBatch, setIsSendingBotBatch] = useState<boolean>(false);
   const [confirmBatchSend, setConfirmBatchSend] = useState<boolean>(false);
@@ -114,7 +120,7 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
   };
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen || inlineMode) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo/tải dữ liệu một lần khi mount; modal remount bằng `key` mỗi lần mở nên không đồng bộ theo prop.
       fetchReminders(selectedMonth);
     }
@@ -192,53 +198,17 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
     });
   }, [unpaidStudents, searchQuery, activeFilter, remindersMap]);
 
-  // Hàm tạo link VietQR
-  const getVietQrUrl = (amount: number, studentCodeOrPhone: string) => {
-    if (!sepayBankName || !sepayAccountNumber) return "";
-    const cleanBank = sepayBankName.trim().toLowerCase();
-    const cleanAccount = sepayAccountNumber.trim();
-    const addInfo = `${sepayPrefix || "HP"}+${studentCodeOrPhone}`.replace(/\s+/g, "+");
-    const accountName = encodeURIComponent(schoolName || "TRUNG TAM");
-    return `https://img.vietqr.io/image/${cleanBank}-${cleanAccount}-compact2.png?amount=${amount}&addInfo=${addInfo}&accountName=${accountName}`;
-  };
-
-  // Hàm tạo mẫu tin nhắn chuẩn
-  const generateMessage = (student: Student) => {
-    const monthDisplay = formatMonthDisplay(selectedMonth, monthFormat);
-    const amount =
-      student.is_overdue && student.total_tuition_due
-        ? student.total_tuition_due
-        : student.current_tuition || 0;
-    const amountStr = formatVND(amount);
-    const codeOrPhone = student.student_code || student.phone || "";
-    const vietQrLink = getVietQrUrl(amount, codeOrPhone);
-
-    const overdueLine =
-      student.is_overdue && student.unpaid_months_count && student.unpaid_months_count > 1
-        ? `  (Đã bao gồm nợ cũ ${student.unpaid_months_count - 1} tháng: ${formatVND(student.previous_debt_amount)})\n`
-        : "";
-
-    let bankBlock = "";
-    if (sepayBankName && sepayAccountNumber) {
-      bankBlock = `\n- Thông tin chuyển khoản học phí:
-  • Ngân hàng: ${sepayBankName.toUpperCase()}
-  • Số tài khoản: ${sepayAccountNumber}
-  • Chủ tài khoản: ${schoolName}
-  • Cú pháp CK: ${sepayPrefix || "HP"} ${codeOrPhone}`;
-      if (vietQrLink) {
-        bankBlock += `\n  • Quét mã QR thanh toán nhanh: ${vietQrLink}`;
-      }
-    }
-
-    return `Kính gửi Quý phụ huynh học sinh ${student.name},
-${schoolName} xin thông báo về kỳ đóng học phí ${monthDisplay}:
-- Học sinh: ${student.name} (${student.class_name || student.level_name || "Lớp học"})
-- Tổng học phí cần thanh toán: ${amountStr}
-${overdueLine}${bankBlock}
-
-Quý phụ huynh vui lòng hoàn tất học phí để trung tâm chuẩn bị tốt nhất cho buổi học của bé. Nếu quý phụ huynh đã thanh toán, xin vui lòng bỏ qua thông báo này.
-${schoolName} xin trân trọng cảm ơn!`;
-  };
+  // Sử dụng mẫu tin nhắn & VietQR dùng chung (SSOT)
+  const generateMessage = (student: Student) =>
+    buildTuitionReminderMessage({
+      student,
+      month: selectedMonth,
+      monthFormat,
+      schoolName,
+      sepayBankName,
+      sepayAccountNumber,
+      sepayPrefix,
+    }).message;
 
   // Xử lý gửi Zalo thủ công (Nút bấm chính 2 giây)
   const handleSendZaloManual = async (student: Student, overrideText?: string) => {
@@ -423,60 +393,105 @@ ${schoolName} xin trân trọng cảm ơn!`;
     }
   };
 
-  if (!isOpen) return null;
+  if (!isOpen && !inlineMode) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+    <div
+      className={
+        inlineMode
+          ? "w-full font-sans"
+          : "fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-950/60 backdrop-blur-xs"
+      }
+    >
+      <div
+        className={
+          inlineMode
+            ? "bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl w-full flex flex-col overflow-hidden ui-fade-in"
+            : "bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden ui-scale-in"
+        }
+      >
         {/* HEADER */}
-        <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-blue-600/10 text-blue-600 flex items-center justify-center shrink-0">
-              <MessageSquare className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-lg font-black text-slate-900 dark:text-white">
-                  Hàng Đợi Nhắc Học Phí Nhanh Qua Zalo
-                </h2>
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-black bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300">
-                  {unpaidStudents.length} em cần thu
-                </span>
+        {!inlineMode ? (
+          <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                <MessageSquare className="w-4 h-4" />
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Tập trung danh sách học sinh chưa đóng & nợ cũ, gửi tin nhắn Zalo kèm mã VietQR tự
-                động chỉ trong 2 giây
-              </p>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                    Hàng Đợi Thu Phí &amp; Nhắc Zalo
+                  </h2>
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                    {unpaidStudents.length} em cần thu
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Tập trung học sinh chưa đóng &amp; nợ cũ, gửi nhắc Zalo kèm VietQR và ghi nhận thu
+                  tiền ngay
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 self-end sm:self-auto">
+              <div className="w-44">
+                <MonthPicker
+                  value={selectedMonth}
+                  onChange={(m) => setSelectedMonth(m)}
+                  monthFormat={monthFormat}
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => fetchReminders(selectedMonth)}
+                disabled={isLoading}
+                className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800 transition cursor-pointer"
+                title="Làm mới trạng thái nhắc"
+              >
+                <RefreshCw
+                  className={`w-4 h-4 ${isLoading ? "animate-spin text-indigo-600" : ""}`}
+                />
+              </button>
+
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
           </div>
-
-          <div className="flex items-center gap-2 self-end sm:self-auto">
-            {/* Bộ chọn tháng */}
-            <div className="w-44">
-              <MonthPicker
-                value={selectedMonth}
-                onChange={(m) => setSelectedMonth(m)}
-                monthFormat={monthFormat}
-              />
+        ) : (
+          <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/30 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                Kỳ {formatMonthDisplay(selectedMonth, monthFormat)}
+              </span>
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                {unpaidStudents.length} học sinh cần thu
+              </span>
+              {!canRemind && (
+                <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                  (Chỉ xem nhật ký — cần quyền nhắc nợ để gửi)
+                </span>
+              )}
             </div>
-
             <button
+              type="button"
               onClick={() => fetchReminders(selectedMonth)}
               disabled={isLoading}
-              className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800 transition"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition cursor-pointer"
               title="Làm mới trạng thái nhắc"
             >
-              <RefreshCw className={`w-4 h-4 ${isLoading ? "animate-spin text-blue-600" : ""}`} />
-            </button>
-
-            <button
-              onClick={onClose}
-              className="p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition"
-            >
-              <X className="w-5 h-5" />
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${isLoading ? "animate-spin text-indigo-600" : ""}`}
+              />
+              <span>Làm mới</span>
             </button>
           </div>
-        </div>
+        )}
 
         {/* 4 STAT CARDS */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 sm:p-4 bg-slate-100/50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-800">
@@ -601,7 +616,8 @@ ${schoolName} xin trân trọng cảm ơn!`;
               )}
             </div>
 
-            {stats.botAvailableCount > 0 &&
+            {canRemind &&
+              stats.botAvailableCount > 0 &&
               (confirmBatchSend ? (
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
@@ -768,48 +784,60 @@ ${schoolName} xin trân trọng cảm ơn!`;
 
                       {/* Action buttons */}
                       <div className="flex items-center gap-1.5 shrink-0">
-                        {/* Nút Gửi Zalo (Sao chép + Mở chat Zalo trong 2 giây) */}
-                        <button
-                          type="button"
-                          onClick={() => handleSendZaloManual(st)}
-                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer ${
-                            isRemindedToday
-                              ? "bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700 dark:bg-slate-700 dark:text-slate-200"
-                              : "bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20"
-                          }`}
-                          title="Sao chép tin nhắn chuẩn kèm VietQR và mở cửa sổ chat Zalo với phụ huynh"
-                        >
-                          <MessageSquare className="w-3.5 h-3.5" />
-                          <span>Gửi Zalo</span>
-                        </button>
-
-                        {/* Nút gửi Bot trực tiếp (nếu có Chat ID) */}
-                        {st.zalo_chat_id && (
+                        {onOpenQuickAudit && (
                           <button
                             type="button"
-                            disabled={isSendingBotSingle === st.id}
-                            onClick={() => handleSendZaloBotSingle(st)}
-                            className="p-1.5 rounded-xl bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900 border border-blue-200 dark:border-blue-800 transition"
-                            title="Bắn tin nhắn tự động qua Zalo Bot"
+                            onClick={() => onOpenQuickAudit(st)}
+                            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 transition cursor-pointer"
+                            title="Mở bảng đối soát thu học phí cho học sinh này"
                           >
-                            <Bot
-                              className={`w-4 h-4 ${isSendingBotSingle === st.id ? "animate-spin" : ""}`}
-                            />
+                            <Receipt className="w-3.5 h-3.5" />
+                            <span>Thu tiền</span>
                           </button>
                         )}
+                        {/* Nút Gửi Zalo (Sao chép + Mở chat Zalo trong 2 giây) */}
+                        {canRemind && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleSendZaloManual(st)}
+                              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow-xs cursor-pointer ${
+                                isRemindedToday
+                                  ? "bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700 dark:bg-slate-700 dark:text-slate-200"
+                                  : "bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/20"
+                              }`}
+                              title="Sao chép tin nhắn chuẩn kèm VietQR và mở cửa sổ chat Zalo với phụ huynh"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" />
+                              <span>Gửi Zalo</span>
+                            </button>
 
-                        {/* Nút xem trước / sửa nội dung tin nhắn */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPreviewStudent(st);
-                            setCustomMessage(generateMessage(st));
-                          }}
-                          className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
-                          title="Xem trước & sửa lời nhắn"
-                        >
-                          <Eye className="w-4 h-4" />
-                        </button>
+                            {/* Nút gửi Bot trực tiếp (nếu có Chat ID) */}
+                            {st.zalo_chat_id && (
+                              <button
+                                type="button"
+                                disabled={isSendingBotSingle === st.id}
+                                onClick={() => handleSendZaloBotSingle(st)}
+                                className="p-1.5 rounded-xl bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900 border border-blue-200 dark:border-blue-800 transition cursor-pointer"
+                                title="Bắn tin nhắn tự động qua Zalo Bot"
+                              >
+                                <Bot
+                                  className={`w-4 h-4 ${isSendingBotSingle === st.id ? "animate-spin" : ""}`}
+                                />
+                              </button>
+                            )}
+
+                            {/* Nút xem trước / sửa nội dung tin nhắn */}
+                            <button
+                              type="button"
+                              onClick={() => setPreviewStudent(st)}
+                              className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer"
+                              title="Xem trước & sửa lời nhắn"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -820,108 +848,43 @@ ${schoolName} xin trân trọng cảm ơn!`;
         </div>
 
         {/* FOOTER */}
-        <div className="p-3 sm:px-5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/40 flex items-center justify-between text-xs text-slate-500">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-500" />
-            <span>
-              Mẹo: Bấm <strong>&quot;Gửi Zalo&quot;</strong> hệ thống tự động copy tin nhắn và mở
-              app Zalo tới phụ huynh. Lễ tân chỉ cần dán (Ctrl+V) là xong!
-            </span>
+        {!inlineMode && (
+          <div className="p-3 sm:px-5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/40 flex items-center justify-between text-xs text-slate-500">
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              <span>
+                Bấm <strong>&quot;Gửi Zalo&quot;</strong> để copy mẫu kèm VietQR và mở chat Zalo tới
+                phụ huynh.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-1.5 text-xs font-semibold rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+            >
+              Đóng cửa sổ
+            </button>
           </div>
-          <button
-            onClick={onClose}
-            className="px-4 py-1.5 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-          >
-            Đóng cửa sổ
-          </button>
-        </div>
+        )}
       </div>
 
-      {/* POPUP XEM TRƯỚC & TÙY CHỈNH NỘI DUNG TIN NHẮN */}
-      {previewStudent && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-3 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl w-full max-w-xl overflow-hidden animate-in zoom-in-95 duration-150 flex flex-col max-h-[90vh]">
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <div>
-                <h3 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <MessageSquare className="w-4 h-4 text-blue-600" />
-                  <span>Xem Trước & Tùy Chỉnh Tin Nhắn Nhắc Học Phí</span>
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Học sinh: <strong>{previewStudent.name}</strong> • SĐT: {previewStudent.phone}
-                </p>
-              </div>
-              <button
-                onClick={() => setPreviewStudent(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-4 flex-1 overflow-y-auto space-y-3">
-              <label className="text-[11px] font-black uppercase tracking-wider text-slate-400 block">
-                Nội dung tin nhắn sẽ gửi đến phụ huynh:
-              </label>
-              <textarea
-                rows={11}
-                value={customMessage}
-                onChange={(e) => setCustomMessage(e.target.value)}
-                className="w-full p-3 text-xs font-mono rounded-2xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500 leading-relaxed"
-              />
-
-              {sepayBankName && sepayAccountNumber && (
-                <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-xs text-blue-900 dark:text-blue-300 flex items-center gap-2">
-                  <QrCode className="w-4 h-4 text-blue-600 shrink-0" />
-                  <span>
-                    Đã tích hợp sẵn link VietQR thanh toán đúng cú pháp của ngân hàng{" "}
-                    <strong>{sepayBankName}</strong>.
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setCustomMessage(generateMessage(previewStudent))}
-                className="text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 flex items-center gap-1"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Khôi phục mẫu gốc</span>
-              </button>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPreviewStudent(null)}
-                  className="px-3 py-1.5 text-xs font-bold rounded-xl text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSendZaloManual(previewStudent, customMessage)}
-                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition"
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span>Copy & Mở Zalo Ngay</span>
-                </button>
-                {previewStudent.zalo_chat_id && (
-                  <button
-                    type="button"
-                    onClick={() => handleSendZaloBotSingle(previewStudent, customMessage)}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition"
-                  >
-                    <Bot className="w-3.5 h-3.5" />
-                    <span>Gửi Qua Bot</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <ZaloReminderModal
+        key={
+          previewStudent ? `queue-zalo-${previewStudent.id}-${selectedMonth}` : "queue-zalo-closed"
+        }
+        isOpen={Boolean(previewStudent)}
+        onClose={() => setPreviewStudent(null)}
+        student={previewStudent}
+        selectedMonth={selectedMonth}
+        monthFormat={monthFormat}
+        schoolId={schoolId}
+        schoolName={schoolName}
+        sepayBankName={sepayBankName}
+        sepayAccountNumber={sepayAccountNumber}
+        sepayPrefix={sepayPrefix}
+        currentAdminName={currentAdminName}
+        onSent={() => fetchReminders(selectedMonth)}
+      />
     </div>
   );
 };

@@ -1,8 +1,31 @@
 "use client";
 
-import React from "react";
-import { ReconciliationMode } from "@/lib/types";
-import { CreditCard, CheckCircle2, QrCode, ExternalLink, Copy, RefreshCw } from "lucide-react";
+import { useState } from "react";
+import type { ReconciliationMode } from "@/lib/types";
+import {
+  CheckCircle2,
+  Copy,
+  CreditCard,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  QrCode,
+  RefreshCw,
+} from "lucide-react";
+
+const POPULAR_VN_BANKS = [
+  "MBBank",
+  "Vietcombank",
+  "Techcombank",
+  "ACB",
+  "BIDV",
+  "VietinBank",
+  "TPBank",
+  "VPBank",
+  "Sacombank",
+  "VIB",
+  "OCB",
+];
 
 interface ReconciliationTabProps {
   reconciliationMode: ReconciliationMode;
@@ -20,7 +43,8 @@ interface ReconciliationTabProps {
   onCopyWebhookUrl: (url: string) => void;
 }
 
-export const ReconciliationTab: React.FC<ReconciliationTabProps> = ({
+/** Tab 3: Thanh toán & SePay (Tài khoản VietQR & Đối soát tự động SePay Webhook). */
+export function ReconciliationTab({
   reconciliationMode,
   onReconciliationModeChange,
   sepayApiKey,
@@ -34,229 +58,210 @@ export const ReconciliationTab: React.FC<ReconciliationTabProps> = ({
   isSimulatingSepay,
   onSimulateSepay,
   onCopyWebhookUrl,
-}) => {
+}: ReconciliationTabProps) {
+  const [showApiKey, setShowApiKey] = useState(false);
+
+  const isBankConfigured = Boolean(sepayBankName.trim() && sepayAccountNumber.trim());
+  const isAutoMode = reconciliationMode === "auto";
+  const normalizedPrefix = sepayPrefix.trim().toUpperCase() || "HP";
+
   return (
-    <div className="space-y-6 w-full">
-      <div>
-        <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-          <CreditCard className="w-5 h-5 text-indigo-600" />
-          <span>Cài Đặt Chế Độ Đối Soát Học Phí</span>
-        </h3>
-        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-          Chọn phương thức đối soát học phí đã đóng hoặc cần đóng tiền
-        </p>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {/* Option 1: Thủ công */}
-        <div
-          onClick={() => onReconciliationModeChange("manual")}
-          className={`p-5 rounded-2xl border-2 transition cursor-pointer flex flex-col justify-between ${
-            reconciliationMode === "manual"
-              ? "border-indigo-600 bg-indigo-50/40 dark:bg-indigo-950/30 shadow-xs"
-              : "border-slate-200 dark:border-slate-700/80 bg-slate-50/50 dark:bg-slate-800/40 hover:border-slate-300"
-          }`}
-        >
+    <div className="space-y-5 w-full">
+      {/* Card 1: Tài khoản ngân hàng & VietQR */}
+      <section className="p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-black uppercase tracking-wider text-indigo-600">
-                Chế Độ 1
-              </span>
-              {reconciliationMode === "manual" && (
-                <div className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                </div>
-              )}
-            </div>
-            <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
-              Đối Soát Thủ Công (Manual)
-            </h4>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-              Admin tự bấm tích chọn học sinh đã đóng theo gói 1 tháng hoặc gói khóa nhiều tháng. Hệ
-              thống tự động duy trì trạng thái &quot;Đã đóng&quot; suốt thời hạn gói và chỉ chuyển
-              sang &quot;Cần đóng tiền&quot; khi hết chu kỳ.
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <QrCode className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <span>Tài khoản ngân hàng &amp; VietQR</span>
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Thông tin nhận học phí hiển thị trên mã VietQR và tin nhắn nhắc học phí gửi phụ huynh.
             </p>
           </div>
-          <div className="mt-4 pt-3 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center gap-2 text-xs font-bold text-indigo-600">
-            <span>{reconciliationMode === "manual" ? "Đang được chọn" : "Bấm để chọn"}</span>
-          </div>
-        </div>
 
-        {/* Option 2: Tự động SePay Webhook */}
-        <div
-          onClick={() => onReconciliationModeChange("auto")}
-          className={`p-5 rounded-2xl border-2 transition cursor-pointer flex flex-col justify-between ${
-            reconciliationMode === "auto"
-              ? "border-emerald-600 bg-emerald-50/40 dark:bg-emerald-950/30 shadow-xs"
-              : "border-slate-200 dark:border-slate-700/80 bg-slate-50/50 dark:bg-slate-800/40 hover:border-slate-300"
-          }`}
-        >
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-black uppercase tracking-wider text-emerald-600">
-                Chế Độ 2 (Tự Động)
-              </span>
-              {reconciliationMode === "auto" && (
-                <div className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                </div>
-              )}
-            </div>
-            <h4 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-              <span>Đối Soát Tự Động SePay</span>
-              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300">
-                Khuyên dùng
-              </span>
-            </h4>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-              Tự động nhận thông báo biến động số dư ngân hàng (Vietcombank, MB, ACB,
-              Techcombank...) qua <strong>SePay Webhook</strong>. Khớp mã học sinh hoặc SĐT để tự
-              gạch nợ và đổi trạng thái Đã đóng ngay lập tức.
-            </p>
-          </div>
-          <div className="mt-4 pt-3 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center gap-2 text-xs font-bold text-emerald-600">
-            <span>{reconciliationMode === "auto" ? "Đang được chọn" : "Bấm để chọn"}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* CẤU HÌNH CHI TIẾT SEPAY */}
-      <div className="p-5 rounded-2xl border border-emerald-200/80 dark:border-emerald-900/40 bg-emerald-50/30 dark:bg-emerald-950/20 space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold">
-              <QrCode className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="text-sm font-black text-slate-900 dark:text-white">
-                Cấu Hình Tích Hợp SePay Webhook
-              </h4>
-              <p className="text-xs text-slate-500">
-                Xem hướng dẫn tạo Webhook tại{" "}
-                <a
-                  href="https://docs.sepay.vn/tich-hop-webhooks.html"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-emerald-600 font-bold underline inline-flex items-center gap-0.5"
-                >
-                  docs.sepay.vn <ExternalLink className="w-3 h-3" />
-                </a>
-              </p>
-            </div>
-          </div>
-
-          <span className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300 font-bold">
-            docs.sepay.vn
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${
+              isBankConfigured
+                ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800"
+                : "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700"
+            }`}
+          >
+            {isBankConfigured && <CheckCircle2 className="w-3.5 h-3.5" />}
+            <span>{isBankConfigured ? "Sẵn sàng VietQR" : "Chưa cấu hình"}</span>
           </span>
         </div>
 
-        {/* Webhook URL Display */}
-        <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-1.5">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-bold text-slate-700 dark:text-slate-300">
-              Webhook URL cần dán vào SePay Platform:
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                const origin =
-                  typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
-                onCopyWebhookUrl(`${origin}/api/sepay/webhook`);
-              }}
-              className="text-emerald-600 font-bold hover:underline flex items-center gap-1"
-            >
-              <Copy className="w-3.5 h-3.5" /> Copy URL
-            </button>
-          </div>
-          <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800 font-mono text-xs text-indigo-600 dark:text-indigo-400 break-all select-all">
-            {typeof window !== "undefined"
-              ? `${window.location.origin}/api/sepay/webhook`
-              : "https://your-domain.com/api/sepay/webhook"}
-          </div>
-        </div>
-
-        {/* Inputs Form */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           <div>
-            <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
-              API Key SePay (Authentication Header)
-            </label>
-            <input
-              type="password"
-              value={sepayApiKey}
-              onChange={(e) => onSepayApiKeyChange(e.target.value)}
-              placeholder="Ví dụ: SEPAY_API_KEY_abc123"
-              className="w-full px-3 py-2 text-xs font-mono font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
-            />
-            <span className="text-[10px] text-slate-400 mt-0.5 block">
-              Nhập nếu bạn thiết lập kiểu xác thực API Key trên SePay
-            </span>
-          </div>
-
-          <div>
-            <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
-              Cú Pháp / Tiền Tố Nhận Diện (Prefix)
+            <label className="text-xs font-medium text-slate-700 dark:text-slate-300 block mb-1">
+              Tên ngân hàng
             </label>
             <input
               type="text"
-              value={sepayPrefix}
-              onChange={(e) => onSepayPrefixChange(e.target.value.toUpperCase())}
-              placeholder="Mặc định: HP"
-              className="w-full px-3 py-2 text-xs font-mono font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
+              list="vn-banks-list"
+              value={sepayBankName}
+              onChange={(e) => onSepayBankNameChange(e.target.value)}
+              placeholder="VD: Vietcombank, MBBank..."
+              className="w-full px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 min-h-[42px]"
             />
-            <span className="text-[10px] text-slate-400 mt-0.5 block">
-              Cú pháp khuyên dùng khi phụ huynh chuyển:{" "}
-              <strong>{sepayPrefix || "HP"} [MãHS hoặc SĐT]</strong>
-            </span>
+            <datalist id="vn-banks-list">
+              {POPULAR_VN_BANKS.map((bank) => (
+                <option key={bank} value={bank} />
+              ))}
+            </datalist>
           </div>
 
           <div>
-            <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
-              Số Tài Khoản Ngân Hàng Nhận Tiền
+            <label className="text-xs font-medium text-slate-700 dark:text-slate-300 block mb-1">
+              Số tài khoản nhận tiền
             </label>
             <input
               type="text"
               value={sepayAccountNumber}
               onChange={(e) => onSepayAccountNumberChange(e.target.value)}
-              placeholder="Ví dụ: 09012345678"
-              className="w-full px-3 py-2 text-xs font-mono font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
+              placeholder="VD: 1017588888"
+              className="w-full px-3 py-2 text-xs font-mono font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 min-h-[42px]"
             />
           </div>
 
           <div>
-            <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
-              Tên Ngân Hàng
+            <label className="text-xs font-medium text-slate-700 dark:text-slate-300 block mb-1">
+              Tiền tố nội dung CK
             </label>
             <input
               type="text"
-              value={sepayBankName}
-              onChange={(e) => onSepayBankNameChange(e.target.value)}
-              placeholder="Ví dụ: Vietcombank, MBBank, ACB, ..."
-              className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:ring-2 focus:ring-emerald-500 outline-none"
+              value={sepayPrefix}
+              onChange={(e) => onSepayPrefixChange(e.target.value.toUpperCase())}
+              placeholder="HP"
+              className="w-full px-3 py-2 text-xs font-mono font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 min-h-[42px]"
             />
           </div>
         </div>
 
-        {/* Test Webhook Tool */}
-        <div className="pt-3 border-t border-emerald-200/60 dark:border-emerald-900/60 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="text-xs text-slate-600 dark:text-slate-400">
-            <span className="font-bold text-slate-800 dark:text-slate-200">
-              Công cụ kiểm thử đối soát:
-            </span>{" "}
-            Bấm giả lập một biến động số dư SePay gửi đến Webhook để xác minh quy trình tự động.
+        <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-slate-500 dark:text-slate-400">
+            Nội dung chuyển khoản mẫu trên VietQR:
+          </span>
+          <code className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono font-semibold text-indigo-600 dark:text-indigo-400">
+            {normalizedPrefix} HS001
+          </code>
+        </div>
+      </section>
+
+      {/* Card 2: Đối soát tự động SePay Webhook */}
+      <section className="p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+        <div className="flex items-start sm:items-center justify-between gap-4">
+          <div className="space-y-0.5">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span>Đối soát tự động qua SePay Webhook</span>
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {isAutoMode
+                ? "Hệ thống tự động khớp mã học sinh hoặc SĐT từ biến động số dư ngân hàng để gạch nợ tức thì."
+                : "Đang bật chế độ Thủ công — Admin tự bấm xác nhận đã đóng tiền trên bảng học viên."}
+            </p>
           </div>
 
           <button
             type="button"
-            onClick={onSimulateSepay}
-            disabled={isSimulatingSepay}
-            className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition flex items-center gap-1.5 shrink-0"
+            role="switch"
+            aria-checked={isAutoMode}
+            aria-label="Bật đối soát tự động SePay Webhook"
+            onClick={() => onReconciliationModeChange(isAutoMode ? "manual" : "auto")}
+            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+              isAutoMode ? "bg-emerald-600" : "bg-slate-300 dark:bg-slate-700"
+            }`}
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isSimulatingSepay ? "animate-spin" : ""}`} />
-            <span>{isSimulatingSepay ? "Đang gửi..." : "Thử Nghiệm Gửi Webhook"}</span>
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                isAutoMode ? "translate-x-6" : "translate-x-1"
+              }`}
+            />
           </button>
         </div>
-      </div>
+
+        {isAutoMode && (
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-4">
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-slate-700 dark:text-slate-200">
+                  Webhook URL (dán vào SePay Platform)
+                </span>
+                <div className="flex items-center gap-3">
+                  <a
+                    href="https://docs.sepay.vn/tich-hop-webhooks.html"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400"
+                  >
+                    <span>Hướng dẫn SePay</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const origin =
+                        typeof window !== "undefined"
+                          ? window.location.origin
+                          : "https://your-domain.com";
+                      onCopyWebhookUrl(`${origin}/api/sepay/webhook`);
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Sao chép</span>
+                  </button>
+                </div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 font-mono text-xs text-slate-700 dark:text-slate-300 break-all select-all">
+                {typeof window !== "undefined"
+                  ? `${window.location.origin}/api/sepay/webhook`
+                  : "https://your-domain.com/api/sepay/webhook"}
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-slate-700 dark:text-slate-300 block mb-1">
+                SePay API Key (Authentication Header)
+              </label>
+              <div className="relative max-w-md">
+                <input
+                  type={showApiKey ? "text" : "password"}
+                  value={sepayApiKey}
+                  onChange={(e) => onSepayApiKeyChange(e.target.value)}
+                  placeholder="Nhập nếu bạn bật xác thực API Key trên SePay..."
+                  className="w-full pl-3.5 pr-10 py-2 text-xs font-mono font-medium rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500 min-h-[42px]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowApiKey((prev) => !prev)}
+                  className="absolute right-2.5 top-2.5 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                  aria-label={showApiKey ? "Ẩn API Key" : "Hiện API Key"}
+                >
+                  {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Gửi một giao dịch mẫu vào endpoint để kiểm tra khả năng nhận Webhook.
+              </span>
+              <button
+                type="button"
+                onClick={onSimulateSepay}
+                disabled={isSimulatingSepay}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/70 transition shrink-0 cursor-pointer disabled:opacity-50 min-h-[40px]"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSimulatingSepay ? "animate-spin" : ""}`} />
+                <span>{isSimulatingSepay ? "Đang kiểm thử..." : "Thử nghiệm Webhook"}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
-};
+}

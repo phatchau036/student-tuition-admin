@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Student, StudentStatus } from "@/lib/types";
+import { Student } from "@/lib/types";
 import { getTodayDateStr } from "@/lib/tuition";
 import { X } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
@@ -22,15 +22,16 @@ export const ChangeStatusModal: React.FC<ChangeStatusModalProps> = ({
   schoolId,
 }) => {
   const { showToast } = useToast();
-  const [actionType, setActionType] = useState<"reserve" | "drop" | "resume">("reserve");
+  const currentStatus = student?.status || "studying";
+  const [actionType, setActionType] = useState<"reserve" | "drop" | "resume">(() =>
+    currentStatus === "reserved" || currentStatus === "dropped" ? "resume" : "reserve"
+  );
   const [effectiveDate, setEffectiveDate] = useState<string>(() => getTodayDateStr());
   const [returnDate, setReturnDate] = useState<string>("");
   const [reason, setReason] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!isOpen || !student) return null;
-
-  const _currentStatus: StudentStatus = student.status || "studying";
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,40 +113,49 @@ export const ChangeStatusModal: React.FC<ChangeStatusModalProps> = ({
               {/* Option 1: Bảo lưu */}
               <button
                 type="button"
+                disabled={currentStatus === "reserved"}
                 onClick={() => setActionType("reserve")}
                 className={`py-2 px-2 text-xs font-bold rounded-xl transition text-center ${
-                  actionType === "reserve"
-                    ? "bg-amber-500 text-white shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
+                  currentStatus === "reserved"
+                    ? "opacity-45 cursor-not-allowed text-slate-400"
+                    : actionType === "reserve"
+                      ? "bg-amber-500 text-white shadow-xs cursor-pointer"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 cursor-pointer"
                 }`}
               >
-                Bảo Lưu
+                Bảo Lưu{currentStatus === "reserved" ? " (Hiện tại)" : ""}
               </button>
 
               {/* Option 2: Nghỉ học */}
               <button
                 type="button"
+                disabled={currentStatus === "dropped"}
                 onClick={() => setActionType("drop")}
                 className={`py-2 px-2 text-xs font-bold rounded-xl transition text-center ${
-                  actionType === "drop"
-                    ? "bg-rose-500 text-white shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
+                  currentStatus === "dropped"
+                    ? "opacity-45 cursor-not-allowed text-slate-400"
+                    : actionType === "drop"
+                      ? "bg-rose-500 text-white shadow-xs cursor-pointer"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 cursor-pointer"
                 }`}
               >
-                Nghỉ Học
+                Nghỉ Học{currentStatus === "dropped" ? " (Hiện tại)" : ""}
               </button>
 
               {/* Option 3: Học tiếp */}
               <button
                 type="button"
+                disabled={currentStatus === "studying"}
                 onClick={() => setActionType("resume")}
                 className={`py-2 px-2 text-xs font-bold rounded-xl transition text-center ${
-                  actionType === "resume"
-                    ? "bg-emerald-600 text-white shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
+                  currentStatus === "studying"
+                    ? "opacity-45 cursor-not-allowed text-slate-400"
+                    : actionType === "resume"
+                      ? "bg-emerald-600 text-white shadow-xs cursor-pointer"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 cursor-pointer"
                 }`}
               >
-                Học Tiếp
+                Học Tiếp{currentStatus === "studying" ? " (Hiện tại)" : ""}
               </button>
             </div>
           </div>

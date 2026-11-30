@@ -515,32 +515,8 @@ export async function handleMakeupsPost(req: Request) {
         });
         if (clsRes.rows.length > 0) {
           const cRow = clsRes.rows[0];
-          let classMax = Number(cRow.max_students || 15);
+          const classMax = Number(cRow.max_students || 15);
           const dayName = getDayNameVi(makeup_date);
-
-          // Nếu lớp có phân công ca giáo viên, kiểm tra xem ca nào bao trùm khung giờ bù này
-          try {
-            if (cRow.teacher_assignments_json) {
-              const assignments = JSON.parse(String(cRow.teacher_assignments_json));
-              const activeShift = assignments.find((a: DbRow) => {
-                if (a.day && a.day !== "Tất cả các ngày" && !a.day.includes(dayName)) return false;
-                const aStart = a.start_time || "17:00";
-                const aEnd = a.end_time || "20:00";
-                return isTimeOverlap(sStart, sEnd, aStart, aEnd);
-              });
-              if (activeShift && activeShift.teacher_id) {
-                const tcRes = await db.execute({
-                  sql: "SELECT max_students FROM teachers WHERE id = ?",
-                  args: [String(activeShift.teacher_id)],
-                });
-                if (tcRes.rows.length > 0 && tcRes.rows[0].max_students) {
-                  classMax = Number(tcRes.rows[0].max_students);
-                }
-              }
-            }
-          } catch (err) {
-            log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (route)", { error: err });
-          }
 
           // Đếm học sinh chính khóa của lớp học vào ngày này có học giao thoa khung giờ bù
           const studentsInClassRes = await db.execute({

@@ -49,6 +49,9 @@
 6. **Phòng chống SQLi, XSS & Lộ log:**
    - 100% truy vấn DB dùng parameterized `args: [...]`, tuyệt đối không nối chuỗi SQL.
    - Không dùng `dangerouslySetInnerHTML` với input người dùng; [logger.ts](../src/lib/logger.ts) tự redact các trường `password`, `token`, `secret`, `api_key`, `authorization`, `cookie`.
+7. **Bảo mật Trợ lý AI & Zalo Admin (25 Tools + Xác nhận 2 bước):**
+   - Toàn bộ 25 tools trong `AI_ADMIN_TOOLS` bắt buộc khớp 1-1 với `AI_TOOL_PERMISSION_MAP` (kiểm tra tự động bởi Guardrail #10) và tự lọc dữ liệu theo `school_id` + quyền nhân sự (`hasPerm`).
+   - Mọi thao tác xóa hoặc thay đổi tài khoản/phân quyền/cài đặt nhạy cảm đi qua bộ bảo vệ 2 bước ([aiConfirmGuard.ts](../src/lib/aiConfirmGuard.ts)), yêu cầu Admin xác nhận rõ `OK`/`Hủy` một lần; SePay API Key luôn được che (`maskSepayApiKey`) khi hiển thị lại.
 
 ---
 
@@ -59,3 +62,4 @@
 | 2026-11-16 | Cô lập domain đa cơ sở, phân quyền RBAC dữ liệu tài chính & hủy phiên tức thì theo `pwdHash` | Đạt |
 | 2026-11-20 | Triển khai Localhost Guard (`src/proxy.ts`), auth guard 14 route công khai, `resolveSchoolScopeForAdmin`, ký HMAC token | Đạt |
 | 2026-11-28 | Băm mật khẩu `scrypt`, đồng bộ HMAC Bearer trên Parent/Teacher/System portals, tách `src/lib/localhostGuard.ts` & thêm bộ unit test `tests/unit/security.test.js` (23/23 PASS) | Đạt |
+| 2026-11-30 | Mở rộng parity RBAC lên 25 AI tools (`AI_TOOL_PERMISSION_MAP`), xác nhận 2 bước `aiConfirmGuard.ts`, bảo vệ tách bạch SĐT vs Zalo Chat ID & che API Key SePay | Đạt |

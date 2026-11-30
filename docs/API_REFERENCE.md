@@ -45,7 +45,7 @@
 | `/api/students/bulk-action` | `POST` | `students.delete` / `students.status` | Xử lý hàng loạt nhiều học viên |
 | `/api/status-logs` | `GET` | Admin | Lịch sử biến động trạng thái theo tháng |
 | `/api/classes` | `GET`, `POST`, `DELETE` | Admin | Danh mục lớp học, phòng học, sĩ số tối đa & lịch đứng lớp |
-| `/api/classes/occupancy` | `GET` | Auth / Parent Bearer / Admin | Sĩ số thực tế theo khung giờ/lớp (`is_crowded >= 80%`, `is_full 100%`) |
+| `/api/classes/occupancy` | `GET` | Auth / Parent Bearer / Admin | Sĩ số thực tế lấy `classes.max_students` làm chuẩn SSOT + `crowded_threshold_percent` (`is_crowded`, `is_full`) |
 | `/api/makeups` | `GET`, `POST` | Admin hoặc Parent Bearer | Báo nghỉ, tự đăng ký bù (Parent); hoàn thành/đặt lại/xóa lịch bù (Admin) |
 
 ### 2.3. Tài chính, Đối soát & Cấu hình cơ sở
@@ -70,9 +70,9 @@
 | `/api/parent` | `POST` | Public (`login` theo SĐT) / `parent_token` Bearer | Đăng nhập phụ huynh, đổi chat ID, logout (chặn `confirm_payment` → `403`) |
 | `/api/feedbacks/parent` | `GET`, `POST`, `PATCH` | Parent Bearer (`POST`) / Admin (`GET`, `PATCH`) | Phụ huynh gửi đánh giá/góp ý & Admin phản hồi |
 | `/api/feedbacks/system` | `GET`, `POST`, `PATCH` | Admin (`POST`, `GET` theo trường) / Super Admin | Kênh gửi góp ý phát triển & xử lý quy trình phản hồi |
-| `/api/ai/chat` | `POST` | Admin hoặc Teacher Bearer | Trợ lý AI vận hành, gợi ý nhận xét buổi học |
-| `/api/zalo-bot` | `POST` | Admin (`tuition.remind` / `settings.manage`) | Test bot (`getMe`), `getUpdates` lấy `chat_id`, gửi tin nhắn học phí |
-| `/api/zalo-bot/webhook` | `GET`, `POST` | Zalo Bot Secret Token | Webhook tiếp nhận tin nhắn & lệnh Trợ lý AI từ Zalo Bot |
+| `/api/ai/chat` | `POST` | Admin hoặc Teacher Bearer | Trợ lý AI vận hành (25 tools theo RBAC, slash commands, xác nhận 2 bước, `action: "reset"`, cờ `mutated` tự làm mới UI) và gợi ý nhận xét buổi học |
+| `/api/zalo-bot` | `POST` | Admin (theo action — xem bảng Mục 3.1) | Test bot, quản lý Webhook (`set`/`delete`/`getWebhookInfo`), polling `getUpdates`, điều khiển Trợ lý Zalo Local, gửi tin nhắn |
+| `/api/zalo-bot/webhook` | `GET`, `POST` | Zalo Bot `X-Bot-Api-Secret-Token` | Webhook tiếp nhận tin nhắn & chạy Trợ lý Admin (lệnh `/menu`, fast-path Chat ID, xác nhận 2 bước + AI 25 tools) |
 
 ### 2.5. Quản trị Hệ thống Toàn cục (Chỉ nội bộ `Localhost Guard`)
 
@@ -86,10 +86,22 @@
 
 ---
 
-## 3. Ví dụ Payload Tiêu biểu
+## 3. Ví dụ Payload & Chi tiết Action Zalo Bot
 
 - **Gỡ 1 ca học viên (`PATCH /api/students/[id]`):** `{ "action": "remove_slot", "day": "Thứ 4", "slot_hour": "18:00", "start_time": "18:00", "end_time": "19:00" }`
 - **Doanh thu theo kỳ tùy chỉnh (`GET /api/students?month=2026-11&period_from=2026-11-15&period_to=2026-12-15`):** Trả thêm `period_revenue: { total, paid_students, from, to }` khi tài khoản có `revenue.reports` (trả `null` nếu thiếu quyền).
+
+### 3.1. Ma trận Action & Quyền RBAC của `POST /api/zalo-bot`
+
+| `action` | Quyền tối thiểu | Chức năng & Tác động DB |
+|---|---|---|
+| `test_connection` / `get_me` | `settings.manage` | Gọi `getMe`; tự động lưu `zalo_bot_token` & `zalo_bot_name` của cơ sở |
+| `set_webhook` | `settings.manage` | Dừng Local Poller, chặn URL localhost/HTTP, đăng ký HTTPS Webhook kèm `secret_token` (`md5(token)`) & lưu token |
+| `delete_webhook` / `get_webhook_info` | `settings.manage` | Xóa hoặc kiểm tra Webhook hiện tại để chuyển đổi giữa Localhost (`getUpdates`) và Production |
+| `get_updates` / `get_recent_chats` | `settings.manage` \| `students.create` \| `students.edit` \| `tuition.remind` | Mở kênh polling live (`wait_seconds`, mặc định 25s) hoặc đọc từ `zalo_inbound_messages` nếu Poller 24/7 đang chạy, khử trùng theo `chat_id` |
+| `test_admin_message` | `settings.manage` | Gửi tin test chuông về `admin_chat_id`; tự động lưu `zalo_bot_token` & `zalo_admin_chat_id` khi thành công |
+| `send_message` | `settings.manage` \| `tuition.remind` | Gửi tin nhắn nhắc học phí 1-click tới `chat_id` của phụ huynh (giới hạn 2000 ký tự) |
+| `assistant_poller_status` / `start_assistant_poller` / `stop_assistant_poller` | `settings.manage` | Xem trạng thái, bật/tắt tiến trình lắng nghe Trợ lý Admin 24/7 trên localhost |
 
 ---
 
@@ -99,3 +111,5 @@
 |---|---|---|
 | 2026-11-20 | Chuyển toàn bộ SQL/logic từ 40 `route.ts` vào `src/server/services/` và bổ sung auth guard + RBAC enforcement | Main Agent |
 | 2026-11-28 | Đối chiếu và chuẩn hóa danh sách đủ 40 API routes + exact exported HTTP methods từ `src/app/api/**/route.ts` | Main Agent |
+| 2026-11-29 | Bổ sung bảng 11 action + quyền RBAC chi tiết cho `/api/zalo-bot` và đồng bộ Anti-Drift Parity trong `check-guardrails.js` | Main Agent |
+| 2026-11-30 | Cập nhật mô tả `/api/classes/occupancy` (SSOT `classes.max_students`), `/api/ai/chat` (25 tools, xác nhận 2 bước, `action: "reset"`, `mutated`) & `/api/zalo-bot/webhook` | Main Agent |

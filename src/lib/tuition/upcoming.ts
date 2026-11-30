@@ -91,7 +91,7 @@ export function generateUpcomingStudentSchedule(
       const timeRange =
         slot.timeDetail ||
         (slot.hourSlot ? `${slot.hourSlot.replace("h", "")}:00` : "18:00 - 19:00");
-      const subName = slot.subjectName || student.subject_name || "Piano";
+      const subName = slot.subjectName || student.subject_name || "Lớp học";
       const existingMakeup = makeupsMap.get(iso);
 
       results.push({

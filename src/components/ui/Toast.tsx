@@ -36,29 +36,36 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   return (
     <ToastContext.Provider value={{ showToast }}>
       {children}
-      <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none">
+      <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-5 sm:right-5 sm:max-w-sm sm:w-full z-50 flex flex-col gap-2 pointer-events-none">
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className={`pointer-events-auto flex items-center justify-between p-4 rounded-xl shadow-lg border text-sm font-medium transition-all duration-300 animate-in fade-in slide-in-from-bottom-5 ${
+            role="status"
+            className={`pointer-events-auto flex items-center justify-between gap-3 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium ui-slide-up ${
               toast.type === "success"
-                ? "bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/80 dark:border-emerald-800 dark:text-emerald-200"
+                ? "bg-white border-emerald-200 text-emerald-800 dark:bg-slate-900 dark:border-emerald-800/80 dark:text-emerald-300"
                 : toast.type === "error"
-                  ? "bg-rose-50 border-rose-200 text-rose-800 dark:bg-rose-950/80 dark:border-rose-800 dark:text-rose-200"
-                  : "bg-blue-50 border-blue-200 text-blue-800 dark:bg-blue-950/80 dark:border-blue-800 dark:text-blue-200"
+                  ? "bg-white border-rose-200 text-rose-800 dark:bg-slate-900 dark:border-rose-800/80 dark:text-rose-300"
+                  : "bg-white border-slate-200 text-slate-800 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-200"
             }`}
           >
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
               {toast.type === "success" && (
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               )}
-              {toast.type === "error" && <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />}
-              {toast.type === "info" && <Info className="w-5 h-5 text-blue-600 shrink-0" />}
-              <span>{toast.message}</span>
+              {toast.type === "error" && (
+                <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+              )}
+              {toast.type === "info" && (
+                <Info className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              )}
+              <span className="leading-snug">{toast.message}</span>
             </div>
             <button
+              type="button"
               onClick={() => removeToast(toast.id)}
-              className="p-1 hover:bg-black/5 rounded-md transition-colors shrink-0 text-slate-400 hover:text-slate-700"
+              aria-label="Đóng thông báo"
+              className="p-1.5 rounded-lg transition-colors shrink-0 text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>

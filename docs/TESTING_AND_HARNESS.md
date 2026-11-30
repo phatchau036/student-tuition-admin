@@ -1,56 +1,79 @@
 # TESTING_AND_HARNESS.md — Hệ thống Kiểm thử & Automated Quality Harness
 
 > **Dành cho:** `test-writer`, `qa-walkthrough`, `code-reviewer`, toàn bộ lập trình viên.  
-> Tài liệu mô tả toàn bộ hàng rào kiểm soát tự động (Quality Harness) giúp phát hiện lỗi sớm trước khi vào production.
+> Tài liệu mô tả toàn bộ **6 lớp hàng rào kiểm soát tự động (Quality Harness)** và **13 bất biến kiến trúc** giúp codebase phình to mà không bị rối, không trượt chuẩn và không rò rỉ dữ liệu.
 
 ---
 
-## 1. Bản đồ Automated Harness (5 Lớp Chắn)
+## 1. Bản đồ Automated Harness (6 Lớp Chắn Tự Động)
 
-| Lớp | Công cụ / Vị trí | Lệnh thực thi | Những gì được chặn tự động |
+| Lớp | Công cụ / Vị trí | Thời điểm chạy | Những gì được chặn tự động |
 |---|---|---|---|
-| **1. Pre-commit** | `.husky/pre-commit` + `.lintstagedrc.json` | Chạy tự động khi `git commit` | ESLint `--fix` & Prettier trên file staged |
-| **2. Format & Types** | Prettier + TypeScript (`strict: true`) | `npm run format:check` · `npm run typecheck` | Sai định dạng code, lỗi kiểu dữ liệu TS |
-| **3. Static Lint** | [eslint.config.mjs](../eslint.config.mjs) | `npm run lint` | `no-console`, `no-debugger`, `no-alert`, unused imports/vars, React 19 hooks rules |
-| **4. Invariant Guardrails** | [scripts/check-guardrails.js](../scripts/check-guardrails.js) | `npm run check:guardrails` | 7 invariants (Zero-Residue, Thin API Wrapper `<= 60` dòng, Backoffice Isolation, Doc Links, `.env.example`/`.gitignore`, Test Placement, File Size) |
-| **5. Unit Tests & Build** | Node Test Runner (`node --test`) + Turbopack | `npm test` · `npm run build` | Toàn bộ logic cốt lõi (`23/23` test) & build 47 routes Next.js |
+| **1. Pre-commit** | [.husky/pre-commit](../.husky/pre-commit) + [.lintstagedrc.json](../.lintstagedrc.json) | Tự động khi `git commit` | ESLint `--fix`, Prettier trên file staged + chạy đủ 13 Guardrails (`< 0.5s`) |
+| **2. Format & Types** | Prettier + TypeScript (`strict: true`) | `npm run format:check` · `npm run typecheck` | Sai chuẩn định dạng code, lỗi kiểu dữ liệu, thiếu trường / null-safety |
+| **3. Static Lint** | [eslint.config.mjs](../eslint.config.mjs) | `npm run lint` | `no-console`, `no-debugger`, `no-alert`, `no-empty`, unused imports/vars, React 19 hooks rules |
+| **4. 13 Guardrails** | [scripts/check-guardrails.js](../scripts/check-guardrails.js) | `npm run check:guardrails` | 13 bất biến kiến trúc (xem Bảng Mục 2 bên dưới) |
+| **5. Unit Tests** | Node Test Runner (`node --test tests/`) | `npm test` | Toàn bộ **70/70** test cases (10 files) cho nghiệp vụ, bảo mật, AI/Zalo & harness invariants |
+| **6. Build & CI Gate** | Next.js 16 Turbopack + [ci.yml](../.github/workflows/ci.yml) | `npm run build` · Push/PR `main` | Biên dịch đủ 47 routes trên Node 24 LTS trước khi merge |
 
-> **Hai lệnh tổng hợp tiện lợi:**
+> **Hai lệnh tổng hợp chuẩn:**
 > - `npm run check`: chạy `format:check` + `typecheck` + `lint` + `check:guardrails` + `test`.
-> - `npm run verify`: chạy toàn bộ `npm run check` + `npm run build`.
-
-GitHub Actions CI ([.github/workflows/ci.yml](../.github/workflows/ci.yml)) tự động chạy đủ các bước trên ở **Node 24** cho mọi push/PR vào `main`.
+> - `npm run verify`: chạy toàn bộ `npm run check` + `npm run build` (**Bắt buộc PASS 100%** trước khi hoàn tất task/PR).
 
 ---
 
-## 2. Unit Tests (`tests/unit/`)
+## 2. Chi tiết 13 Bất biến trong `check-guardrails.js` & Cách sửa khi bị chặn
 
-- Dự án dùng **Node.js built-in test runner (`node:test`)**, không phụ thuộc Jest/Vitest. Yêu cầu **Node `>= 22.18.0`** để sử dụng native `.ts` type-stripping trực tiếp.
-- Với các module trong `src/lib/` có dùng alias `@/`, test đăng ký `module.registerHooks(...)` ánh xạ `@/` → `src/*.ts` (xem mẫu trong [tests/unit/security.test.js](../tests/unit/security.test.js)).
-
-### Bộ Unit Test hiện có (23 test cases)
-1. **[hour-wallet.test.js](../tests/unit/hour-wallet.test.js) (10 tests):** Kiểm thử `calcCycleGrant` — tháng 30/31/28 ngày, thứ 2-4-6 / 3-5-7 / 2-4, nhập học giữa tháng, trừ ngày nghỉ lễ và nhân thời lượng buổi.
-2. **[security.test.js](../tests/unit/security.test.js) (13 tests):**
-   - `passwordHash.ts`: `hashPassword` (`scrypt$` + salt ngẫu nhiên) và `verifyPassword` (hash mới + fallback legacy constant-time).
-   - `sessionToken.ts`: Ký & phát hiện giả mạo token cho School Admin, Teacher, Parent (TTL 7 ngày), Super Admin, kiểm tra `SESSION_STRICT=on`.
-   - `localhostGuard.ts`: Chuẩn hóa IPv4-mapped IPv6 (`::ffff:127.0.0.1`), chống giả mạo `Host: localhost` khi có `X-Forwarded-For`, kiểm tra `HETHONG_ALLOWED_IPS` & `HETHONG_GUARD=off`.
-   - `tuition/dates.ts`: `countCoveredMonths()` và `proRatePaymentAmount()` qua biên năm & giá trị âm/0.
+| # | Tên Bất biến | Cơ chế chặn | Gặp lỗi ➔ Cách sửa chuẩn |
+|---|---|---|---|
+| **1** | **Zero-Residue & Hygiene** | Cấm `console.*` (trừ `logger.ts`), `debugger`, `alert/confirm/prompt`, class Tailwind `*-850`, SĐT mẫu `0909123456`, file test trong `src/`, script sót trong `scripts/dev/` | Dùng `createLogger()`, `useToast()`, inline confirm UI; dời test về `tests/unit/`, xóa `scripts/dev/*` |
+| **2** | **File-Size Ratchet** | **File mới `<= 650` dòng** (cảnh báo `> 500`); 24 file lớn cũ bị đóng trần trong `LEGACY_LINE_CEILINGS` | Tách logic/tab/sub-modal/query sang module con thay vì nhét thêm vào file đang lớn |
+| **3** | **Thin API Wrapper** | Mọi `src/app/api/**/route.ts` phải `<= 60` dòng, không import `@/server/db`/`@/lib/db`, bắt buộc gọi `@/server/services/` | Chuyển SQL, validate & logic sang `src/server/services/<name>.service.ts` |
+| **4** | **API Docs Parity** | Mọi `route.ts` mới phải có mục `` `/api/...` `` trong [API_REFERENCE.md](./API_REFERENCE.md) | Bổ sung 1 dòng mô tả route, HTTP methods & quyền RBAC vào `docs/API_REFERENCE.md` |
+| **5** | **Client/Server Boundary** | File UI (`"use client"`, `src/features/`, `src/components/`) cấm import `@/server/*`, `@/lib/db`, `@/lib/zaloBot`, `@/lib/zaloBotSecret`, `@/lib/aiBrain`, `@/lib/aiTools*`, `wallet`, `authHelper`, `crypto`/`fs`/`@libsql/client` | Tách hàm thuần (pure helper) không dùng DB/Node sang `src/lib/*Payload.ts` hoặc `src/types/` |
+| **6** | **Pure Layer Boundary** | `src/types/*.ts` chỉ import relative `./`; `src/components/ui/*` cấm import `@/features/` hoặc `@/server/` | Giữ `types` hoàn toàn thuần và `components/ui` độc lập nghiệp vụ |
+| **7** | **Feature Portal Isolation** | Domain trong `src/features/<A>/` không được import chéo sang portal `system`, `dashboard`, `parent`, `teacher` | Đưa component/type dùng chung sang `src/components/ui/` hoặc `src/lib/` thuần client |
+| **8** | **Backoffice Isolation** | 14 thư mục/file public portal cấm nhắc đường dẫn nội bộ | Tuyệt đối không đặt link/text quản trị hậu đài vào portal cơ sở, GV, PH hay lệnh Zalo |
+| **9** | **Zalo Bot URL SSOT** | Cấm hardcode URL `bot-api.zapps.me` / `bot-api.zaloplatforms.com` ngoài [zaloBotPayload.ts](../src/lib/zaloBotPayload.ts) | Gọi `buildZaloBotApiUrl(token, method)` hoặc `sendZaloBotTextMessage()` |
+| **10** | **AI Tools ↔ RBAC Parity** | Mọi tool trong `AI_ADMIN_TOOLS` ([aiTools.ts](../src/lib/aiTools.ts)) phải khớp 1-1 với khóa quyền trong `AI_TOOL_PERMISSION_MAP` | Thêm cặp key quyền tương ứng vào `AI_TOOL_PERMISSION_MAP` ngay khi thêm tool mới |
+| **11** | **Doc Links & Index Parity** | Kiểm tra link Markdown tương đối không gãy và mọi file `docs/*.md` phải được liệt kê trong [INDEX.md](./INDEX.md) | Giữ tối đa 13 canonical docs hoặc ghi danh sách đầy đủ trong `docs/INDEX.md` |
+| **12** | **Env & Git Safety Parity** | [`.env.example`](../.env.example) phải khai báo đủ khóa bảo mật; [`.gitignore`](../.gitignore) phải chặn `data/*.db` & `.env` | Cập nhật `.env.example` khi thêm biến môi trường mới |
+| **13** | **Git Index Leak Guard** | Quét `git ls-files` chặn commit nhầm `data/*.db*`, `.env*`, `scripts/dev/*` | Nếu lỡ `git add` nhầm, chạy `git rm --cached <file>` |
 
 ---
 
-## 3. 5 Kịch bản QA Kiểm toán Chức năng (Critical QA Suites)
+## 3. Unit Tests (`tests/unit/` — 70 Test Cases trên 10 Files)
+
+Dự án dùng **Node.js built-in test runner (`node:test`)**, không phụ thuộc Jest/Vitest (yêu cầu **Node `>= 22.18.0`** dùng native `.ts` type-stripping).
+
+1. **[ai-assistant-core.test.js](../tests/unit/ai-assistant-core.test.js) (3 tests):** `getVietnamDateContext` (múi giờ `Asia/Ho_Chi_Minh`), `parseAiToolArguments` (JSON chuỗi/code fence/dấu phẩy thừa), `buildAiSystemPrompt` (đúng tên cơ sở, đủ 25 tools, tôn trọng RBAC & cô lập nội bộ).
+2. **[ai-catalog-match.test.js](../tests/unit/ai-catalog-match.test.js) (4 tests):** `normalizeVietnameseText`, `stripVietnameseDiacritics`, `matchCatalogItem` (NFC/NFD/không dấu, ranh giới từ/số — chặn gán nhầm `Vỡ lòng` thành `Grade 1` hoặc `Grade 1` thành `Grade 10`).
+3. **[ai-confirm-guard.test.js](../tests/unit/ai-confirm-guard.test.js) (4 tests):** `classifyConfirmationReply` (`OK`/`Hủy`/lạc đề), vòng đời lưu/tiêu thụ 1 lần `savePendingConfirmation` và `formatConfirmationPrompt`.
+4. **[ai-sepay-settings.test.js](../tests/unit/ai-sepay-settings.test.js) (6 tests):** Chuẩn hóa ngân hàng VietQR, số tài khoản, tiền tố, ẩn API Key (`maskSepayApiKey`), chế độ đối soát `auto`/`manual` & cú pháp `/setsepay`.
+5. **[ai-student-schedule.test.js](../tests/unit/ai-student-schedule.test.js) (3 tests):** `normalizeVietnameseDays`, `normalizeVietnameseTimeRange`, `buildAiStudentSchedule`.
+6. **[ai-zalo-chat-id.test.js](../tests/unit/ai-zalo-chat-id.test.js) (10 tests):** `parseZaloChatIdInput`, `parseSetChatIdSlashArgs`, `isLikelyZaloChatId`, `validatePhoneInput`, `resolvePhoneAndZaloChatIdArgs` (chặn lưu nhầm Chat ID vào SĐT), `extractNaturalSetZaloChatIdIntent`.
+7. **[harness-invariants.test.js](../tests/unit/harness-invariants.test.js) (5 tests):** Khớp 1-1 `AI_ADMIN_TOOLS` ↔ `AI_TOOL_PERMISSION_MAP`, độ thuần client `zaloBotPayload.ts`, 40 Thin API wrappers, đồng bộ 13 docs + `package.json` + CI, cột `NOT NULL` bảng `students`.
+8. **[hour-wallet.test.js](../tests/unit/hour-wallet.test.js) (10 tests):** Kiểm thử `calcCycleGrant` — tháng 30/31/28 ngày, lịch 2-4-6 / 3-5-7 / 2-4, nhập học giữa tháng, trừ ngày nghỉ lễ và nhân thời lượng buổi.
+9. **[security.test.js](../tests/unit/security.test.js) (13 tests):** `passwordHash.ts` (`scrypt$` + fallback constant-time), `sessionToken.ts` (HMAC đa cổng + `SESSION_STRICT=on`), `localhostGuard.ts` (IP spoof + whitelist), `tuition/dates.ts` (`countCoveredMonths`, `proRatePaymentAmount`).
+10. **[zalo-bot.test.js](../tests/unit/zalo-bot.test.js) (12 tests):** `extractZaloInboundMessages` (object đơn/lồng/mảng của `getUpdates`, Webhook `body.message`/`sender`, ảnh/sticker, chuẩn hóa ms), `dedupeRecentZaloChats`, `isLocalhostUrl`, `buildZaloBotApiUrl`, `truncateZaloText`, `computeZaloWebhookSecret`, nhận diện lỗi `408`/`409`, `formatReplyForZalo`, `splitZaloMessageChunks`, `parseZaloAdminSlashCommand`.
+
+---
+
+## 4. 5 Kịch bản QA Kiểm toán Chức năng (Critical QA Suites)
 
 1. **Học phí, Gói Chu kỳ & Ví Giờ Học:** Kiểm tra công thức chuẩn + phụ thu level + chiết khấu + ghi đè tháng; đối soát chu kỳ gói; cấp giờ & trừ phút điểm danh.
-2. **Sĩ số & Học Bù thời gian thực:** `isTimeOverlap`; cảnh báo lớp đông $\ge 80\%$; khóa cứng đăng ký khi đạt $100\%$.
+2. **Sĩ số & Học Bù thời gian thực:** `isTimeOverlap` lấy `classes.max_students` làm chuẩn SSOT; cảnh báo lớp đông $\ge 80\%$; khóa cứng đăng ký khi đạt $100\%$.
 3. **Cô lập Đa cơ sở & RBAC:** Nhân viên thiếu `tuition.view` / `revenue.reports` không thấy số liệu tài chính trên API lẫn AI Chat; tài khoản cơ sở B bị chặn đăng nhập trên domain cơ sở A và không đổi được sang `school_id` ngoài tổ chức.
 4. **Localhost Guard & IP Whitelist:** Mạng ngoài vào `/he-thong` hoặc `/api/system/*` nhận `404`; cơ sở bật `ip_restriction_enabled` chặn IP lạ bằng `403`.
-5. **SePay, Zalo Bot & Smart Excel:** SePay chỉ nhận giao dịch hợp lệ API Key; Zalo `getUpdates` an toàn với timeout 408; Excel parser chuẩn hóa khung giờ 24h & nhập không trùng.
+5. **SePay, Zalo Bot, Trợ lý Admin AI/Zalo & Smart Excel:** SePay chỉ nhận giao dịch hợp lệ API Key; Zalo `getUpdates` (25s live listener & Poller 24/7 hàng đợi theo `chatId`) hoạt động trên localhost không cần Webhook, Webhook HTTPS kiểm tra `secret_token`; bộ lệnh `/menu`, fast-path Zalo Chat ID (chặn gán nhầm vào SĐT), xác nhận 2 bước, Web Chat tự làm mới UI & **25 AI tools** chạy chính xác trong phạm vi cơ sở; Excel parser chuẩn hóa khung giờ 24h.
 
 ---
 
-## 4. Nhật ký Kiểm thử
+## 5. Nhật ký Kiểm thử
 
 | Ngày | Nội dung | Kết quả | Người thực hiện |
 |---|---|---|---|
 | 2026-11-28 | Bổ sung `tests/unit/security.test.js` (13 tests) nâng tổng lên 23/23 PASS | Đạt (23/23 PASS) | `test-writer` / Main Agent |
 | 2026-11-28 | Thiết lập Automated Guardrails Harness (`check-guardrails.js`, `no-alert`, `npm run verify`, CI Node 24) | Đạt (100% PASS) | `qa-walkthrough` / Main Agent |
+| 2026-11-29 | Nâng cấp Harness từ 7 lên **13 invariants** + File-Size Ratchet + Pre-commit guardrails + thêm `zalo-bot.test.js` (12) & `harness-invariants.test.js` (4) | Đạt (39/39 PASS) | Main Agent |
+| 2026-11-30 | Mở rộng bộ test AI/Zalo (`ai-assistant-core`, `ai-catalog-match`, `ai-confirm-guard`, `ai-sepay-settings`, `ai-student-schedule`, `ai-zalo-chat-id`, `harness-invariants`) lên 10 file & rút 4 monolith khỏi `LEGACY_LINE_CEILINGS` (còn 24) | Đạt (70/70 PASS) | Main Agent |

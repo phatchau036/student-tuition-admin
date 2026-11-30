@@ -22,6 +22,8 @@ import {
   BookOpen,
   Star,
   Lock,
+  Edit2,
+  Receipt,
 } from "lucide-react";
 
 interface StudentDetailModalProps {
@@ -31,7 +33,9 @@ interface StudentDetailModalProps {
   selectedMonth: string;
   onOpenStatusChange: (student: Student) => void;
   onOpenZaloReminder: (student: Student) => void;
-  onReconciliationToggle: (student: Student) => void;
+  onOpenQuickAudit?: (student: Student) => void;
+  onOpenMonthlyOverride?: (student: Student) => void;
+  onOpenEdit?: (student: Student) => void;
   onOpenWallet?: (student: Student) => void;
   hasPerm?: (permKey: string) => boolean;
 }
@@ -43,14 +47,19 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
   selectedMonth,
   onOpenStatusChange,
   onOpenZaloReminder,
-  onReconciliationToggle,
+  onOpenQuickAudit,
+  onOpenMonthlyOverride,
+  onOpenEdit,
   onOpenWallet,
   hasPerm,
 }) => {
   const canViewTuition = !hasPerm || hasPerm("tuition.view");
   const canAuditTuition = !hasPerm || hasPerm("tuition.audit");
-  const canRemindTuition = !hasPerm || hasPerm("tuition.remind") || hasPerm("tuition.view");
+  const canOverrideTuition = !hasPerm || hasPerm("tuition.override");
+  const canRemindTuition = !hasPerm || hasPerm("tuition.remind");
   const canChangeStatus = !hasPerm || hasPerm("students.status");
+  const canEditStudent = !hasPerm || hasPerm("students.edit");
+  const canManageMakeups = !hasPerm || hasPerm("makeups.manage");
 
   /** Headers xác thực cho các API nội bộ (status-logs yêu cầu students.view). */
   const getAuthHeaders = (): Record<string, string> => {
@@ -64,10 +73,8 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
   const [statusLogs, setStatusLogs] = useState<StudentStatusLog[]>([]);
   const [studentLessons, setStudentLessons] = useState<LessonRecord[]>([]);
   const [isLoadingLogs, setIsLoadingLogs] = useState(false);
-  const [_isLoadingLessons, setIsLoadingLessons] = useState(false);
-  const [activeTab, setActiveTab] = useState<"info" | "status_history" | "schedule" | "diary">(
-    "info"
-  );
+  const [isLoadingLessons, setIsLoadingLessons] = useState(false);
+  const [activeTab, setActiveTab] = useState<"info" | "status_history" | "diary">("info");
 
   useEffect(() => {
     if (isOpen && student) {
@@ -117,66 +124,88 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
 
   const status = student.status || "studying";
   const isPaid = student.payment_status === "paid";
-  const _zaloPhone = student.phone ? student.phone.replace(/\D/g, "") : "";
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto font-sans">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-3xl w-full max-w-2xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto font-sans"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl w-full max-w-2xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden ui-scale-in">
         {/* Header */}
-        <div className="px-6 py-4.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-950/40">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-indigo-600 to-indigo-500 text-white flex items-center justify-center font-black text-lg shadow-md shadow-indigo-600/25 shrink-0">
+        <div className="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-950/40">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold text-base shrink-0">
               {student.name ? student.name.trim().charAt(0).toUpperCase() : "H"}
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-tight">
+                <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight truncate">
                   {student.name}
                 </h3>
                 {status === "studying" ? (
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200">
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                     Đang học
                   </span>
                 ) : status === "reserved" ? (
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-200">
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                     Bảo lưu
                   </span>
                 ) : (
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300 border border-rose-200">
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
                     Nghỉ học
                   </span>
                 )}
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-2">
-                <span>SĐT: {student.phone}</span>
+                <span>SĐT: {student.phone || "Chưa cập nhật"}</span>
                 <span>•</span>
-                <span>Level: {student.level_name || "Chưa phân loại"}</span>
+                <span>{student.level_name || "Chưa phân loại"}</span>
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {canEditStudent && onOpenEdit && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenEdit(student);
+                }}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Edit2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Chỉnh sửa</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20 px-6 py-2 gap-2 text-xs font-bold">
+        <div className="flex border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20 px-6 py-2 gap-2 text-xs font-bold overflow-x-auto scrollbar-none">
           <button
+            type="button"
             onClick={() => setActiveTab("info")}
-            className={`px-3 py-1.5 rounded-xl transition ${
+            className={`px-3 py-1.5 rounded-xl transition shrink-0 cursor-pointer ${
               activeTab === "info"
                 ? "bg-indigo-600 text-white shadow-2xs"
                 : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
             }`}
           >
-            Thông Tin & Học Phí
+            Thông Tin, Học Phí &amp; Lịch
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab("status_history")}
-            className={`px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
               activeTab === "status_history"
                 ? "bg-indigo-600 text-white shadow-2xs"
                 : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -186,18 +215,9 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
             <span>Lịch Sử Nghỉ / Bảo Lưu ({statusLogs.length})</span>
           </button>
           <button
-            onClick={() => setActiveTab("schedule")}
-            className={`px-3 py-1.5 rounded-xl transition ${
-              activeTab === "schedule"
-                ? "bg-indigo-600 text-white shadow-2xs"
-                : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-            }`}
-          >
-            Lịch Học Chi Tiết
-          </button>
-          <button
+            type="button"
             onClick={() => setActiveTab("diary")}
-            className={`px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
               activeTab === "diary"
                 ? "bg-indigo-600 text-white shadow-2xs"
                 : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -212,91 +232,33 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
         <div className="p-6 overflow-y-auto flex-1 space-y-5">
           {activeTab === "info" && (
             <div className="space-y-4">
-              {/* Status Alert Banner */}
               {status === "reserved" && (
-                <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 flex items-start justify-between gap-3 text-xs">
-                  <div className="space-y-1">
-                    <span className="font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
-                      <PauseCircle className="w-4 h-4 text-amber-600" />
-                      Học sinh đang trong thời gian BẢO LƯU
-                    </span>
-                    <p className="text-slate-600 dark:text-slate-400">
-                      Ngày bắt đầu bảo lưu:{" "}
-                      <strong>{student.status_date || "Chưa ghi nhận"}</strong>
+                <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs space-y-1">
+                  <span className="font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                    <PauseCircle className="w-4 h-4 text-amber-600" />
+                    Học sinh đang BẢO LƯU từ {student.status_date || "chưa ghi nhận"}
+                  </span>
+                  <p className="text-amber-900 dark:text-amber-200 font-semibold">
+                    Dự kiến học lại: {student.expected_return_date || "Chưa xác định"}
+                  </p>
+                  {student.status_note && (
+                    <p className="text-slate-600 dark:text-slate-400 italic">
+                      &ldquo;{student.status_note}&rdquo;
                     </p>
-                    <p className="text-amber-900 dark:text-amber-200 font-extrabold">
-                      Dự kiến học lại vào: {student.expected_return_date || "Chưa xác định"}
-                    </p>
-                    {student.status_note && (
-                      <p className="text-slate-500 italic mt-0.5">
-                        &ldquo;{student.status_note}&rdquo;
-                      </p>
-                    )}
-                  </div>
-                  {canChangeStatus && (
-                    <button
-                      onClick={() => {
-                        onClose();
-                        onOpenStatusChange(student);
-                      }}
-                      className="px-3 py-1.5 text-xs font-bold rounded-xl bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/30 shrink-0 transition"
-                    >
-                      Đổi trạng thái
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Banner khi học sinh Đang học: Cho phép chuyển nhanh sang bảo lưu */}
-              {status === "studying" && (
-                <div className="p-3.5 rounded-2xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-900/40 flex items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-2">
-                    <PauseCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span className="text-slate-700 dark:text-slate-300">
-                      Học sinh muốn tạm dừng một thời gian?
-                    </span>
-                  </div>
-                  {canChangeStatus && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenStatusChange(student);
-                      }}
-                      className="px-3 py-1.5 text-xs font-bold rounded-xl bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25 border border-amber-300 dark:border-amber-500/30 shrink-0 transition"
-                    >
-                      Chuyển vào bảo lưu
-                    </button>
                   )}
                 </div>
               )}
 
               {status === "dropped" && (
-                <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 flex items-start justify-between gap-3 text-xs">
-                  <div className="space-y-1">
-                    <span className="font-bold text-rose-800 dark:text-rose-300 flex items-center gap-1.5">
-                      <UserX className="w-4 h-4 text-rose-600" />
-                      Học sinh đã NGHỈ HỌC
-                    </span>
-                    <p className="text-slate-600 dark:text-slate-400">
-                      Ngày nghỉ học: <strong>{student.status_date || "Chưa ghi nhận"}</strong>
+                <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-xs space-y-1">
+                  <span className="font-bold text-rose-800 dark:text-rose-300 flex items-center gap-1.5">
+                    <UserX className="w-4 h-4 text-rose-600" />
+                    Học sinh đã NGHỈ HỌC từ {student.status_date || "chưa ghi nhận"}
+                  </span>
+                  {student.status_note && (
+                    <p className="text-slate-600 dark:text-slate-400 italic">
+                      &ldquo;{student.status_note}&rdquo;
                     </p>
-                    {student.status_note && (
-                      <p className="text-slate-500 italic mt-0.5">
-                        &ldquo;{student.status_note}&rdquo;
-                      </p>
-                    )}
-                  </div>
-                  {canChangeStatus && (
-                    <button
-                      onClick={() => {
-                        onClose();
-                        onOpenStatusChange(student);
-                      }}
-                      className="px-3 py-1.5 text-xs font-bold rounded-xl bg-emerald-100 text-emerald-700 hover:bg-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25 border border-emerald-300 dark:border-emerald-500/30 shrink-0 transition"
-                    >
-                      Cho học lại tiếp
-                    </button>
                   )}
                 </div>
               )}
@@ -339,30 +301,9 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                         {student.unpaid_months_count} tháng)
                       </span>
                     ) : student.monthly_override ? (
-                      <div className="mt-1 space-y-0.5">
-                        <span className="text-[10px] text-amber-600 font-bold block">
-                          * Đã điều chỉnh riêng tháng này
-                        </span>
-                        {(() => {
-                          try {
-                            const items = JSON.parse(student.monthly_override.items_json || "[]");
-                            if (Array.isArray(items) && items.length > 0) {
-                              return items.map((it: DbRow) => (
-                                <span key={it.id} className="text-[10px] text-slate-500 block">
-                                  • {it.type === "add" ? "+" : "-"}
-                                  {formatVND(it.amount)} ({it.name})
-                                </span>
-                              ));
-                            }
-                          } catch (err) {
-                            log.debug(
-                              "Bỏ qua lỗi không ảnh hưởng luồng chính (StudentDetailModal)",
-                              { error: err }
-                            );
-                          }
-                          return null;
-                        })()}
-                      </div>
+                      <span className="text-[10px] text-amber-600 font-bold block mt-1">
+                        * Đã điều chỉnh riêng tháng này
+                      </span>
                     ) : null}
                   </div>
 
@@ -539,23 +480,37 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                   </div>
                 )}
 
-                {/* Quick actions for billing */}
-                {(canAuditTuition || canRemindTuition) && (
+                {(canAuditTuition || canOverrideTuition || canRemindTuition) && (
                   <div className="pt-2 flex items-center justify-between gap-2 flex-wrap">
-                    {canAuditTuition && (
-                      <button
-                        type="button"
-                        onClick={() => onReconciliationToggle(student)}
-                        className={`px-3.5 py-1.5 text-xs font-bold rounded-xl border transition flex items-center gap-1.5 ${
-                          isPaid
-                            ? "bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300"
-                            : "bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-2xs"
-                        }`}
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>{isPaid ? "Hủy đánh dấu đã đóng" : "Đánh dấu ĐÃ ĐÓNG"}</span>
-                      </button>
-                    )}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {canAuditTuition && onOpenQuickAudit && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenQuickAudit(student);
+                          }}
+                          className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white transition flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Receipt className="w-3.5 h-3.5" />
+                          <span>
+                            {isPaid ? "Xem / Cập nhật thu phí" : "Thu học phí & Xuất biên lai"}
+                          </span>
+                        </button>
+                      )}
+                      {canOverrideTuition && onOpenMonthlyOverride && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenMonthlyOverride(student);
+                          }}
+                          className="px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+                        >
+                          Điều chỉnh tháng này
+                        </button>
+                      )}
+                    </div>
 
                     {canRemindTuition && (
                       <button
@@ -564,13 +519,51 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                           onClose();
                           onOpenZaloReminder(student);
                         }}
-                        className="px-3.5 py-1.5 text-xs font-bold rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100 dark:bg-blue-950/60 dark:text-blue-300 border border-blue-200 dark:border-blue-800 flex items-center gap-1.5 transition"
+                        className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 flex items-center gap-1.5 transition cursor-pointer"
                       >
-                        <MessageSquare className="w-3.5 h-3.5 text-blue-600" />
+                        <MessageSquare className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                         <span>Nhắc học phí Zalo</span>
                       </button>
                     )}
                   </div>
+                )}
+              </div>
+
+              {/* Quỹ Giờ Học Bù nhỏ gọn */}
+              <div className="p-3.5 rounded-2xl bg-linear-to-br from-indigo-600 to-indigo-700 text-white shadow-sm shadow-indigo-600/20 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+                    <Clock className="w-4 h-4 text-indigo-100" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-200">
+                      Quỹ Giờ Học Bù Khả Dụng
+                    </p>
+                    <p className="text-lg font-black leading-tight">
+                      {(() => {
+                        const avail = Number(student.available_minutes ?? 0);
+                        const abs = Math.abs(avail);
+                        const h = Math.floor(abs / 60);
+                        const m = abs % 60;
+                        const label =
+                          avail === 0
+                            ? "0 giờ"
+                            : h > 0
+                              ? `${h}h${m > 0 ? String(m).padStart(2, "0") : ""}`
+                              : `${m} phút`;
+                        return `${avail < 0 ? "-" : ""}${label}`;
+                      })()}
+                    </p>
+                  </div>
+                </div>
+                {canManageMakeups && onOpenWallet && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenWallet(student)}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-md text-white transition cursor-pointer shrink-0 border border-white/20"
+                  >
+                    Báo nghỉ &amp; Học bù →
+                  </button>
                 )}
               </div>
 
@@ -603,15 +596,7 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                   </span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-                  <span className="text-slate-400 font-medium">Chiết khấu / Giảm giá:</span>
-                  <span className="font-bold text-slate-800 dark:text-slate-200">
-                    {student.is_discount_enabled && student.discount_percent > 0
-                      ? `Giảm ${student.discount_percent}% ${student.discount_reason ? `(${student.discount_reason})` : ""}`
-                      : "Không áp dụng"}
-                  </span>
-                </div>
-                <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-                  <span className="text-slate-400 font-medium">Hình thức học:</span>
+                  <span className="text-slate-400 font-medium">Thời lượng hàng tuần:</span>
                   <span className="font-bold text-slate-800 dark:text-slate-200">
                     {student.hours_per_week || 3} tiếng / tuần ({student.sessions_per_week || 3}{" "}
                     buổi)
@@ -642,19 +627,9 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
           {activeTab === "status_history" && (
             <div className="space-y-3">
               <div className="flex items-center justify-between pb-1">
-                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
                   Lịch sử thay đổi trạng thái học tập
                 </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenStatusChange(student);
-                  }}
-                  className="px-3 py-1 text-xs font-bold rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950 dark:text-indigo-300 transition"
-                >
-                  + Chuyển trạng thái mới
-                </button>
               </div>
 
               {isLoadingLogs ? (
@@ -716,65 +691,13 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
             </div>
           )}
 
-          {activeTab === "schedule" && (
-            <div className="space-y-3">
-              {/* Quỹ Giờ Học Bù */}
-              <div className="p-4 rounded-2xl bg-linear-to-br from-indigo-600 to-indigo-700 text-white shadow-md shadow-indigo-600/20 flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-200 flex items-center gap-1.5">
-                    ⏱️ Quỹ Giờ Học Bù Tích Lũy
-                  </p>
-                  <p className="text-2xl font-black mt-0.5">
-                    {(() => {
-                      const avail = Number(student.available_minutes ?? 0);
-                      const abs = Math.abs(avail);
-                      const h = Math.floor(abs / 60);
-                      const m = abs % 60;
-                      const label =
-                        avail === 0
-                          ? "0 giờ"
-                          : h > 0
-                            ? `${h}h${m > 0 ? String(m).padStart(2, "0") : ""}`
-                            : `${m} phút`;
-                      return `${avail < 0 ? "-" : ""}${label}`;
-                    })()}
-                  </p>
-                  <p className="text-[10px] text-indigo-200 mt-0.5">
-                    Quỹ giờ khả dụng (đã trừ các ca đã xếp lịch)
-                  </p>
-                </div>
-                {onOpenWallet && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenWallet(student)}
-                    className="px-3 py-1.5 text-xs font-black rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-md text-white transition cursor-pointer shrink-0 border border-white/20"
-                  >
-                    Báo nghỉ & Học bù →
-                  </button>
-                )}
-              </div>
-
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block">
-                Chi tiết các buổi học trong tuần:
-              </span>
-              <div className="p-4 rounded-2xl bg-slate-50/60 dark:bg-slate-950/40 border border-slate-200/80 dark:border-slate-800 space-y-2 text-xs">
-                <p className="text-slate-700 dark:text-slate-300 font-semibold">
-                  {student.study_time_detail || "Linh hoạt trong ca mở cửa"}
-                </p>
-                <div className="pt-2 border-t border-slate-200/60 dark:border-slate-700/60 text-[11px] text-slate-500">
-                  Khung giờ tham chiếu: <strong>{student.time_slot_name || "Linh hoạt"}</strong>
-                </div>
-              </div>
-            </div>
-          )}
-
           {activeTab === "diary" && (
             <div className="space-y-3">
               <div className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/60 flex items-center justify-between">
                 <div>
                   <h4 className="text-xs sm:text-sm font-black text-indigo-950 dark:text-indigo-200 flex items-center gap-1.5">
                     <BookOpen className="w-4 h-4 text-indigo-600" />
-                    <span>Nhật Ký Buổi Học & Đánh Giá Của Thầy Cô</span>
+                    <span>Nhật Ký Buổi Học &amp; Đánh Giá Của Thầy Cô</span>
                   </h4>
                   <p className="text-[11px] text-indigo-700 dark:text-indigo-300">
                     Ghi nhận từ các buổi điểm danh và nhận xét thực tế trên lớp
@@ -785,7 +708,11 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                 </span>
               </div>
 
-              {studentLessons.length === 0 ? (
+              {isLoadingLessons ? (
+                <div className="py-12 text-center text-xs text-slate-400">
+                  Đang tải nhật ký buổi học...
+                </div>
+              ) : studentLessons.length === 0 ? (
                 <div className="py-10 text-center text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl space-y-1">
                   <BookOpen className="w-8 h-8 mx-auto text-slate-300 dark:text-slate-600" />
                   <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
@@ -887,22 +814,26 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-950/40">
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenStatusChange(student);
-            }}
-            className="px-3.5 py-2 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 transition"
-          >
-            Đổi trạng thái học (Bảo lưu / Nghỉ / Học tiếp)
-          </button>
+        <div className="px-6 py-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-950/40">
+          <div>
+            {canChangeStatus && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenStatusChange(student);
+                }}
+                className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+              >
+                Đổi trạng thái học
+              </button>
+            )}
+          </div>
 
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 rounded-xl hover:bg-slate-200/60 dark:hover:bg-slate-800 transition"
+            className="px-5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 rounded-xl hover:bg-slate-200/60 dark:hover:bg-slate-800 transition cursor-pointer"
           >
             Đóng
           </button>

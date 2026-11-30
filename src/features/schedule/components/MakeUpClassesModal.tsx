@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { Student, MakeUpClass, TimeSlot } from "@/lib/types";
+import { Student, MakeUpClass } from "@/lib/types";
 import { useToast } from "@/components/ui/Toast";
 import { detectShiftTeachers } from "@/lib/shiftDetection";
 import { createLogger } from "@/lib/logger";
@@ -52,6 +52,8 @@ interface ClassOccupancyInfo {
   max_capacity: number;
   student_count: number;
   remaining_slots: number;
+  occupancy_rate?: number;
+  is_crowded?: boolean;
   is_full: boolean;
   shifts: Array<{
     teacher_id: string;
@@ -74,8 +76,8 @@ interface LedgerHistoryItem {
 interface MakeUpClassesModalProps {
   isOpen: boolean;
   onClose: () => void;
+  inlineMode?: boolean;
   students: Student[];
-  timeSlots: TimeSlot[];
   initialStudentId?: string;
   schoolId?: string;
   onRefresh: () => void;
@@ -84,6 +86,7 @@ interface MakeUpClassesModalProps {
 export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
   isOpen,
   onClose,
+  inlineMode = false,
   students,
   initialStudentId,
   schoolId,
@@ -206,7 +209,7 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
   };
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen || inlineMode) {
       if (initialStudentId) {
         // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo/tải dữ liệu một lần khi mount; modal remount bằng `key` mỗi lần mở nên không đồng bộ theo prop.
         setSelectedStudentFilter(initialStudentId);
@@ -215,7 +218,7 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
       loadMakeups();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component, chỉ gọi khi mở modal/mount; thêm vào deps sẽ gây gọi lại vô hạn. Sẽ chuyển sang useCallback ở Giai đoạn 2.
-  }, [isOpen, selectedStudentFilter, initialStudentId, schoolId]);
+  }, [isOpen, inlineMode, selectedStudentFilter, initialStudentId, schoolId]);
 
   // Tự động load lịch sử khi đổi tab hoặc đổi học sinh lọc
   useEffect(() => {
@@ -332,17 +335,24 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
           const firstClassAvail = classesList.find((c) => !c.is_full);
           if (firstClassAvail) {
             setSelectedClassId(firstClassAvail.class_id);
+            if (firstClassAvail.shifts?.[0]?.start_time) {
+              handleUpdateMakeupTimes(firstClassAvail.shifts[0].start_time, makeupMinutes);
+            }
           } else if (classesList.length > 0) {
             setSelectedClassId(classesList[0].class_id);
           } else {
             setSelectedClassId("");
           }
 
-          const firstAvailable = supportedSlots.find((s) => !s.is_full);
-          if (firstAvailable) {
-            setSelectedSlotId(firstAvailable.slot_id);
-            setMakeupStartTime(firstAvailable.start_time);
-            handleUpdateMakeupTimes(firstAvailable.start_time, makeupMinutes);
+          if (classesList.length === 0) {
+            const firstAvailable = supportedSlots.find((s) => !s.is_full);
+            if (firstAvailable) {
+              setSelectedSlotId(firstAvailable.slot_id);
+              setMakeupStartTime(firstAvailable.start_time);
+              handleUpdateMakeupTimes(firstAvailable.start_time, makeupMinutes);
+            } else {
+              setSelectedSlotId("");
+            }
           } else {
             setSelectedSlotId("");
           }
@@ -433,10 +443,18 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
       return;
     }
 
-    const selectedSlot = dayOccupancy.find((s) => s.slot_id === selectedSlotId);
-    if (selectedSlot?.is_full) {
-      showToast("Khung giờ này đã hết suất! Vui lòng chọn khung giờ khác.", "error");
-      return;
+    if (selectedClassId) {
+      const selectedClass = dayClassesOccupancy.find((c) => c.class_id === selectedClassId);
+      if (selectedClass?.is_full) {
+        showToast("Lớp học này đã hết chỗ! Vui lòng chọn lớp khác.", "error");
+        return;
+      }
+    } else {
+      const selectedSlot = dayOccupancy.find((s) => s.slot_id === selectedSlotId);
+      if (selectedSlot?.is_full) {
+        showToast("Khung giờ này đã hết suất! Vui lòng chọn khung giờ khác.", "error");
+        return;
+      }
     }
 
     if (walletData && walletData.available_minutes < makeupMinutes) {
@@ -576,41 +594,62 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
     return students.find((s) => s.id === selectedStudentFilter) || null;
   }, [selectedStudentFilter, students]);
 
-  if (!isOpen) return null;
+  if (!isOpen && !inlineMode) return null;
+
+  const activeMakeupClass =
+    dayClassesOccupancy.find((c) => c.class_id === selectedClassId) || dayClassesOccupancy[0];
+  const makeupTeacherDetection =
+    activeMakeupClass?.shifts && activeMakeupClass.shifts.length > 0
+      ? detectShiftTeachers(makeupStartTime, makeupEndTime, activeMakeupClass.shifts)
+      : null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 md:p-6 overflow-y-auto font-sans animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl w-full max-w-5xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden">
+    <div
+      className={
+        inlineMode
+          ? "w-full font-sans"
+          : "fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 md:p-6 overflow-y-auto font-sans"
+      }
+    >
+      <div
+        className={
+          inlineMode
+            ? "bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl w-full flex flex-col overflow-hidden ui-fade-in"
+            : "bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl w-full max-w-5xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden ui-scale-in"
+        }
+      >
         {/* ================= HEADER MODAL ================= */}
-        <div className="px-6 py-4.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-gradient-to-r from-slate-50 via-indigo-50/30 to-white dark:from-slate-900 dark:via-indigo-950/20 dark:to-slate-900 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500 to-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-500/25 ring-4 ring-indigo-50 dark:ring-indigo-950/50">
-              <CalendarCheck className="w-6 h-6 stroke-[2.2]" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2.5">
-                <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
-                  Quản Lý Báo Nghỉ & Quỹ Giờ Học Bù
-                </h2>
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">
-                  <Clock className="w-3 h-3" /> Quản lý theo giờ/phút
-                </span>
+        {!inlineMode && (
+          <div className="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-900 flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
+                <CalendarCheck className="w-4 h-4" />
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Tích lũy chính xác giờ nghỉ vào quỹ, khấu trừ theo thời lượng buổi bù và kiểm soát
-                sĩ số phòng học
-              </p>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+                    Quản Lý Báo Nghỉ &amp; Quỹ Giờ Học Bù
+                  </h2>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                    <Clock className="w-3 h-3" /> Theo giờ/phút
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Tích lũy chính xác giờ nghỉ vào quỹ, khấu trừ theo thời lượng buổi bù và kiểm soát
+                  sĩ số phòng học
+                </p>
+              </div>
             </div>
-          </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-2 rounded-2xl hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        )}
 
         {/* ================= THANH TỔNG HỢP QUỸ GIỜ & TAB ĐIỀU KHIỂN ================= */}
         <div className="px-6 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 flex flex-wrap items-center justify-between gap-3 shrink-0">
@@ -1222,6 +1261,12 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
                                 onClick={() => {
                                   if (!cls.is_full) {
                                     setSelectedClassId(cls.class_id);
+                                    if (cls.shifts?.[0]?.start_time) {
+                                      handleUpdateMakeupTimes(
+                                        cls.shifts[0].start_time,
+                                        makeupMinutes
+                                      );
+                                    }
                                   }
                                 }}
                                 className={`p-2.5 rounded-2xl border transition cursor-pointer flex flex-col gap-1.5 ${
@@ -1257,6 +1302,11 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
                                     {cls.is_full ? (
                                       <span className="text-rose-600 font-extrabold">
                                         Hết chỗ ({cls.student_count}/{cls.max_capacity})
+                                      </span>
+                                    ) : cls.is_crowded ? (
+                                      <span className="text-amber-600 dark:text-amber-400 font-extrabold">
+                                        Sắp đầy • Còn {cls.remaining_slots} chỗ ({cls.student_count}
+                                        /{cls.max_capacity})
                                       </span>
                                     ) : (
                                       <span className="text-emerald-600 font-extrabold">
@@ -1312,57 +1362,70 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
                       </div>
                     ) : (
                       <div className="space-y-2">
-                        {/* Gợi ý từ ca mở cửa */}
-                        {dayOccupancy.length > 0 && (
-                          <div className="space-y-1 max-h-28 overflow-y-auto pr-1 scrollbar-thin">
-                            {dayOccupancy.map((slot) => {
-                              const isSelected = selectedSlotId === slot.slot_id;
-                              return (
-                                <div
-                                  key={slot.slot_id}
-                                  onClick={() => {
-                                    if (!slot.is_full) {
-                                      setSelectedSlotId(slot.slot_id);
-                                      handleUpdateMakeupTimes(slot.start_time, makeupMinutes);
+                        {/* Chọn nhanh theo ca giáo viên của lớp (nếu đã có lớp) hoặc fallback ca mở cửa */}
+                        {dayClassesOccupancy.length > 0
+                          ? activeMakeupClass?.shifts &&
+                            activeMakeupClass.shifts.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {activeMakeupClass.shifts.map((sh, idx) => (
+                                  <button
+                                    key={idx}
+                                    type="button"
+                                    onClick={() =>
+                                      handleUpdateMakeupTimes(sh.start_time, makeupMinutes)
                                     }
-                                  }}
-                                  className={`p-2 rounded-xl border transition cursor-pointer flex items-center justify-between gap-2 text-xs ${
-                                    slot.is_full
-                                      ? "bg-rose-50/50 dark:bg-rose-950/20 border-rose-200 opacity-60 cursor-not-allowed"
-                                      : isSelected
-                                        ? "bg-indigo-50 dark:bg-indigo-950/40 border-indigo-600 shadow-xs"
-                                        : "bg-white dark:bg-slate-800 border-slate-200 hover:border-slate-300"
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2">
+                                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-400 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition cursor-pointer"
+                                  >
+                                    {sh.teacher_name} ({sh.start_time} - {sh.end_time})
+                                  </button>
+                                ))}
+                              </div>
+                            )
+                          : dayOccupancy.length > 0 && (
+                              <div className="space-y-1 max-h-28 overflow-y-auto pr-1 scrollbar-thin">
+                                {dayOccupancy.map((slot) => {
+                                  const isSelected = selectedSlotId === slot.slot_id;
+                                  return (
                                     <div
-                                      className={`w-3 h-3 rounded-full border flex items-center justify-center ${isSelected ? "border-indigo-600 bg-indigo-600" : "border-slate-300"}`}
+                                      key={slot.slot_id}
+                                      onClick={() => {
+                                        if (!slot.is_full) {
+                                          setSelectedSlotId(slot.slot_id);
+                                          handleUpdateMakeupTimes(slot.start_time, makeupMinutes);
+                                        }
+                                      }}
+                                      className={`p-2 rounded-xl border transition cursor-pointer flex items-center justify-between gap-2 text-xs ${
+                                        slot.is_full
+                                          ? "bg-rose-50/50 dark:bg-rose-950/20 border-rose-200 opacity-60 cursor-not-allowed"
+                                          : isSelected
+                                            ? "bg-indigo-50 dark:bg-indigo-950/40 border-indigo-600 shadow-xs"
+                                            : "bg-white dark:bg-slate-800 border-slate-200 hover:border-slate-300"
+                                      }`}
                                     >
-                                      {isSelected && (
-                                        <div className="w-1 h-1 bg-white rounded-full" />
-                                      )}
+                                      <div className="flex items-center gap-2">
+                                        <div
+                                          className={`w-3 h-3 rounded-full border flex items-center justify-center ${isSelected ? "border-indigo-600 bg-indigo-600" : "border-slate-300"}`}
+                                        >
+                                          {isSelected && (
+                                            <div className="w-1 h-1 bg-white rounded-full" />
+                                          )}
+                                        </div>
+                                        <span className="font-bold text-[11px] text-slate-800 dark:text-slate-100">
+                                          Ca cơ sở: {slot.time_range}
+                                        </span>
+                                      </div>
+                                      <span
+                                        className={`text-[10px] font-bold ${slot.is_full ? "text-rose-600" : "text-emerald-600"}`}
+                                      >
+                                        {slot.is_full
+                                          ? `Hết chỗ (${slot.total_count}/${slot.max_capacity})`
+                                          : `Còn ${slot.max_capacity - slot.total_count} chỗ`}
+                                      </span>
                                     </div>
-                                    <span className="font-bold text-[11px] text-slate-800 dark:text-slate-100">
-                                      Ca cơ sở: {slot.time_range}
-                                    </span>
-                                  </div>
-
-                                  <div className="text-[10px] font-bold">
-                                    {slot.is_full ? (
-                                      <span className="text-rose-600">
-                                        Hết chỗ ({slot.total_count}/{slot.max_capacity})
-                                      </span>
-                                    ) : (
-                                      <span className="text-emerald-600">
-                                        Còn {slot.max_capacity - slot.total_count} chỗ
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
+                                  );
+                                })}
+                              </div>
+                            )}
 
                         {/* Tùy chỉnh giờ bắt đầu cụ thể */}
                         <div className="flex items-center gap-2 pt-1">
@@ -1437,60 +1500,43 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
                   </div>
 
                   {/* 5. CẢNH BÁO ĐỔI CA GIÁO VIÊN HOẶC THÔNG TIN GIÁO VIÊN ĐỨNG LỚP */}
-                  {(() => {
-                    const pickedClass =
-                      dayClassesOccupancy.find((c) => c.class_id === selectedClassId) ||
-                      dayClassesOccupancy[0];
-                    if (!pickedClass || !pickedClass.shifts || pickedClass.shifts.length === 0)
-                      return null;
-                    const detection = detectShiftTeachers(
-                      makeupStartTime,
-                      makeupEndTime,
-                      pickedClass.shifts
-                    );
-
-                    if (detection.hasMultipleTeachers) {
-                      return (
-                        <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700/80 flex items-start gap-2.5 animate-in fade-in slide-in-from-top-1">
-                          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                          <div className="text-xs space-y-1">
-                            <p className="font-extrabold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
-                              <span>Thông báo đổi ca giáo viên:</span>
-                            </p>
-                            <p className="text-amber-800 dark:text-amber-300 leading-relaxed font-medium">
-                              {detection.alertMessage}
-                            </p>
-                            <div className="flex items-center gap-1.5 pt-0.5 flex-wrap">
-                              {detection.overlappingTeachers.map((ov, oIdx) => (
-                                <span
-                                  key={oIdx}
-                                  className="px-2 py-0.5 rounded-lg bg-amber-100/80 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200 text-[10px] font-bold"
-                                >
-                                  {ov.teacher_name}: {ov.time_label} ({ov.duration_minutes} phút)
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    } else if (detection.singleTeacherName) {
-                      return (
-                        <div className="p-2.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/40 flex items-center justify-between text-xs text-indigo-900 dark:text-indigo-200">
-                          <div className="flex items-center gap-2">
-                            <GraduationCap className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                            <span>
-                              Giáo viên đứng lớp: <strong>{detection.singleTeacherName}</strong> (
-                              {makeupStartTime} - {makeupEndTime})
+                  {makeupTeacherDetection?.hasMultipleTeachers ? (
+                    <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700/80 flex items-start gap-2.5 animate-in fade-in slide-in-from-top-1">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                      <div className="text-xs space-y-1">
+                        <p className="font-extrabold text-amber-900 dark:text-amber-200">
+                          Thông báo đổi ca giáo viên:
+                        </p>
+                        <p className="text-amber-800 dark:text-amber-300 leading-relaxed font-medium">
+                          {makeupTeacherDetection.alertMessage}
+                        </p>
+                        <div className="flex items-center gap-1.5 pt-0.5 flex-wrap">
+                          {makeupTeacherDetection.overlappingTeachers.map((ov, oIdx) => (
+                            <span
+                              key={oIdx}
+                              className="px-2 py-0.5 rounded-lg bg-amber-100/80 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200 text-[10px] font-bold"
+                            >
+                              {ov.teacher_name}: {ov.time_label} ({ov.duration_minutes} phút)
                             </span>
-                          </div>
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 font-bold">
-                            Trọn 1 ca
-                          </span>
+                          ))}
                         </div>
-                      );
-                    }
-                    return null;
-                  })()}
+                      </div>
+                    </div>
+                  ) : makeupTeacherDetection?.singleTeacherName ? (
+                    <div className="p-2.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/40 flex items-center justify-between text-xs text-indigo-900 dark:text-indigo-200">
+                      <div className="flex items-center gap-2">
+                        <GraduationCap className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                        <span>
+                          Giáo viên đứng lớp:{" "}
+                          <strong>{makeupTeacherDetection.singleTeacherName}</strong> (
+                          {makeupStartTime} - {makeupEndTime})
+                        </span>
+                      </div>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 font-bold">
+                        Trọn 1 ca
+                      </span>
+                    </div>
+                  ) : null}
 
                   {/* Ghi chú */}
                   <div>
@@ -1568,20 +1614,22 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
         </div>
 
         {/* ================= FOOTER ================= */}
-        <div className="px-6 py-3.5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 flex items-center justify-between shrink-0">
-          <div className="text-xs text-slate-500 hidden sm:flex items-center gap-1.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-            <span>Tất cả số giờ học bù đều được đồng bộ tự động theo thời gian thực</span>
-          </div>
+        {!inlineMode && (
+          <div className="px-6 py-3.5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 flex items-center justify-between shrink-0">
+            <div className="text-xs text-slate-500 hidden sm:flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+              <span>Tất cả số giờ học bù đều được đồng bộ tự động theo thời gian thực</span>
+            </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-5 py-2 text-xs font-bold rounded-2xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
-          >
-            Đóng
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-5 py-2 text-xs font-semibold rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+            >
+              Đóng
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

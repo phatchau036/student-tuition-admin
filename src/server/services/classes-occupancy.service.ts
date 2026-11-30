@@ -197,6 +197,8 @@ export async function handleClassesOccupancyGet(req: Request) {
 
       const maxCap = Number(cRow.max_students || 15);
       const remaining = Math.max(0, maxCap - totalClassOccupied);
+      const classOccupancyRate = maxCap > 0 ? Math.round((totalClassOccupied / maxCap) * 100) : 0;
+      const classIsCrowded = classOccupancyRate >= thresholdPercent && totalClassOccupied < maxCap;
 
       // Tính toán sĩ số chính xác cho từng Ca của Giáo viên trong lớp
       const calculatedShifts = shiftsOnDay.map((sh) => {
@@ -225,8 +227,7 @@ export async function handleClassesOccupancyGet(req: Request) {
         });
 
         const shiftOccupied = regInShift.length + makeupsInShift.length;
-        const tc = teachersRes.rows.find((t: DbRow) => String(t.id) === String(sh.teacher_id));
-        const shiftMax = tc ? Number(tc.max_students || maxCap) : maxCap;
+        const shiftMax = maxCap;
         const shiftRemaining = Math.max(0, shiftMax - shiftOccupied);
 
         return {
@@ -289,6 +290,8 @@ export async function handleClassesOccupancyGet(req: Request) {
         max_capacity: maxCap,
         student_count: totalClassOccupied,
         remaining_slots: remaining,
+        occupancy_rate: classOccupancyRate,
+        is_crowded: classIsCrowded,
         is_full: totalClassOccupied >= maxCap,
         shifts: calculatedShifts,
         students_in_day: studentsInDay,

@@ -26,6 +26,9 @@ export function MaintenanceGuard({ children }: { children: React.ReactNode }) {
         setIsMaintenance(false);
         return;
       }
+      if (typeof document !== "undefined" && document.hidden) {
+        return;
+      }
       try {
         const res = await fetch("/api/system/upgrade/status");
         const json = await res.json();
@@ -39,9 +42,19 @@ export function MaintenanceGuard({ children }: { children: React.ReactNode }) {
       }
     };
 
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        checkMaintenance();
+      }
+    };
+
     checkMaintenance();
     const interval = setInterval(checkMaintenance, 3000);
-    return () => clearInterval(interval);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, []);
 
   if (isMaintenance) {

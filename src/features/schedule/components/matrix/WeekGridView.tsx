@@ -189,18 +189,6 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                           </div>
                         )}
 
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onOpenZoomSlot(dayName, hour);
-                          }}
-                          className="absolute top-1 right-1 z-20 w-5 h-5 rounded-md bg-white/95 dark:bg-slate-800/95 border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 opacity-0 group-hover:opacity-100 transition flex items-center justify-center shadow-xs cursor-pointer"
-                          title={`Phóng to ca ${hourLabel} - ${dayName}`}
-                        >
-                          <Maximize2 className="w-3 h-3" />
-                        </button>
-
                         <div className="space-y-1 min-h-[85px] flex flex-col justify-start">
                           {totalInSlot === 0 ? (
                             <div className="h-full min-h-[80px] rounded-xl flex flex-col items-center justify-center text-slate-300 dark:text-slate-700 group/empty">

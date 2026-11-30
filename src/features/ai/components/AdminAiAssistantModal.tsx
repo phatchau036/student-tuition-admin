@@ -27,6 +27,8 @@ interface AdminAiAssistantModalProps {
   schoolId?: string;
   schoolName?: string;
   adminName?: string;
+  canViewRevenue?: boolean;
+  onDataChanged?: () => void;
 }
 
 interface ChatMessage {
@@ -34,6 +36,7 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   timestamp: string;
+  requiresConfirmation?: boolean;
 }
 
 const DEFAULT_PROMPT_CHIPS = [
@@ -41,24 +44,46 @@ const DEFAULT_PROMPT_CHIPS = [
     icon: BarChart3,
     label: "Doanh thu & ai chưa đóng?",
     query: "Doanh thu tháng này của trường là bao nhiêu và còn những ai chưa đóng tiền?",
+    requiresRevenue: true,
   },
   {
     icon: HelpCircle,
-    label: "Web đã có chức năng này chưa?",
-    query: "Phần mềm hiện tại đã có những chức năng nghiệp vụ nào?",
+    label: "Lịch & chỗ trống lớp hôm nay",
+    query: "Xem lịch học hôm nay và tình trạng sĩ số chỗ trống các lớp học hiện tại",
+    requiresRevenue: false,
   },
   {
     icon: BookOpen,
-    label: "Làm sao để thêm học sinh?",
-    query: "Làm sao để thêm một học sinh mới và xếp lịch học trên phần mềm?",
+    label: "Đơn nghỉ & việc chờ xử lý",
+    query: "Kiểm tra các đơn xin nghỉ giáo viên, học bù và góp ý phụ huynh đang chờ xử lý",
+    requiresRevenue: false,
   },
   {
     icon: MessageSquare,
-    label: "Soạn thông báo Zalo",
-    query:
-      "Soạn giúp tôi một mẫu thông báo lịch nghỉ lễ sắp tới gửi cho phụ huynh qua Zalo thật lịch sự và trang trọng.",
+    label: "Mẹo ra lệnh nhanh (/menu)",
+    query: "/menu",
+    requiresRevenue: false,
   },
 ];
+
+function createWelcomeMessage(
+  adminName: string,
+  schoolName: string,
+  canViewRevenue: boolean
+): ChatMessage {
+  const queryLine = canViewRevenue
+    ? "• Tra cứu & vận hành tức thì: Doanh thu, công nợ, giao dịch SePay, lớp học, lịch dạy..."
+    : "• Tra cứu & vận hành tức thì: Học sinh, giáo viên, lớp học, lịch dạy, điểm danh & học bù...";
+  return {
+    id: "welcome",
+    role: "assistant",
+    content: `Xin chào ${adminName}! Em là Trợ Lý AI của ${schoolName}.\n\nEm có thể trực tiếp giúp anh/chị mọi nghiệp vụ tại cổng quản trị:\n${queryLine}\n• Thêm/sửa học sinh, giáo viên, lớp học, gói phí, trình độ, giờ mở cửa & gắn Zalo Chat ID.\n• Điểm danh, báo nghỉ, xếp/hoàn thành học bù, ghi nhận đóng tiền & nhắc học phí qua Zalo Bot.\n\nAnh/chị cần em thực hiện hoặc tra cứu điều gì hôm nay ạ?`,
+    timestamp: new Date().toLocaleTimeString("vi-VN", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+  };
+}
 
 export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
   isOpen,
@@ -66,6 +91,8 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
   schoolId,
   schoolName = "Trung tâm",
   adminName = "Quản lý",
+  canViewRevenue = true,
+  onDataChanged,
 }) => {
   const { showToast } = useToast();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -91,17 +118,7 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
       checkAiStatus();
       if (messages.length === 0) {
         // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo/tải dữ liệu một lần khi mount; modal remount bằng `key` mỗi lần mở nên không đồng bộ theo prop.
-        setMessages([
-          {
-            id: "welcome",
-            role: "assistant",
-            content: `Xin chào **${adminName}**! Em là **Trợ Lý AI** của **${schoolName}** 🌟\n\nEm có thể giúp anh/chị:\n• **Tra cứu dữ liệu tức thì**: Doanh thu tháng, ai chưa đóng học phí, sĩ số các lớp...\n• **Hướng dẫn sử dụng phần mềm**: Cách thêm học sinh, điểm danh, đổi ca, học bù, phân quyền...\n• **Soạn thảo văn bản**: Mẫu tin nhắn nhắc học phí, thông báo nghỉ lễ, lời giải thích khéo léo gửi phụ huynh.\n\n*Anh/chị cần em hỗ trợ điều gì hôm nay ạ?*`,
-            timestamp: new Date().toLocaleTimeString("vi-VN", {
-              hour: "2-digit",
-              minute: "2-digit",
-            }),
-          },
-        ]);
+        setMessages([createWelcomeMessage(adminName, schoolName, canViewRevenue)]);
       }
     }
 
@@ -145,7 +162,7 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
     try {
       const historyPayload = messages
         .filter((m) => m.id !== "welcome")
-        .slice(-6)
+        .slice(-10)
         .map((m) => ({ role: m.role, content: m.content }));
 
       const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
@@ -159,6 +176,7 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
         body: JSON.stringify({
           action: "chat",
           school_id: schoolId || undefined,
+          school_name: schoolName,
           message: text,
           history: historyPayload,
           sender_name: adminName,
@@ -169,11 +187,16 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
       const replyContent =
         data.answer || data.message || "Xin lỗi, em không thể xử lý câu trả lời lúc này.";
 
+      if (data.mutated) {
+        onDataChanged?.();
+      }
+
       const aiMsg: ChatMessage = {
         id: createChatId("ai"),
         role: "assistant",
         content: replyContent,
         timestamp: new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }),
+        requiresConfirmation: Boolean(data.requires_confirmation),
       };
 
       setMessages((prev) => [...prev, aiMsg]);
@@ -181,7 +204,8 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
       const errorMsg: ChatMessage = {
         id: createChatId("err"),
         role: "assistant",
-        content: "Tính năng này hiện chưa được hỗ trợ.",
+        content:
+          "Không thể kết nối tới máy chủ Trợ lý AI. Vui lòng kiểm tra lại kết nối mạng hoặc thử lại sau ít giây.",
         timestamp: new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }),
       };
       setMessages((prev) => [...prev, errorMsg]);
@@ -228,28 +252,50 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
 
           <div className="flex items-center gap-1">
             <button
+              type="button"
               onClick={() => {
-                setMessages([]);
+                setMessages([createWelcomeMessage(adminName, schoolName, canViewRevenue)]);
+                const token =
+                  typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
+                void fetch("/api/ai/chat", {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                    ...(schoolId ? { "x-school-id": schoolId } : {}),
+                  },
+                  body: JSON.stringify({ action: "reset", school_id: schoolId || undefined }),
+                }).catch(() => {});
                 showToast("Đã làm mới cuộc trò chuyện!", "info");
               }}
-              className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+              className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
               title="Xóa lịch sử chat"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
             <button
+              type="button"
               onClick={onClose}
-              className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+              className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
+        {isReady === false && (
+          <div className="px-4 py-2.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 font-medium">
+            Trợ lý AI hiện chưa được kích hoạt hoặc kết nối AI đang ngoại tuyến. Vui lòng liên hệ kỹ
+            thuật để kiểm tra cấu hình.
+          </div>
+        )}
+
         {/* CHAT MESSAGES BODY */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {messages.map((m) => {
+          {messages.map((m, idx) => {
             const isUser = m.role === "user";
+            const showConfirmButtons =
+              !isUser && Boolean(m.requiresConfirmation) && idx === messages.length - 1;
 
             return (
               <div
@@ -282,6 +328,27 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
                   >
                     {m.content}
                   </div>
+
+                  {showConfirmButtons && (
+                    <div className="flex items-center gap-2 mt-2">
+                      <button
+                        type="button"
+                        disabled={isLoading}
+                        onClick={() => handleSendMessage("OK")}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                      >
+                        ✅ OK, Xác nhận
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isLoading}
+                        onClick={() => handleSendMessage("Hủy")}
+                        className="px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 text-[11px] font-bold transition cursor-pointer disabled:opacity-50"
+                      >
+                        ❌ Hủy bỏ
+                      </button>
+                    </div>
+                  )}
 
                   {/* Actions for Assistant */}
                   {!isUser && (
@@ -326,21 +393,23 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
 
         {/* PROMPT CHIPS */}
         <div className="px-3 pt-2 pb-1 border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-950/30 overflow-x-auto scrollbar-none flex items-center gap-1.5">
-          {DEFAULT_PROMPT_CHIPS.map((chip, idx) => {
-            const IconComponent = chip.icon;
-            return (
-              <button
-                key={idx}
-                type="button"
-                disabled={isLoading}
-                onClick={() => handleSendMessage(chip.query)}
-                className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-purple-400 dark:hover:border-purple-500 transition shrink-0 shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
-              >
-                <IconComponent className="w-3 h-3 text-purple-600 dark:text-purple-400" />
-                <span>{chip.label}</span>
-              </button>
-            );
-          })}
+          {DEFAULT_PROMPT_CHIPS.filter((c) => canViewRevenue || !c.requiresRevenue).map(
+            (chip, idx) => {
+              const IconComponent = chip.icon;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  disabled={isLoading || isReady === false}
+                  onClick={() => handleSendMessage(chip.query)}
+                  className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-purple-400 dark:hover:border-purple-500 transition shrink-0 shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
+                >
+                  <IconComponent className="w-3 h-3 text-purple-600 dark:text-purple-400" />
+                  <span>{chip.label}</span>
+                </button>
+              );
+            }
+          )}
         </div>
 
         {/* INPUT FORM */}
@@ -356,7 +425,7 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
               type="text"
               value={inputMessage}
               onChange={(e) => setInputMessage(e.target.value)}
-              placeholder="Hỏi doanh thu, học phí hoặc cách dùng web..."
+              placeholder="Ra lệnh hoặc hỏi bất kỳ nghiệp vụ quản trị nào..."
               disabled={isLoading}
               className="flex-1 px-4 py-2.5 text-xs font-semibold rounded-2xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-purple-500 transition"
             />

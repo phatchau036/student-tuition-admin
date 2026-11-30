@@ -19,6 +19,9 @@ Sao chép [`.env.example`](../.env.example) thành `.env` tại thư mục gốc
 | `HETHONG_GUARD` | `""` (BẬT) hoặc `off` | Đặt `off` khi cần mở qua SSH tunnel |
 | `HETHONG_ALLOWED_IPS` | `""` hoặc `"1.2.3.4,5.6.7.8"` | Whitelist IP bổ sung cho Localhost Guard |
 | `NODE_ENV` | `production` / `development` | Môi trường vận hành ứng dụng |
+| `AI_BASE_URL` | *(tùy chọn, fallback sau DB)* | Base URL chuẩn OpenAI-compatible khi bật Trợ lý AI qua `.env` |
+| `AI_API_KEY` | *(tùy chọn, fallback sau DB)* | API Key cho Trợ lý AI & Trợ lý Zalo Admin ngôn ngữ tự nhiên |
+| `AI_MODEL` | `gemini-3.8-flash` | Tên model AI mặc định khi dùng biến môi trường |
 
 *(Cấu hình SePay & Zalo Bot theo từng cơ sở nằm trong bảng `schools` và quản lý qua `schoolSettings.ts` thay vì `.env`).*
 
@@ -52,6 +55,11 @@ Nếu thiếu `X-Forwarded-For`, cả Localhost Guard và IP Whitelist chỉ th�
 ### 2.4. Quy tắc Bảo vệ Server (Strict Deployment Guard)
 - **AI Agent nghiêm cấm tự ý chạy `npm start`, `npm run dev` ở chế độ nền hoặc tự SSH/deploy lên VPS/Production** khi chưa có yêu cầu trực tiếp từ người dùng. Nhiệm vụ phát triển chỉ kiểm chứng bằng `npm run verify`.
 
+### 2.5. Vận hành Zalo Bot: Localhost (Poller 24/7) vs Production (Webhook HTTPS)
+Zalo Bot Platform quy định cơ chế **Long-polling (`getUpdates`)** và **Webhook (`setWebhook`) loại trừ lẫn nhau**:
+- **Trên máy Local (`localhost`):** Tuyệt đối không gắn Webhook (`setWebhook` bị UI và API chặn với URL local). Nếu Bot từng gắn Webhook trước đó, bấm **Tắt Webhook (Dùng Local)** (`deleteWebhook`) ➔ dùng **Lấy Chat ID gần đây** (lắng nghe live 25s) hoặc bật **Trợ Lý Zalo (Local)** (`zalo-bot-poller.service.ts`) để nhận lệnh 24/7 khi server chạy. Local Poller sử dụng hàng đợi bất đồng bộ độc lập theo từng `chatId` để không chặn vòng poll kế tiếp và tự phục hồi khi gặp `409` tạm thời.
+- **Trên Server/VPS có Domain HTTPS:** Bấm **Kích Hoạt Tự Động** để đăng ký Webhook kèm `secret_token`; hệ thống tự động tắt Local Poller (nếu đang chạy) và xử lý mọi tin nhắn tức thì qua `POST /api/zalo-bot/webhook`.
+
 ---
 
 ## 3. Ngân sách Hiệu năng (Performance Budget)
@@ -73,11 +81,13 @@ Nếu thiếu `X-Forwarded-For`, cả Localhost Guard và IP Whitelist chỉ th�
 | **KI-003** | SQLite `SQLITE_BUSY` khi ghi đồng thời hoặc 11 worker build | Đã xử lý bằng singleton `initPromise` + `PRAGMA busy_timeout = 5000` tại `src/server/db/index.ts` | 2026-11-28 |
 | **KI-004** | Mất giờ học trong Side Drawer với ca giờ chẵn | Đã chuẩn hóa `parseStudentScheduleSlots` | 2026-10-29 |
 | **KI-005** | Không thêm/hiển thị được giáo viên mới | Đã gộp vào `StaffManagementModal` + truyền đúng `schoolId` & auth header | 2026-10-29 |
-| **KI-006** | Zalo Bot `getUpdates` lỗi iterable khi timeout 408 | Đã kiểm tra `Array.isArray(data.result)` & xử lý mã 408 | 2026-11-14 |
+| **KI-006** | Zalo Bot `getUpdates` bỏ sót tin vì `data.result` trả về object đơn & timeout 408 | Đã chuẩn hóa parser hỗ trợ object đơn/lồng/mảng + 25s live listener & Poller 24/7 (`KI-011`) | 2026-11-29 |
 | **KI-007** | Rò rỉ dữ liệu chéo giữa các cơ sở | Đã khóa bằng `resolveSchoolScopeForAdmin()`, xóa fallback `school-default`, tách `schoolSettings.ts` | 2026-11-19 |
 | **KI-008** | Admin mới bị gán nhãn Nhân viên | Đã migration gán `is_owner = 1` & tự seed vai trò chuẩn | 2026-11-16 |
 | **KI-009** | Vòng lặp tải lại vô hạn trên `/admin` | Đã ổn định dependency `useEffect` và object reference | 2026-11-16 |
 | **KI-010** | Thiếu Bearer token trên 3 portal phụ, `confirm()`, class 850, SĐT giả & 6 file monolith | Đã xử lý triệt để & kiểm soát tự động bằng `check-guardrails.js` | 2026-11-28 |
+| **KI-011** | Bot Zalo chạy local mất token khi test, lệch `secret_token` / payload, hoặc xung đột Webhook cũ khi gọi `getUpdates` | Đã tự lưu token khi Test Bot/Admin, thêm `deleteWebhook` + `getWebhookInfo`, thống nhất `zaloBotPayload.ts` & Trợ lý Admin Local Poller | 2026-11-29 |
+| **KI-012** | AI/Zalo từng gán nhầm Zalo Chat ID (hex/dài) vào ô SĐT, Local Poller bị nghẽn khi AI xử lý lâu, hoặc Bot xưng nhầm tên Admin thay vì tên cơ sở | Đã tách bạch SĐT vs Zalo Chat ID (`aiZaloChatId.ts`), xử lý hàng đợi theo từng `chatId` trên Poller & cố định danh tính cơ sở qua `aiSystemPrompt.ts` | 2026-11-30 |
 
 ### Nợ kỹ thuật theo dõi cho tương lai
 - [ ] Bổ sung Rate Limiting tại `/api/parent` và `/api/teacher` chống quét SĐT.

@@ -31,29 +31,29 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
   onOpenReceipt,
 }) => {
   return (
-    <div className="space-y-3.5 animate-in fade-in duration-150">
+    <div className="space-y-3.5 ui-fade-in">
       <div
-        className={`p-4.5 rounded-3xl border shadow-sm transition space-y-3.5 ${
+        className={`p-5 rounded-2xl border shadow-xs transition space-y-4 ${
           activeStudent.is_paid
-            ? "bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/60"
+            ? "bg-white dark:bg-slate-900 border-emerald-200/80 dark:border-emerald-800/60"
             : activeStudent.is_overdue
-              ? "bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/80"
+              ? "bg-white dark:bg-slate-900 border-rose-200/80 dark:border-rose-800/70"
               : "bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800"
         }`}
       >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
             <div
-              className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold ${
+              className={`w-9 h-9 rounded-xl flex items-center justify-center ${
                 activeStudent.is_paid
-                  ? "bg-emerald-100 dark:bg-emerald-900 text-emerald-700 dark:text-emerald-300"
-                  : "bg-amber-100 dark:bg-amber-900 text-amber-700 dark:text-amber-300"
+                  ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400"
+                  : "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400"
               }`}
             >
               <CreditCard className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-black text-slate-900 dark:text-white">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 Học Phí {formatMonthDisplay(activeStudent.current_month, monthFormat)}
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -65,28 +65,28 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
           </div>
 
           {activeStudent.is_paid ? (
-            <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              ĐÃ THANH TOÁN
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Đã thanh toán
             </span>
           ) : (
             <span
-              className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-black border ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
                 activeStudent.is_overdue
-                  ? "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300 border-rose-300 dark:border-rose-700"
-                  : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border-amber-300 dark:border-amber-700"
+                  ? "bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border-rose-200 dark:border-rose-800/70"
+                  : "bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border-amber-200 dark:border-amber-800/70"
               }`}
             >
               <AlertCircle className="w-3.5 h-3.5" />
               {activeStudent.is_overdue
                 ? `Nợ ${activeStudent.unpaid_months_count} tháng`
-                : "CẦN ĐÓNG TIỀN"}
+                : "Chờ thanh toán"}
             </span>
           )}
         </div>
 
         {/* Financial Breakdown */}
-        <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/60 space-y-2 text-xs">
+        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60 space-y-2 text-xs">
           <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
             <span>
               {activeStudent.tuition_package_name
@@ -94,7 +94,7 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
                 : "Học phí chuẩn"}
               :
             </span>
-            <span className="font-bold text-slate-900 dark:text-white">
+            <span className="font-semibold text-slate-900 dark:text-white tabular-nums">
               {formatVND(
                 activeStudent.tuition_base_amount ||
                   (activeStudent.standard_tuition
@@ -105,14 +105,16 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
           </div>
 
           {activeStudent.level_surcharge && activeStudent.level_surcharge > 0 ? (
-            <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400 font-semibold">
+            <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400 font-medium">
               <span>+ Phụ thu Level ({activeStudent.level_name}):</span>
-              <span className="font-bold">+{formatVND(activeStudent.level_surcharge)}</span>
+              <span className="font-semibold tabular-nums">
+                +{formatVND(activeStudent.level_surcharge)}
+              </span>
             </div>
           ) : null}
 
           {activeStudent.is_discount_enabled && activeStudent.discount_percent ? (
-            <div className="flex items-center justify-between text-amber-600 dark:text-amber-400 font-semibold">
+            <div className="flex items-center justify-between text-amber-600 dark:text-amber-400 font-medium">
               <span>- Chiết khấu ({activeStudent.discount_reason || "Ưu đãi"}):</span>
               <span>-{activeStudent.discount_percent}%</span>
             </div>
@@ -125,16 +127,16 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
                 return items.map((it: DbRow, idx: number) => (
                   <div
                     key={it.id || idx}
-                    className={`flex items-center justify-between text-xs font-semibold pl-2 border-l-2 ${
+                    className={`flex items-center justify-between text-xs font-medium pl-2 border-l-2 ${
                       it.type === "add"
                         ? "border-amber-400 text-amber-700 dark:text-amber-400"
-                        : "border-blue-400 text-blue-700 dark:text-blue-400"
+                        : "border-indigo-400 text-indigo-700 dark:text-indigo-400"
                     }`}
                   >
                     <span>
                       {it.type === "add" ? "+" : "-"} {it.name}:
                     </span>
-                    <span>
+                    <span className="tabular-nums">
                       {it.type === "add" ? "+" : "-"}
                       {formatVND(it.amount)}
                     </span>
@@ -148,20 +150,20 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
           })()}
 
           {activeStudent.is_overdue && activeStudent.previous_debt_amount ? (
-            <div className="flex items-center justify-between text-rose-600 dark:text-rose-400 font-bold border-t border-slate-100 dark:border-slate-700 pt-1.5">
+            <div className="flex items-center justify-between text-rose-600 dark:text-rose-400 font-semibold border-t border-slate-200 dark:border-slate-700 pt-2">
               <span>Nợ tích lũy ({activeStudent.unpaid_months_count} tháng trước):</span>
-              <span>+{formatVND(activeStudent.previous_debt_amount)}</span>
+              <span className="tabular-nums">+{formatVND(activeStudent.previous_debt_amount)}</span>
             </div>
           ) : null}
 
-          <div className="flex items-center justify-between font-black text-sm pt-2 border-t border-slate-100 dark:border-slate-700">
+          <div className="flex items-center justify-between font-bold text-sm pt-2 border-t border-slate-200 dark:border-slate-700">
             <span className="text-slate-900 dark:text-white">Tổng số tiền cần nộp:</span>
             <span
-              className={
+              className={`tabular-nums ${
                 activeStudent.is_paid
                   ? "text-emerald-600 dark:text-emerald-400"
                   : "text-rose-600 dark:text-rose-400"
-              }
+              }`}
             >
               {activeStudent.is_paid
                 ? "0 đ (Đã hoàn tất)"
@@ -172,12 +174,12 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
           </div>
         </div>
 
-        {/* VietQR hoặc Biên lai */}
+        {/* VietQR or Receipt */}
         {!activeStudent.is_paid ? (
-          <div className="space-y-3 pt-1">
+          <div className="space-y-3">
             {bankInfo.account_number && bankInfo.bank_name ? (
-              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 flex flex-col sm:flex-row items-center gap-3.5">
-                <div className="w-32 h-32 rounded-xl bg-white p-1.5 shadow-xs border border-slate-200 shrink-0 flex items-center justify-center">
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 flex flex-col sm:flex-row items-center gap-4">
+                <div className="w-32 h-32 rounded-xl bg-white p-1.5 border border-slate-200 shrink-0 flex items-center justify-center">
                   {/* eslint-disable-next-line @next/next/no-img-element -- Ảnh QR sinh động từ VietQR, không thể tối ưu qua next/image. */}
                   <img
                     src={`https://img.vietqr.io/image/${bankInfo.bank_name.trim().toLowerCase()}-${bankInfo.account_number.trim()}-compact2.png?amount=${activeStudent.is_overdue && activeStudent.total_tuition_due ? activeStudent.total_tuition_due : activeStudent.current_tuition}&addInfo=${bankInfo.prefix || "HP"}+${activeStudent.student_code || activeStudent.phone}&accountName=${encodeURIComponent(activeStudent.school_name || "TRUNG TAM")}`}
@@ -187,11 +189,11 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
                 </div>
 
                 <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300 flex-1 w-full">
-                  <p className="font-bold text-slate-900 dark:text-white flex items-center gap-1 text-xs">
-                    <QrCode className="w-3.5 h-3.5 text-emerald-600" /> Quét mã VietQR chuyển khoản
-                    (Tự động đối soát):
+                  <p className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <QrCode className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                    <span>Quét mã VietQR chuyển khoản</span>
                   </p>
-                  <div className="flex items-center justify-between bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                  <div className="flex items-center justify-between bg-white dark:bg-slate-900 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700">
                     <span>
                       Ngân hàng:{" "}
                       <strong className="text-slate-900 dark:text-white uppercase">
@@ -200,7 +202,7 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
                     </span>
                   </div>
 
-                  <div className="flex items-center justify-between bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                  <div className="flex items-center justify-between bg-white dark:bg-slate-900 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700">
                     <span>
                       STK:{" "}
                       <strong className="text-slate-900 dark:text-white font-mono">
@@ -210,17 +212,17 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
                     <button
                       type="button"
                       onClick={() => onCopyText(bankInfo.account_number, "Đã copy số tài khoản!")}
-                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-700 flex items-center gap-1"
+                      className="min-h-[36px] px-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 flex items-center gap-1 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition cursor-pointer"
                     >
-                      <Copy className="w-3 h-3" />
+                      <Copy className="w-3.5 h-3.5" />
                       <span>Copy</span>
                     </button>
                   </div>
 
-                  <div className="flex items-center justify-between bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
-                    <span className="truncate mr-1">
+                  <div className="flex items-center justify-between bg-white dark:bg-slate-900 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 gap-2">
+                    <span className="truncate">
                       Cú pháp:{" "}
-                      <strong className="text-emerald-700 dark:text-emerald-400 font-mono font-black">
+                      <strong className="text-indigo-600 dark:text-indigo-400 font-mono font-bold">
                         {bankInfo.prefix || "HP"}{" "}
                         {activeStudent.student_code || activeStudent.phone}
                       </strong>
@@ -233,48 +235,47 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
                           "Đã copy cú pháp chuyển khoản!"
                         )
                       }
-                      className="text-[11px] font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 shrink-0"
+                      className="min-h-[36px] px-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 flex items-center gap-1 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition shrink-0 cursor-pointer"
                     >
-                      <Copy className="w-3 h-3" />
+                      <Copy className="w-3.5 h-3.5" />
                       <span>Copy</span>
                     </button>
                   </div>
 
-                  <p className="text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold italic">
-                    Hệ thống tự động ghi nhận học phí ngay khi chuyển khoản đúng cú pháp trên.
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {bankInfo.reconciliation_mode === "sepay_auto"
+                      ? "Hệ thống tự động ghi nhận học phí ngay khi chuyển khoản đúng cú pháp trên."
+                      : "Vui lòng chuyển khoản đúng cú pháp trên. Trung tâm sẽ đối soát và xác nhận biên lai cho quý phụ huynh."}
                   </p>
                 </div>
               </div>
             ) : (
-              <div className="p-3.5 rounded-2xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+              <div className="p-3.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div className="space-y-1">
-                  <p className="font-bold">
-                    Quý Phụ Huynh vui lòng đóng học phí cho bé tại văn phòng trung tâm:
+                  <p className="font-semibold">
+                    Quý Phụ Huynh vui lòng thanh toán trực tiếp tại văn phòng trung tâm.
                   </p>
                   <p className="text-[11px] opacity-90 leading-relaxed">
-                    Quý Phụ Huynh có thể đóng trực tiếp bằng tiền mặt hoặc liên hệ bộ phận kế toán
-                    trung tâm để hoàn tất học phí cho bé.
+                    Liên hệ bộ phận lễ tân hoặc kế toán để hoàn tất học phí cho học viên.
                   </p>
                 </div>
               </div>
             )}
           </div>
         ) : activeStudent.current_payment_record ? (
-          <div className="pt-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (activeStudent.current_payment_record) {
-                  onOpenReceipt(activeStudent.current_payment_record);
-                }
-              }}
-              className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-bold text-xs border border-indigo-200 dark:border-indigo-900/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/40 transition cursor-pointer"
-            >
-              <ExternalLink className="w-4 h-4" />
-              <span>Xem & Tải Ảnh Biên Lai Thanh Toán</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (activeStudent.current_payment_record) {
+                onOpenReceipt(activeStudent.current_payment_record);
+              }
+            }}
+            className="w-full min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-semibold text-xs border border-indigo-200 dark:border-indigo-900/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition cursor-pointer"
+          >
+            <ExternalLink className="w-4 h-4" />
+            <span>Xem &amp; Tải Ảnh Biên Lai Thanh Toán</span>
+          </button>
         ) : null}
       </div>
     </div>

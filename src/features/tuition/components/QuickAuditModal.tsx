@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { Student, MonthFormat, TuitionPackage, StudentPayment, DbRow } from "@/lib/types";
 import {
+  calculateStudentTuition,
   formatVND,
   formatMonthDisplay,
   getPreviousMonthStr,
@@ -19,6 +20,7 @@ import {
   Calendar,
   Sparkles,
   Layers,
+  Receipt,
   Save,
   Check,
   RotateCcw,
@@ -74,6 +76,7 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
   // Trạng thái modal e-receipt
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
   const [currentPaymentRecord, setCurrentPaymentRecord] = useState<StudentPayment | null>(null);
+  const [matchedMonthPayment, setMatchedMonthPayment] = useState<StudentPayment | null>(null);
   const [hasMultiMonthPayment, setHasMultiMonthPayment] = useState(false);
 
   // Danh sách 9 tháng (4 trước → 4 sau quanh tháng đang chọn), khởi tạo một lần khi mount.
@@ -110,6 +113,13 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
 
       if (json.success && Array.isArray(json.data)) {
         const payments = json.data;
+        const activeRecord = payments.find(
+          (p: DbRow) =>
+            p.status === "paid" &&
+            selectedMonth >= String(p.start_period) &&
+            selectedMonth <= String(p.end_period)
+        );
+        setMatchedMonthPayment((activeRecord as StudentPayment) || null);
         setHasMultiMonthPayment(
           payments.some(
             (p: DbRow) =>
@@ -125,6 +135,7 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
           statusMap[m] = isCovered;
         }
       } else {
+        setMatchedMonthPayment(null);
         setHasMultiMonthPayment(false);
         // Fallback: tháng hiện tại lấy theo payment_status
         for (const m of months) {
@@ -384,145 +395,181 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
                 </div>
               </div>
 
-              {/* Tùy chọn chuyển trạng thái */}
-              <div className="space-y-3">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-                  Chọn hành động đối soát:
-                </label>
-
-                <div className="grid grid-cols-2 gap-3">
-                  {/* Nút 1: Đánh dấu Đã Đóng */}
-                  <div
-                    onClick={() => {}}
-                    className={`p-3.5 rounded-2xl border-2 transition flex flex-col justify-between gap-2 bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-500`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-black text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
+              {/* Hành động đối soát theo trạng thái hiện tại */}
+              {isCurrentPaid ? (
+                <div className="p-4 rounded-2xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/25 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="font-bold text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
                         <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                        <span>1. Đã Đóng Học Phí</span>
+                        <span>
+                          Kỳ {formatMonthDisplay(selectedMonth, monthFormat)} đã được xác nhận ĐÃ
+                          ĐÓNG
+                        </span>
                       </span>
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1">
+                        {matchedMonthPayment ? (
+                          <>
+                            Số tiền:{" "}
+                            <strong className="text-slate-900 dark:text-white">
+                              {formatVND(matchedMonthPayment.amount)}
+                            </strong>{" "}
+                            • Ngày thu: <strong>{matchedMonthPayment.paid_date}</strong>
+                            {matchedMonthPayment.note ? ` (${matchedMonthPayment.note})` : ""}
+                          </>
+                        ) : (
+                          "Bạn có thể xem lại biên lai điện tử hoặc chuyển về trạng thái Chưa đóng nếu nhập nhầm."
+                        )}
+                      </p>
                     </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Xác nhận học sinh đã hoàn tất học phí kỳ này (hỗ trợ đóng theo khóa 3 tháng, 6
-                      tháng nếu chọn gói bên dưới).
-                    </p>
-                    <button
-                      type="button"
-                      disabled={isSubmitting}
-                      onClick={handleConfirmPaid}
-                      className="w-full mt-1 py-2 text-xs font-black rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition"
-                    >
-                      {isSubmitting ? "Đang lưu..." : "Xác Nhận ĐÃ ĐÓNG"}
-                    </button>
                   </div>
 
-                  {/* Nút 2: Đánh dấu Cần Đóng Tiền */}
-                  <div
-                    className={`p-3.5 rounded-2xl border-2 transition flex flex-col justify-between gap-2 bg-rose-50/40 dark:bg-rose-950/20 border-rose-500`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-black text-xs text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
-                        <AlertCircle className="w-4 h-4 text-rose-600" />
-                        <span>2. Cần Đóng Tiền</span>
-                      </span>
-                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Chuyển tháng này về trạng thái Chưa đóng. Các tháng trước đó đã đóng vẫn được
-                      bảo lưu an toàn.
-                    </p>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const fallbackRecord: StudentPayment = matchedMonthPayment || {
+                          id: student.payment_id || `pay-${student.id}-${selectedMonth}`,
+                          student_id: student.id,
+                          package_id: student.tuition_package_id,
+                          package_name: student.tuition_package_name || "Học phí 1 tháng",
+                          amount: student.current_tuition || 0,
+                          paid_date: getTodayDateStr(),
+                          start_period: selectedMonth,
+                          end_period: selectedMonth,
+                          status: "paid",
+                          note: "",
+                        };
+                        setCurrentPaymentRecord(fallbackRecord);
+                        setIsReceiptOpen(true);
+                      }}
+                      className="flex-1 py-2.5 px-4 text-xs font-bold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Receipt className="w-4 h-4" />
+                      <span>Xem / Tải Biên Lai</span>
+                    </button>
+
                     <button
                       type="button"
                       disabled={isSubmitting}
                       onClick={handleConfirmUnpaid}
-                      className="w-full mt-1 py-2 text-xs font-black rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-xs transition"
+                      className="py-2.5 px-4 text-xs font-semibold rounded-xl border border-rose-200 dark:border-rose-800 bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600 dark:text-rose-400 transition cursor-pointer disabled:opacity-50"
                     >
-                      {isSubmitting ? "Đang lưu..." : "Chuyển CẦN ĐÓNG"}
+                      {isSubmitting ? "Đang lưu..." : "Hủy đối soát (Chưa đóng)"}
                     </button>
                   </div>
                 </div>
-              </div>
+              ) : (
+                <div className="space-y-3">
+                  {/* Tùy chỉnh gói & số tiền trước khi xác nhận đóng */}
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 space-y-2.5 text-xs">
+                    <span className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-indigo-500" />
+                      Thông tin thu học phí (Có thể điều chỉnh trước khi xác nhận):
+                    </span>
 
-              {/* Tùy chỉnh gói & số tiền khi xác nhận đóng */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 space-y-2.5 text-xs">
-                <span className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                  <Layers className="w-3.5 h-3.5 text-indigo-500" />
-                  Tùy chỉnh kỳ đóng học phí (Tùy chọn):
-                </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-500 block mb-1">
+                          Chọn Gói học phí:
+                        </label>
+                        <select
+                          value={selectedPackageId}
+                          onChange={(e) => {
+                            const pkgId = e.target.value;
+                            setSelectedPackageId(pkgId);
+                            const found = tuitionPackages.find((p) => p.id === pkgId);
+                            if (found) {
+                              const calc = calculateStudentTuition({
+                                packageAmount: found.amount,
+                                packageName: found.name,
+                                levelSurcharge: student.level_surcharge || 0,
+                                levelName: student.level_name,
+                                isDiscountEnabled: student.is_discount_enabled,
+                                discountPercent: student.discount_percent,
+                              });
+                              setCustomAmount(calc.finalTuition);
+                            } else {
+                              setCustomAmount(student.current_tuition || 0);
+                            }
+                          }}
+                          className="w-full px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none"
+                        >
+                          <option value="">
+                            -- Gói 1 tháng chuẩn ({formatVND(student.current_tuition)}) --
+                          </option>
+                          {tuitionPackages.map((pkg) => (
+                            <option key={pkg.id} value={pkg.id}>
+                              {pkg.name} ({formatVND(pkg.amount)} - {pkg.cycle_value}{" "}
+                              {pkg.cycle_unit === "week" ? "tuần" : "tháng"})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="text-[11px] font-semibold text-slate-500 block mb-1">
-                      Chọn Gói học phí:
-                    </label>
-                    <select
-                      value={selectedPackageId}
-                      onChange={(e) => {
-                        const pkgId = e.target.value;
-                        setSelectedPackageId(pkgId);
-                        const found = tuitionPackages.find((p) => p.id === pkgId);
-                        if (found) setCustomAmount(found.amount);
-                      }}
-                      className="w-full px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none"
-                    >
-                      <option value="">
-                        -- Gói 1 tháng chuẩn ({formatVND(student.current_tuition)}) --
-                      </option>
-                      {tuitionPackages.map((pkg) => (
-                        <option key={pkg.id} value={pkg.id}>
-                          {pkg.name} ({formatVND(pkg.amount)} - {pkg.cycle_value}{" "}
-                          {pkg.cycle_unit === "week" ? "tuần" : "tháng"})
-                        </option>
-                      ))}
-                    </select>
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-500 block mb-1">
+                          Số tiền thực thu (VNĐ):
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          value={customAmount === 0 ? "" : customAmount}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCustomAmount(val === "" ? 0 : Number(val));
+                          }}
+                          className="w-full px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-500 block mb-1">
+                          Ghi chú đối soát (VD: CK, Tiền mặt):
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nhập ghi chú thanh toán nếu có..."
+                          value={auditNote}
+                          onChange={(e) => setAuditNote(e.target.value)}
+                          className="w-full px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-500 block mb-1">
+                          Số Biên Lai (Giấy){" "}
+                          <span className="text-[9px] opacity-70">(Tùy chọn)</span>:
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="VD: 00125..."
+                          value={receiptNumber}
+                          onChange={(e) => setReceiptNumber(e.target.value)}
+                          className="w-full px-3 py-1.5 text-xs font-mono font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+                      </div>
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="text-[11px] font-semibold text-slate-500 block mb-1">
-                      Số tiền thực thu (VNĐ):
-                    </label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={customAmount === 0 ? "" : customAmount}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setCustomAmount(val === "" ? 0 : Number(val));
-                      }}
-                      className="w-full px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none"
-                    />
-                  </div>
+                  {/* Primary CTA */}
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={handleConfirmPaid}
+                    className="w-full py-3 text-xs font-black rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/20 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>
+                      {isSubmitting
+                        ? "Đang lưu đối soát..."
+                        : `Xác Nhận ĐÃ ĐÓNG (${formatVND(customAmount)})`}
+                    </span>
+                  </button>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="text-[11px] font-semibold text-slate-500 block mb-1">
-                      Ghi chú đối soát (VD: CK, Tiền mặt):
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Nhập ghi chú thanh toán nếu có..."
-                      value={auditNote}
-                      onChange={(e) => setAuditNote(e.target.value)}
-                      className="w-full px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] font-semibold text-slate-500 block mb-1">
-                      Số Biên Lai (Giấy) <span className="text-[9px] opacity-70">(Tùy chọn)</span>:
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="VD: 00125..."
-                      value={receiptNumber}
-                      onChange={(e) => setReceiptNumber(e.target.value)}
-                      className="w-full px-3 py-1.5 text-xs font-mono font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                </div>
-              </div>
+              )}
             </div>
           )}
 

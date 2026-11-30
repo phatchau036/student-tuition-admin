@@ -7,6 +7,19 @@
 
 ## 1. Lịch sử Phiên bản
 
+### [v2.15.0] - 2026-11-30
+- **⭐ TRỢ LÝ AI & ZALO BOT TOÀN NĂNG (25 TOOLS), TÁI THIẾT KẾ UI MINIMALIST SAAS & HARNESS 13 BẤT BIẾN:**
+  - **Trợ lý AI & Zalo Bot Toàn năng cho Quản trị Cơ sở (25 Tools & Xác nhận 2 bước):**
+    - Mở rộng lên **25 Function Calling tools** (10 tra cứu + 15 thao tác bao phủ toàn bộ nghiệp vụ `/admin`: học sinh, giáo viên, lớp học & sĩ số/chỗ trống, giao dịch SePay & cài đặt VietQR/SePay, biến động trạng thái, nhắc học phí, cài đặt cơ sở/giờ mở cửa/4 thông báo Zalo, nhân viên & nhóm quyền RBAC, điều chỉnh học phí, học bù 4 trạng thái & Ví giờ, điểm danh từng em hoặc cả lớp kèm bài tập, thu phí, duyệt/từ chối đơn nghỉ giáo viên).
+    - Tích hợp **Cơ chế Xác nhận 2 bước (`aiConfirmGuard.ts`)** cho thao tác xóa và thay đổi tài khoản/phân quyền/bảo mật; bộ khớp tiếng Việt chuẩn NFC/NFD/không dấu (`aiCatalogMatch.ts`); bộ bảo vệ tách bạch SĐT với Zalo Chat ID (`aiZaloChatId.ts`) tự chặn gán nhầm; Local Poller 24/7 dùng hàng đợi độc lập theo từng `chatId` chống nghẽn/mất tin; Web Admin Chat hỗ trợ slash commands, nút xác nhận inline `OK/Hủy` và tự động làm mới Dashboard khi dữ liệu thay đổi.
+  - **Tái thiết kế Giao diện Minimalist SaaS & Loại bỏ Trùng lặp Đa cổng:**
+    - Đồng bộ trải nghiệm Minimalist SaaS (`indigo-600`, `slate`, hỗ trợ trọn vẹn Light/Dark mode và nút chạm di động `>= 44px`) trên `/admin`, `/giao-vien` và `/phu-huynh`; gom Sidebar 5 khu vực làm việc (`DashboardSidebar`, `AdminWorkspaceTabs`), trích xuất `ZaloConnectModal`, `ChangePasswordModal`, `ParentFeedbackInboxModal`, `StudentHoverPopover`.
+    - Tái thiết kế toàn bộ trang Cài đặt Hệ thống Cơ sở từ 8 tab xuống **4 phân nhóm** (`TrainingScheduleTab`, `TuitionSettingsTab`, `ReconciliationTab`, `ZaloBotTab`) kèm theo dõi thay đổi chưa lưu (dirty-tracking) và thanh lưu sticky.
+  - **Tách bạch Giờ mở cửa Cơ sở & Sĩ số Lớp học (SSOT):**
+    - Tách rõ Giờ mở cửa cơ sở (`OperatingHoursSection`) khỏi sĩ số lớp học (`classes.max_students` làm nguồn sự thật duy nhất kết hợp ngưỡng cảnh báo `crowded_threshold_percent`); gỡ các cấu hình/bộ lọc khung giờ và sĩ số trùng lặp trên Cài đặt, Học sinh, Lịch học bù và Cổng Giáo viên/Phụ huynh.
+  - **Nâng cấp Automated Harness (13 Bất biến) & 70 Unit Tests:**
+    - Nâng cấp `scripts/check-guardrails.js` lên 13 bất biến kiến trúc (File-Size Ratchet `<= 650` dòng cho file mới, rút 4 file lớn cũ khỏi danh sách trần legacy, kiểm tra ranh giới Client/Server, đối soát API & RBAC AI tools, Pre-commit guardrails, Git leak guard) và mở rộng lên **70 unit tests trên 10 file** (`tests/unit/`).
+
 ### [v2.14.1] - 2026-11-28
 - **⭐ CHUẨN HÓA ENGINEERING HANDBOOK (13 FILE) & AUTOMATED QUALITY HARNESS:**
   - **Hợp nhất bộ tài liệu kỹ thuật:** Rút gọn và nâng cấp từ 23 file rời rạc thành bộ **13 Engineering Docs chuẩn công ty** (`INDEX`, `ONBOARDING`, `ARCHITECTURE`, `DATABASE`, `API_REFERENCE`, `AUTH_SECURITY`, `DOMAIN_PLAYBOOK`, `FRONTEND_GUIDE`, `CODE_STANDARDS`, `TESTING_AND_HARNESS`, `OPERATIONS`, `DECISIONS`, `CHANGELOG`), đồng bộ 100% với 40 API routes, 27 bảng SQLite và 11 thư mục `src/features/`.
@@ -68,6 +81,7 @@
 
 | Ngày | Phiên bản | Tóm tắt thay đổi | Người duyệt |
 |---|---|---|---|
+| 2026-11-30 | v2.15.0 | Trợ lý AI & Zalo Bot 25 tools + xác nhận 2 bước, tái thiết kế UI Minimalist SaaS & Cài đặt 4 tab, tách bạch Giờ mở cửa/Sĩ số lớp, nâng cấp Harness 13 bất biến & 70 unit tests | Main Agent |
 | 2026-11-28 | v2.14.1 | Chuẩn hóa bộ 13 tài liệu kỹ thuật & xây dựng automated guardrails harness (`check-guardrails.js`, `npm run verify`, `no-alert`, Node 24 CI) | `qa-walkthrough` / Main Agent |
 | 2026-11-28 | v2.14.0 | Hoàn thiện bảo mật đa cổng (`scrypt`, HMAC, cô lập tenant), sửa lỗi ví giờ/biên lai/Zalo/inline confirm, tách gọn 6 file monolith & thêm 23 unit tests | `security-auditor` / Main Agent |
 | 2026-11-20 | v2.10.0–v2.13.0 | Chuẩn hóa chất lượng codebase Giai đoạn 1–2, SQL service layer, key-remount modals, `schoolSettings` & Localhost Guard | Main Agent |

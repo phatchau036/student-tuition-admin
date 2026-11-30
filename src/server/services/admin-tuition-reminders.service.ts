@@ -18,10 +18,9 @@ import { createLogger } from "@/lib/logger";
 import { getTodayDateStr } from "@/lib/tuition";
 import { getSchoolSettings } from "@/server/settings/schoolSettings";
 import { getErrorMessage } from "@/lib/errors";
+import { sendZaloBotTextMessage } from "@/lib/zaloBot";
 
 const log = createLogger("api/admin/tuition-reminders");
-
-const ZALO_BOT_BASE_URL = "https://bot-api.zapps.me";
 
 // GET /api/admin/tuition-reminders?month=YYYY-MM - Lấy danh sách và trạng thái nhắc học phí
 export async function handleAdminTuitionRemindersGet(req: Request) {
@@ -184,6 +183,7 @@ export async function handleAdminTuitionRemindersPost(req: Request) {
       reminded_by,
       note,
       text,
+      custom_message,
       items,
     } = body;
 
@@ -282,21 +282,18 @@ export async function handleAdminTuitionRemindersPost(req: Request) {
         );
       }
 
+      const rawText =
+        typeof text === "string" && text.trim()
+          ? text
+          : typeof custom_message === "string" && custom_message.trim()
+            ? custom_message
+            : "";
       const messageText =
-        text || `Trung tâm thông báo học phí tháng ${currentMonth}: Số tiền cần đóng ${amount} đ.`;
+        rawText ||
+        `Trung tâm thông báo học phí tháng ${currentMonth}: Số tiền cần đóng ${amount} đ.`;
 
       // Gửi request tới Zalo Bot API
-      const url = `${ZALO_BOT_BASE_URL}/bot${botToken}/sendMessage`;
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: messageText.trim().slice(0, 2000),
-        }),
-      });
-
-      const data = await res.json();
+      const data = await sendZaloBotTextMessage(botToken, chatId, messageText);
       if (data.ok) {
         // Ghi log vào tuition_reminders
         const id = "remind-bot-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7);
@@ -420,16 +417,11 @@ export async function handleAdminTuitionRemindersPost(req: Request) {
               ? schoolCfg
               : await getSchoolSettings(stInfo.schoolId);
           const itemToken = itemSchoolCfg.zalo_bot_token.trim() || botToken;
-          const url = `${ZALO_BOT_BASE_URL}/bot${itemToken}/sendMessage`;
-          const res = await fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              chat_id: resolvedChatId,
-              text: String(itemText || "").slice(0, 2000),
-            }),
-          });
-          const data = await res.json();
+          const data = await sendZaloBotTextMessage(
+            itemToken,
+            resolvedChatId,
+            String(itemText || "")
+          );
           if (data.ok) {
             successCount++;
             const id = "remind-bot-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7);

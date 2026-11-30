@@ -25,15 +25,19 @@ import {
   Building2,
   GraduationCap,
   CheckCircle2,
-  UserCheck,
   Check,
-  UserPlus,
   CalendarDays,
 } from "lucide-react";
+
+function doesDayMatchAssignment(taDay: string | undefined, targetDay: string): boolean {
+  if (!taDay || taDay === "Tất cả các ngày") return true;
+  return taDay.includes(targetDay);
+}
 
 interface ClassManagementModalProps {
   isOpen: boolean;
   onClose: () => void;
+  inlineMode?: boolean;
   classes: ClassRoom[];
   teachers: Teacher[];
   subjects: Subject[];
@@ -54,6 +58,7 @@ const COLOR_PRESETS = [
 export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
   isOpen,
   onClose,
+  inlineMode = false,
   classes,
   teachers,
   subjects,
@@ -73,7 +78,6 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
   const [maxStudents, setMaxStudents] = useState<number>(15);
   const [room, setRoom] = useState("");
   const [color, setColor] = useState("indigo");
-  const [note, setNote] = useState("");
   const [status, setStatus] = useState<"active" | "closed">("active");
 
   // Khung giờ hoạt động của lớp (ví dụ: Thứ 2-4-6 mở từ 17:00 - 20:00)
@@ -82,15 +86,9 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
   // Phân công giáo viên vào ca trong lớp (nhiều GV, có thể cùng ca hoặc nối ca)
   const [teacherAssignments, setTeacherAssignments] = useState<ClassTeacherAssignment[]>([]);
 
-  // Gán học sinh vào lớp (mảng ID)
-  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
-  const [isSelectingStudents, setIsSelectingStudents] = useState(false);
-  const [studentSearchKeyword, setStudentSearchKeyword] = useState("");
-
   // Tìm kiếm & Filter danh sách lớp
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedSubjectFilter, setSelectedSubjectFilter] = useState("ALL");
-  const [selectedTeacherFilter, _setSelectedTeacherFilter] = useState("ALL");
 
   // Chế độ xem phân công ca dạy: "by_day" (theo thứ trong tuần) hoặc "by_teacher" (theo giáo viên)
   const [shiftViewMode, setShiftViewMode] = useState<"by_day" | "by_teacher">("by_day");
@@ -108,7 +106,6 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
     setMaxStudents(15);
     setRoom("Phòng 101");
     setColor("indigo");
-    setNote("");
     setStatus("active");
     setScheduleItems([
       { id: "sch-1", day: "Thứ 2", start_time: "17:00", end_time: "20:00" },
@@ -148,17 +145,15 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
             ]
           : []
     );
-    setSelectedStudentIds([]);
-    setIsSelectingStudents(false);
   };
 
   useEffect(() => {
-    if (isOpen && !isEditing) {
+    if ((isOpen || inlineMode) && !isEditing) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo/tải dữ liệu một lần khi mount; modal remount bằng `key` mỗi lần mở nên không đồng bộ theo prop.
       resetForm();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component, chỉ gọi khi mở modal/mount; thêm vào deps sẽ gây gọi lại vô hạn. Sẽ chuyển sang useCallback ở Giai đoạn 2.
-  }, [isOpen]);
+  }, [isOpen, inlineMode]);
 
   // Thêm khung giờ lớp
   const handleAddScheduleItem = () => {
@@ -221,7 +216,6 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
     setMaxStudents(cls.max_students || 15);
     setRoom(cls.room || "");
     setColor(cls.color || "indigo");
-    setNote(cls.note || "");
     setStatus(cls.status || "active");
 
     try {
@@ -258,12 +252,6 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
       }
     } catch {
       setTeacherAssignments([]);
-    }
-
-    if (Array.isArray(cls.students)) {
-      setSelectedStudentIds(cls.students.map((s) => s.id));
-    } else {
-      setSelectedStudentIds([]);
     }
   };
 
@@ -302,9 +290,7 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
           schedule_json: JSON.stringify(scheduleItems),
           teacher_assignments_json: JSON.stringify(teacherAssignments),
           color,
-          note: note.trim(),
           status,
-          assigned_student_ids: selectedStudentIds,
         }),
       });
 
@@ -359,76 +345,63 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
       const matchSubject =
         selectedSubjectFilter === "ALL" || c.subject_id === selectedSubjectFilter;
 
-      let matchTeacher = selectedTeacherFilter === "ALL";
-      if (selectedTeacherFilter !== "ALL") {
-        if (c.teacher_id === selectedTeacherFilter) matchTeacher = true;
-        try {
-          if (c.teacher_assignments_json) {
-            const parsed = JSON.parse(c.teacher_assignments_json);
-            if (
-              Array.isArray(parsed) &&
-              parsed.some((a: DbRow) => a.teacher_id === selectedTeacherFilter)
-            ) {
-              matchTeacher = true;
-            }
-          }
-        } catch {
-          /* Bỏ qua có chủ đích: lỗi không ảnh hưởng luồng chính. */
-        }
-      }
-
-      return matchQuery && matchSubject && matchTeacher;
+      return matchQuery && matchSubject;
     });
-  }, [classes, searchQuery, selectedSubjectFilter, selectedTeacherFilter]);
+  }, [classes, searchQuery, selectedSubjectFilter]);
 
   const getColorMeta = (colorVal?: string) => {
     return COLOR_PRESETS.find((c) => c.val === colorVal) || COLOR_PRESETS[0];
   };
 
-  const filteredStudentsForSelect = useMemo(() => {
-    if (!studentSearchKeyword.trim()) return students;
-    const q = studentSearchKeyword.toLowerCase();
-    return students.filter(
-      (s) => s.name.toLowerCase().includes(q) || (s.phone && s.phone.includes(q))
-    );
-  }, [students, studentSearchKeyword]);
-
-  if (!isOpen) return null;
+  if (!isOpen && !inlineMode) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 md:p-6 overflow-y-auto font-sans animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl w-full max-w-6xl shadow-2xl flex flex-col max-h-[95vh] overflow-hidden">
+    <div
+      className={
+        inlineMode
+          ? "w-full font-sans"
+          : "fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 md:p-6 overflow-y-auto font-sans"
+      }
+    >
+      <div
+        className={
+          inlineMode
+            ? "bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl w-full flex flex-col overflow-hidden ui-fade-in"
+            : "bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl w-full max-w-6xl shadow-2xl flex flex-col max-h-[95vh] overflow-hidden ui-scale-in"
+        }
+      >
         {/* ================= HEADER ================= */}
-        <div className="px-6 py-4.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-gradient-to-r from-slate-50 via-indigo-50/30 to-white dark:from-slate-900 dark:via-indigo-950/20 dark:to-slate-900 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500 to-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-500/25 ring-4 ring-indigo-50 dark:ring-indigo-950/50">
-              <Layers className="w-6 h-6 stroke-[2.2]" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2.5">
-                <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
-                  Quản Lý Lớp Học & Phân Công Ca Dạy
-                </h2>
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">
-                  <Building2 className="w-3 h-3" />
-                  Mô hình Lớp trung tâm
-                </span>
+        {!inlineMode && (
+          <div className="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-900 flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
+                <Layers className="w-4 h-4" />
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Sĩ số áp dụng chung cho cả lớp • Phân công nhiều giáo viên theo từng khung giờ
-                (17h-18h Cô Điệp, 18h-20h Thầy Phong)
-              </p>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+                    Quản Lý Lớp Học &amp; Phân Công Ca Dạy
+                  </h2>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                    <Building2 className="w-3 h-3" />
+                    Mô hình Lớp trung tâm
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Sĩ số áp dụng chung cho cả lớp • Phân công nhiều giáo viên theo từng khung giờ
+                </p>
+              </div>
             </div>
-          </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-2 rounded-2xl hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        )}
 
         {/* ================= BODY CHÍNH (2 CỘT) ================= */}
         <div className="p-4 sm:p-6 overflow-hidden flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 bg-slate-50/50 dark:bg-slate-950/30">
@@ -751,75 +724,6 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
                 </div>
               </div>
 
-              {/* 4. Gán học sinh vào lớp */}
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                    <UserCheck className="w-3.5 h-3.5 text-indigo-600" /> Học sinh trong lớp (
-                    {selectedStudentIds.length}/{maxStudents})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setIsSelectingStudents(!isSelectingStudents)}
-                    className="text-xs font-bold text-indigo-600 hover:underline cursor-pointer flex items-center gap-1"
-                  >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    <span>{isSelectingStudents ? "Đóng danh sách" : "Thêm / Chọn học sinh"}</span>
-                  </button>
-                </div>
-
-                {isSelectingStudents && (
-                  <div className="p-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-2">
-                    <input
-                      type="text"
-                      placeholder="Tìm học sinh theo tên, SĐT..."
-                      value={studentSearchKeyword}
-                      onChange={(e) => setStudentSearchKeyword(e.target.value)}
-                      className="w-full px-3 py-1.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 outline-none"
-                    />
-
-                    <div className="max-h-36 overflow-y-auto space-y-1 scrollbar-thin">
-                      {filteredStudentsForSelect.map((st) => {
-                        const isPicked = selectedStudentIds.includes(st.id);
-                        return (
-                          <div
-                            key={st.id}
-                            onClick={() => {
-                              if (isPicked) {
-                                setSelectedStudentIds(
-                                  selectedStudentIds.filter((id) => id !== st.id)
-                                );
-                              } else {
-                                if (selectedStudentIds.length >= maxStudents) {
-                                  showToast(
-                                    `Lớp đã đạt sĩ số tối đa (${maxStudents} học sinh)!`,
-                                    "error"
-                                  );
-                                  return;
-                                }
-                                setSelectedStudentIds([...selectedStudentIds, st.id]);
-                              }
-                            }}
-                            className={`p-2 rounded-xl text-xs font-bold cursor-pointer transition flex items-center justify-between ${
-                              isPicked
-                                ? "bg-indigo-50 border border-indigo-400 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 shadow-2xs"
-                                : "bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300"
-                            }`}
-                          >
-                            <span className="truncate">
-                              {st.name} ({st.phone})
-                            </span>
-                            {isPicked && (
-                              <Check className="w-3.5 h-3.5 stroke-[3] text-indigo-600 shrink-0" />
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-
               {/* Màu sắc & Trạng thái */}
               <div className="flex items-center justify-between pt-1">
                 <div className="flex items-center gap-1.5">
@@ -860,11 +764,7 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
               >
                 <Save className="w-4 h-4" />
                 <span>
-                  {isSaving
-                    ? "Đang lưu..."
-                    : isEditing
-                      ? "Lưu Cập Nhật Lớp"
-                      : "+ Lưu & Thêm Lớp Học"}
+                  {isSaving ? "Đang lưu..." : isEditing ? "Lưu Cập Nhật Lớp" : "Lưu & Thêm Lớp Học"}
                 </span>
               </button>
             </form>
@@ -874,18 +774,43 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
           <div className="lg:col-span-6 flex flex-col bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-sm overflow-hidden">
             {/* Header & Bộ lọc */}
             <div className="p-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 space-y-3 shrink-0">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200">
                     Danh Sách Lớp ({filteredClasses.length})
                   </span>
+                  {isEditing && (
+                    <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 px-2 py-0.5 rounded-xl border border-amber-200 dark:border-amber-900/60 flex items-center gap-1">
+                      <Edit2 className="w-3 h-3" /> Đang chỉnh sửa
+                    </span>
+                  )}
                 </div>
 
-                {isEditing && (
-                  <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-0.5 rounded-xl border border-amber-200 dark:border-amber-900/60 flex items-center gap-1">
-                    <Edit2 className="w-3 h-3" /> Đang chỉnh sửa
-                  </span>
-                )}
+                {/* Switch Chế độ xem toàn cục: Theo Lịch Tuần / Theo Giáo Viên */}
+                <div className="flex items-center p-0.5 rounded-xl bg-slate-200/80 dark:bg-slate-800 text-[10px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setShiftViewMode("by_day")}
+                    className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                      shiftViewMode === "by_day"
+                        ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-2xs"
+                        : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
+                    }`}
+                  >
+                    Theo Lịch Tuần
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShiftViewMode("by_teacher")}
+                    className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                      shiftViewMode === "by_teacher"
+                        ? "bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-2xs"
+                        : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
+                    }`}
+                  >
+                    Theo Giáo Viên
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -920,7 +845,6 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
               {filteredClasses.map((cls) => {
                 const colorMeta = getColorMeta(cls.color);
                 const isCurrentEditing = editingClassId === cls.id;
-                const _isFull = (cls.student_count || 0) >= cls.max_students;
 
                 let scheduleItemsList: ClassScheduleItem[] = [];
                 try {
@@ -1015,16 +939,19 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
                     </div>
 
                     {/* Sĩ số của LỚP: chỉ ghi số học sinh thực tế */}
-                    <div className="flex items-center justify-between text-xs py-0.5">
+                    <div className="flex items-center justify-between gap-2 text-xs py-0.5 flex-wrap">
                       <span className="text-slate-500 font-medium">
-                        Sĩ số lớp:{" "}
+                        Đang theo học:{" "}
                         <strong className="text-slate-900 dark:text-white font-bold">
                           {cls.student_count || 0} học sinh
-                        </strong>
+                        </strong>{" "}
+                        <span className="text-[11px] text-slate-400">
+                          (tối đa {cls.max_students || 15} HS/ca)
+                        </span>
                       </span>
-                      {cls.room && (
-                        <span className="text-[11px] font-semibold text-slate-400">{cls.room}</span>
-                      )}
+                      <span className="text-[11px] text-slate-400">
+                        Gán học sinh tại hồ sơ Học sinh
+                      </span>
                     </div>
 
                     {/* ⭐ DANH SÁCH GIÁO VIÊN ĐỨNG CA TRONG LỚP NÀY */}
@@ -1034,32 +961,6 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
                           <GraduationCap className="w-4 h-4 text-emerald-600" /> Phân công ca dạy (
                           {teacherAssignmentsList.length} ca)
                         </span>
-
-                        {/* Switch Chế độ xem: Theo Tuần / Theo Giáo Viên */}
-                        <div className="flex items-center p-0.5 rounded-xl bg-slate-200/80 dark:bg-slate-700/80 text-[10px] font-bold">
-                          <button
-                            type="button"
-                            onClick={() => setShiftViewMode("by_day")}
-                            className={`px-2 py-0.5 rounded-lg transition ${
-                              shiftViewMode === "by_day"
-                                ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-2xs"
-                                : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
-                            }`}
-                          >
-                            Theo Lịch Tuần
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setShiftViewMode("by_teacher")}
-                            className={`px-2 py-0.5 rounded-lg transition ${
-                              shiftViewMode === "by_teacher"
-                                ? "bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-2xs"
-                                : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
-                            }`}
-                          >
-                            Theo Giáo Viên
-                          </button>
-                        </div>
                       </div>
 
                       {teacherAssignmentsList.length === 0 ? (
@@ -1070,9 +971,9 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
                         /* CHẾ ĐỘ 1: THEO LỊCH TUẦN (Thứ 2 -> Chủ Nhật) */
                         <div className="space-y-2">
                           {DAYS_OF_WEEK.map((dayName) => {
-                            // Lọc các ca áp dụng cho thứ này
-                            const dayShifts = teacherAssignmentsList.filter(
-                              (ta) => !ta.day || ta.day === "Tất cả các ngày" || ta.day === dayName
+                            // Lọc các ca áp dụng cho thứ này (hỗ trợ cả chuỗi ghép "Thứ 2, Thứ 4, Thứ 6")
+                            const dayShifts = teacherAssignmentsList.filter((ta) =>
+                              doesDayMatchAssignment(ta.day, dayName)
                             );
                             if (dayShifts.length === 0) return null;
 
@@ -1114,10 +1015,12 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
                                           if (Array.isArray(parsed)) {
                                             matchSlot = parsed.some((item: DbRow) => {
                                               const matchD =
-                                                !ta.day ||
-                                                ta.day === "Tất cả các ngày" ||
-                                                ta.day === item.day;
-                                              if (!matchD || item.day !== dayName) return false;
+                                                item.day === dayName &&
+                                                doesDayMatchAssignment(
+                                                  ta.day,
+                                                  String(item.day || "")
+                                                );
+                                              if (!matchD) return false;
                                               if (!item.start_time) return true;
                                               const [stH] = item.start_time.split(":").map(Number);
                                               return stH >= taSh && stH < taEh;
@@ -1261,10 +1164,10 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
                                           const parsed = JSON.parse(st.schedule_details_json);
                                           if (Array.isArray(parsed)) {
                                             matchSlot = parsed.some((item: DbRow) => {
-                                              const matchDay =
-                                                !ta.day ||
-                                                ta.day === "Tất cả các ngày" ||
-                                                ta.day === item.day;
+                                              const matchDay = doesDayMatchAssignment(
+                                                ta.day,
+                                                String(item.day || "")
+                                              );
                                               if (!matchDay) return false;
                                               if (!item.start_time) return true;
                                               const [stH] = item.start_time.split(":").map(Number);
@@ -1375,41 +1278,43 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
         </div>
 
         {/* ================= FOOTER ================= */}
-        <div className="px-6 py-4 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 flex items-center justify-between shrink-0">
-          <div className="text-xs text-slate-500 hidden sm:flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-            <span>
-              Mô hình Lớp trung tâm: Sĩ số tính cho Lớp, Giáo viên được gán theo từng khung giờ linh
-              hoạt
-            </span>
-          </div>
-
-          <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-5 py-2 text-xs font-bold rounded-2xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
-            >
-              Đóng
-            </button>
-            <button
-              type="submit"
-              form="class-management-form"
-              disabled={isSaving}
-              className="px-6 py-2 text-xs font-black uppercase tracking-wider text-white bg-indigo-600 hover:bg-indigo-700 transition shadow-lg shadow-indigo-600/30 disabled:opacity-50 cursor-pointer flex items-center gap-2 active:scale-95 rounded-2xl"
-            >
-              <Save className="w-4 h-4" />
+        {!inlineMode && (
+          <div className="px-6 py-4 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 flex items-center justify-between shrink-0">
+            <div className="text-xs text-slate-500 hidden sm:flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
               <span>
-                {isSaving ? "Đang lưu..." : isEditing ? "Lưu Cập Nhật Lớp" : "+ Thêm Lớp Học"}
+                Mô hình Lớp trung tâm: Sĩ số tính cho Lớp, Giáo viên được gán theo từng khung giờ
+                linh hoạt
               </span>
-            </button>
+            </div>
+
+            <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-5 py-2 text-xs font-bold rounded-2xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="submit"
+                form="class-management-form"
+                disabled={isSaving}
+                className="px-6 py-2 text-xs font-black uppercase tracking-wider text-white bg-indigo-600 hover:bg-indigo-700 transition shadow-lg shadow-indigo-600/30 disabled:opacity-50 cursor-pointer flex items-center gap-2 active:scale-95 rounded-2xl"
+              >
+                <Save className="w-4 h-4" />
+                <span>
+                  {isSaving ? "Đang lưu..." : isEditing ? "Lưu Cập Nhật Lớp" : "Thêm Lớp Học"}
+                </span>
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Modal xác nhận xóa */}
         {classToDelete && (
-          <div className="fixed inset-0 z-60 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4 animate-in fade-in zoom-in-95">
+          <div className="fixed inset-0 z-60 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4 ui-scale-in">
               <div className="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 flex items-center justify-center mx-auto ring-4 ring-rose-50 dark:ring-rose-950/30">
                 <Trash2 className="w-6 h-6 stroke-[2.2]" />
               </div>

@@ -4,20 +4,15 @@ import React, { useState, useMemo, useEffect } from "react";
 import { Student, Teacher, TimeSlot, Subject, ClassRoom, DbRow } from "@/lib/types";
 import { parseStudentScheduleSlots } from "@/lib/tuition";
 import {
-  Clock,
   GraduationCap,
   Users,
   Search,
-  BookOpen,
   Printer,
   Sparkles,
   CheckCircle2,
   AlertCircle,
-  Phone,
   LayoutGrid,
   Columns,
-  User,
-  ArrowRight,
 } from "lucide-react";
 import {
   DAYS_OF_WEEK,
@@ -30,6 +25,8 @@ import { WeekGridView } from "./matrix/WeekGridView";
 import { SingleDayView } from "./matrix/SingleDayView";
 import { TeacherCentricView } from "./matrix/TeacherCentricView";
 import { SlotZoomModal } from "./matrix/SlotZoomModal";
+import { StudentHoverPopover } from "./matrix/StudentHoverPopover";
+import { ScheduleAvailabilityModal } from "./ScheduleAvailabilityModal";
 
 interface ClassroomScheduleMatrixProps {
   students: Student[];
@@ -56,7 +53,7 @@ interface ClassroomScheduleMatrixProps {
   canEditSchedule?: boolean;
   canViewTuition?: boolean;
   canCreateStudent?: boolean;
-  onOpenConsultation?: () => void;
+  canConsultSchedule?: boolean;
 }
 
 export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = ({
@@ -71,7 +68,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
   canEditSchedule = true,
   canViewTuition = true,
   canCreateStudent = true,
-  onOpenConsultation,
+  canConsultSchedule = true,
 }) => {
   const todayName = useMemo(() => {
     const dayIndex = new Date().getDay();
@@ -79,9 +76,9 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
     return map[dayIndex];
   }, []);
 
-  const [viewMode, setViewMode] = useState<"week_grid" | "single_day" | "teacher_centric">(
-    "week_grid"
-  );
+  const [viewMode, setViewMode] = useState<
+    "week_grid" | "single_day" | "teacher_centric" | "availability"
+  >("week_grid");
   const [activeDay, setActiveDay] = useState<string>(() => {
     const dayIndex = new Date().getDay();
     const map = ["Chủ Nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
@@ -284,6 +281,25 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
       }
     });
 
+    classes.forEach((cls) => {
+      if (cls.status === "closed" || !cls.schedule_json) return;
+      try {
+        const items = JSON.parse(cls.schedule_json);
+        if (Array.isArray(items)) {
+          items.forEach((it: { start_time?: string }) => {
+            if (it?.start_time) {
+              const h = parseInt(String(it.start_time).split(":")[0], 10);
+              if (!isNaN(h) && h >= 0 && h <= 23) {
+                hourSet.add(`${String(h).padStart(2, "0")}h`);
+              }
+            }
+          });
+        }
+      } catch {
+        /* Bỏ qua có chủ đích: lỗi không ảnh hưởng luồng chính. */
+      }
+    });
+
     students.forEach((st) => {
       if (st.status === "dropped") return;
       const slots = parseStudentScheduleSlots(st, teachers);
@@ -336,13 +352,16 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
   }, [
     students,
     timeSlots,
+    classes,
     teachers,
     hideEmptyHours,
     matrixData,
     selectedTeacherFilter,
+    selectedClassFilter,
     selectedPaymentStatusFilter,
     searchQuery,
     selectedSubjectFilter,
+    isHotspotMode,
   ]);
 
   const getSlotFilteredEntries = (day: string, hour: string): StudentSlotEntry[] => {
@@ -404,6 +423,36 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
     return { totalSlots, paidCount, unpaidCount, unassignedCount };
   }, [matrixData, allWeekHours]);
 
+  const filteredMatrixData = useMemo(() => {
+    const next: Record<string, Record<string, Record<string, StudentSlotEntry[]>>> = {};
+    for (const d of DAYS_OF_WEEK) {
+      next[d] = {};
+      const dayMap = matrixData[d] || {};
+      for (const h in dayMap) {
+        next[d][h] = {};
+        const hourMap = dayMap[h] || {};
+        for (const tcId in hourMap) {
+          next[d][h][tcId] = hourMap[tcId].filter(
+            (item) =>
+              isStudentMatched(item.student) &&
+              isSubjectMatched(item.subjectName, item.student.subject_id)
+          );
+        }
+      }
+    }
+    return next;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Tái sử dụng matcher hiện tại.
+  }, [
+    matrixData,
+    selectedClassFilter,
+    selectedSubjectFilter,
+    selectedPaymentStatusFilter,
+    searchQuery,
+    isHotspotMode,
+    subjects,
+    canViewTuition,
+  ]);
+
   const dayStatsMap = useMemo(() => {
     const map: Record<string, { total: number; unpaid: number; unassigned: number }> = {};
     for (const d of DAYS_OF_WEEK) {
@@ -442,10 +491,12 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
     matrixData,
     allWeekHours,
     selectedTeacherFilter,
+    selectedClassFilter,
     selectedPaymentStatusFilter,
     searchQuery,
     selectedSubjectFilter,
     isHotspotMode,
+    subjects,
   ]);
 
   const singleDayHours = useMemo(() => {
@@ -460,10 +511,12 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
     activeDay,
     matrixData,
     selectedTeacherFilter,
+    selectedClassFilter,
     selectedPaymentStatusFilter,
     searchQuery,
     selectedSubjectFilter,
     isHotspotMode,
+    subjects,
   ]);
 
   const zoomSlotData = useMemo<ZoomSlotData | null>(() => {
@@ -560,30 +613,17 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
   ]);
 
   return (
-    <div className="space-y-4 font-sans animate-in fade-in duration-200">
+    <div className="space-y-4 font-sans ui-fade-in">
       {/* THANH CÔNG CỤ 2 TẦNG */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-3 shadow-xs space-y-2.5">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3 space-y-2.5">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="relative p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl text-xs font-bold w-full sm:w-[420px] flex items-center select-none">
-            <div
-              className="absolute top-1 bottom-1 rounded-xl bg-indigo-600 shadow-sm transition-all duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)] pointer-events-none"
-              style={{
-                left:
-                  viewMode === "week_grid"
-                    ? "4px"
-                    : viewMode === "single_day"
-                      ? "calc(33.333% + 2px)"
-                      : "calc(66.666%)",
-                width: "calc(33.333% - 4px)",
-              }}
-            />
-
+          <div className="p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl text-xs font-semibold w-full sm:w-auto flex items-center gap-1 overflow-x-auto scrollbar-none select-none">
             <button
               type="button"
               onClick={() => setViewMode("week_grid")}
-              className={`relative z-10 flex-1 px-3 py-1.5 rounded-xl transition-colors duration-200 flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
                 viewMode === "week_grid"
-                  ? "text-white font-black"
+                  ? "bg-indigo-600 text-white"
                   : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
@@ -597,9 +637,9 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
                 setViewMode("single_day");
                 setActiveDay(todayName);
               }}
-              className={`relative z-10 flex-1 px-3 py-1.5 rounded-xl transition-colors duration-200 flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
                 viewMode === "single_day"
-                  ? "text-white font-black"
+                  ? "bg-indigo-600 text-white"
                   : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
@@ -610,60 +650,64 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
             <button
               type="button"
               onClick={() => setViewMode("teacher_centric")}
-              className={`relative z-10 flex-1 px-3 py-1.5 rounded-xl transition-colors duration-200 flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
                 viewMode === "teacher_centric"
-                  ? "text-white font-black"
+                  ? "bg-indigo-600 text-white"
                   : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               <GraduationCap className="w-3.5 h-3.5" />
               <span>Theo GV</span>
             </button>
-          </div>
 
-          <div className="hidden md:flex items-center gap-3 px-3 py-1.5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 text-xs">
-            <span className="text-slate-300 dark:text-slate-700">•</span>
-            <span className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1">
-              <Users className="w-3.5 h-3.5 text-indigo-500" />
-              <strong>{overallStats.totalSlots}</strong> lượt học
-            </span>
-            {canViewTuition && (
-              <>
-                <span className="text-slate-300 dark:text-slate-700">•</span>
-                <span className="font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <strong>{overallStats.paidCount}</strong> đã đóng
-                </span>
-                {overallStats.unpaidCount > 0 && (
-                  <>
-                    <span className="text-slate-300 dark:text-slate-700">•</span>
-                    <span className="font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1">
-                      <AlertCircle className="w-3.5 h-3.5" />
-                      <strong>{overallStats.unpaidCount}</strong> chưa đóng
-                    </span>
-                  </>
-                )}
-              </>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-            {onOpenConsultation && (
+            {canConsultSchedule && (
               <button
                 type="button"
-                onClick={onOpenConsultation}
-                className="px-3 py-1.5 text-xs font-bold rounded-xl border border-amber-200 dark:border-amber-800/80 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 text-amber-900 dark:text-amber-300 flex items-center gap-1.5 transition cursor-pointer active:scale-95 shadow-2xs"
-                title="Mở bảng tra cứu chỗ trống và sao chép mẫu tin nhắn Zalo tư vấn phụ huynh"
+                onClick={() => setViewMode("availability")}
+                className={`px-3 py-1.5 rounded-lg transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  viewMode === "availability"
+                    ? "bg-indigo-600 text-white"
+                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+                }`}
               >
-                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                <span>Tư Vấn Ca Trống</span>
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Ca Trống &amp; Tư Vấn</span>
               </button>
             )}
+          </div>
 
+          {viewMode !== "availability" && (
+            <div className="hidden md:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 text-xs">
+              <span className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1">
+                <Users className="w-3.5 h-3.5 text-indigo-500" />
+                <strong>{overallStats.totalSlots}</strong> lượt học
+              </span>
+              {canViewTuition && (
+                <>
+                  <span className="text-slate-300 dark:text-slate-700">•</span>
+                  <span className="font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <strong>{overallStats.paidCount}</strong> đã đóng
+                  </span>
+                  {overallStats.unpaidCount > 0 && (
+                    <>
+                      <span className="text-slate-300 dark:text-slate-700">•</span>
+                      <span className="font-semibold text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                        <AlertCircle className="w-3.5 h-3.5" />
+                        <strong>{overallStats.unpaidCount}</strong> chưa đóng
+                      </span>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
             <button
               type="button"
               onClick={() => window.print()}
-              className="p-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition cursor-pointer"
+              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition cursor-pointer"
               title="In sơ đồ lớp học ra máy in hoặc lưu PDF"
             >
               <Printer className="w-4 h-4" />
@@ -672,17 +716,19 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
         </div>
 
         {/* TẦNG 2: Bộ Lọc & Tìm Kiếm */}
-        <div className="flex items-center gap-2 flex-wrap text-xs pt-1 border-t border-slate-100 dark:border-slate-800">
-          <div className="relative flex-1 min-w-[200px] max-w-sm">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              placeholder="Tìm tên, SĐT, môn học, giáo viên..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-8 pr-3 py-1.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-          </div>
+        <div className="flex items-center gap-2 flex-wrap text-xs pt-2 border-t border-slate-100 dark:border-slate-800">
+          {viewMode !== "availability" && (
+            <div className="relative flex-1 min-w-[200px] max-w-sm">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                placeholder="Tìm tên, SĐT, môn học, giáo viên..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-8 pr-3 py-1.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+          )}
 
           <select
             value={selectedSubjectFilter}
@@ -712,7 +758,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
             </select>
           )}
 
-          {canViewTuition && (
+          {viewMode !== "availability" && canViewTuition && (
             <select
               value={selectedPaymentStatusFilter}
               onChange={(e) =>
@@ -741,41 +787,62 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
             </select>
           )}
 
-          <label className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer select-none font-semibold hover:bg-slate-100">
-            <input
-              type="checkbox"
-              checked={hideEmptyHours}
-              onChange={(e) => setHideEmptyHours(e.target.checked)}
-              className="rounded text-indigo-600 focus:ring-indigo-500 w-3.5 h-3.5"
-            />
-            <span>Ẩn ca trống</span>
-          </label>
+          {viewMode !== "availability" && (
+            <>
+              <label className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer select-none font-semibold hover:bg-slate-100">
+                <input
+                  type="checkbox"
+                  checked={hideEmptyHours}
+                  onChange={(e) => setHideEmptyHours(e.target.checked)}
+                  className="rounded text-indigo-600 focus:ring-indigo-500 w-3.5 h-3.5"
+                />
+                <span>Ẩn ca trống</span>
+              </label>
 
-          <button
-            type="button"
-            onClick={() => setIsHotspotMode(!isHotspotMode)}
-            className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-              isHotspotMode
-                ? "bg-rose-600 text-white border-rose-600 shadow-xs"
-                : "bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300"
-            }`}
-            title="Bật/Tắt chế độ Điểm Nóng: Chỉ lọc các học viên chưa xếp giáo viên hoặc nợ học phí"
-          >
-            <span>🔥 Điểm Nóng</span>
-            {hotspotIssueCount > 0 && (
-              <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+              <button
+                type="button"
+                onClick={() => setIsHotspotMode(!isHotspotMode)}
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                   isHotspotMode
-                    ? "bg-white text-rose-700"
-                    : "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300"
+                    ? "bg-rose-600 text-white border-rose-600 shadow-xs"
+                    : "bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300"
                 }`}
+                title="Bật/Tắt chế độ Điểm Nóng: Chỉ lọc các học viên chưa xếp giáo viên hoặc nợ học phí"
               >
-                {hotspotIssueCount}
-              </span>
-            )}
-          </button>
+                <span>🔥 Điểm Nóng</span>
+                {hotspotIssueCount > 0 && (
+                  <span
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
+                      isHotspotMode
+                        ? "bg-white text-rose-700"
+                        : "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300"
+                    }`}
+                  >
+                    {hotspotIssueCount}
+                  </span>
+                )}
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {viewMode === "availability" && canConsultSchedule && (
+        <ScheduleAvailabilityModal
+          isOpen
+          inlineMode
+          externalSubjectId={selectedSubjectFilter}
+          externalClassId={selectedClassFilter}
+          externalTeacherId={selectedTeacherFilter}
+          onClose={() => setViewMode("week_grid")}
+          students={students}
+          teachers={teachers}
+          classes={classes}
+          timeSlots={timeSlots}
+          subjects={subjects}
+          onSelectSlotToEnroll={onAddStudentToSlot}
+        />
+      )}
 
       {viewMode === "week_grid" && (
         <WeekGridView
@@ -819,7 +886,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
           selectedTeacherTab={selectedTeacherTab}
           onSelectTeacherTab={setSelectedTeacherTab}
           allWeekHours={allWeekHours}
-          matrixData={matrixData}
+          matrixData={filteredMatrixData}
           canViewTuition={canViewTuition}
           onSelectStudent={onSelectStudent}
         />
@@ -840,63 +907,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
       )}
 
       {/* POPOVER HOVER CHI TIẾT HỌC VIÊN */}
-      {hoveredStudent && (
-        <div
-          className="fixed z-50 bg-slate-900/95 dark:bg-slate-800/95 text-white p-3 rounded-2xl shadow-2xl border border-slate-700 backdrop-blur-md pointer-events-none w-64 animate-in fade-in zoom-in-95 duration-150"
-          style={{
-            top: Math.min(window.innerHeight - 180, Math.max(10, hoveredStudent.y - 10)),
-            left: Math.min(window.innerWidth - 270, hoveredStudent.x),
-          }}
-        >
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="font-extrabold text-sm text-amber-300 truncate">
-              {hoveredStudent.student.name}
-            </span>
-            {canViewTuition && (
-              <span
-                className={`text-[9px] font-black px-2 py-0.5 rounded-full ${
-                  hoveredStudent.student.payment_status === "paid"
-                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                    : "bg-rose-500/20 text-rose-300 border border-rose-500/40"
-                }`}
-              >
-                {hoveredStudent.student.payment_status === "paid" ? "Đã Đóng Phí" : "Chưa Đóng Phí"}
-              </span>
-            )}
-          </div>
-
-          <div className="space-y-1 text-xs text-slate-300">
-            <div className="flex items-center gap-1.5">
-              <Phone className="w-3.5 h-3.5 text-slate-400" />
-              <span>{hoveredStudent.student.phone || "Chưa có SĐT"}</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <BookOpen className="w-3.5 h-3.5 text-indigo-400" />
-              <span>
-                Môn: {hoveredStudent.subjectName} (
-                {hoveredStudent.student.level_name || "Tiêu chuẩn"})
-              </span>
-            </div>
-            {hoveredStudent.timeDetail && (
-              <div className="flex items-center gap-1.5 text-amber-300 font-mono">
-                <Clock className="w-3.5 h-3.5" />
-                <span>Giờ học riêng: {hoveredStudent.timeDetail}</span>
-              </div>
-            )}
-            {hoveredStudent.student.teacher_name && (
-              <div className="flex items-center gap-1.5 text-slate-300">
-                <User className="w-3.5 h-3.5 text-slate-400" />
-                <span>GV: {hoveredStudent.student.teacher_name}</span>
-              </div>
-            )}
-          </div>
-
-          <div className="mt-2 pt-2 border-t border-slate-700/80 text-[10px] text-slate-400 italic flex items-center justify-between">
-            <span>Bấm vào để xem &amp; sửa hồ sơ</span>
-            <ArrowRight className="w-3 h-3 text-indigo-400" />
-          </div>
-        </div>
-      )}
+      <StudentHoverPopover hoveredStudent={hoveredStudent} canViewTuition={canViewTuition} />
     </div>
   );
 };

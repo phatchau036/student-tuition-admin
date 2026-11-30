@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   Student,
   TimeSlot,
@@ -12,36 +12,38 @@ import {
   Subject,
   SchedulePreset,
   DbRow,
-  AppLanguage,
   ClassRoom,
   SchoolAdmin,
   ReconciliationMode,
   ZaloReminderMode,
 } from "@/lib/types";
-import { formatMonthDisplay, getCurrentMonthStr, getTodayDateStr } from "@/lib/tuition";
+import { getCurrentMonthStr, getTodayDateStr } from "@/lib/tuition";
 import { useToast } from "@/components/ui/Toast";
-import { SettingsModal } from "@/features/settings/components/SettingsModal";
+import { ChangePasswordModal } from "@/components/ui/ChangePasswordModal";
 import { StudentFormModal } from "@/features/students/components/StudentFormModal";
 import { MonthlyTuitionModal } from "@/features/tuition/components/MonthlyTuitionModal";
 import { MakeUpClassesModal } from "@/features/schedule/components/MakeUpClassesModal";
-import { MonthPicker } from "@/components/ui/MonthPicker";
 import { ZaloReminderModal } from "@/features/tuition/components/ZaloReminderModal";
 import { StudentDetailModal } from "@/features/students/components/StudentDetailModal";
 import { ChangeStatusModal } from "@/features/students/components/ChangeStatusModal";
-import { StatusLogModal } from "@/features/students/components/StatusLogModal";
-import { Calendar, Trash2, RefreshCw, PauseCircle, UserX, X, UserCheck } from "lucide-react";
-import { MonthlySummaryModal } from "@/features/tuition/components/MonthlySummaryModal";
 import { AppInfoModal } from "@/features/dashboard/components/AppInfoModal";
 import { SmartExcelImportModal } from "@/features/students/components/SmartExcelImportModal";
 import { QuickAuditModal } from "@/features/tuition/components/QuickAuditModal";
 import { ClassroomScheduleMatrix } from "@/features/schedule/components/ClassroomScheduleMatrix";
-import { ClassManagementModal } from "@/features/classes/components/ClassManagementModal";
-import { ScheduleAvailabilityModal } from "@/features/schedule/components/ScheduleAvailabilityModal";
-import { StaffManagementModal } from "@/features/staff/components/StaffManagementModal";
-import { DailyAttendanceModal } from "@/features/schedule/components/DailyAttendanceModal";
-import { TuitionReminderQueueModal } from "@/features/tuition/components/TuitionReminderQueueModal";
 import { AdminAiAssistantModal } from "@/features/ai/components/AdminAiAssistantModal";
 import { CreateBranchModal } from "@/features/dashboard/components/CreateBranchModal";
+import { ParentFeedbackInboxModal } from "@/features/dashboard/components/ParentFeedbackInboxModal";
+import { DashboardSidebar, AdminSection } from "@/features/dashboard/components/DashboardSidebar";
+import {
+  FinanceTab,
+  ManageTab,
+  OperationsTab,
+} from "@/features/dashboard/components/AdminWorkspaceTabs";
+import { DashboardWorkspaces } from "@/features/dashboard/components/DashboardWorkspaces";
+import {
+  BulkConfirmModalState,
+  DashboardBulkControls,
+} from "@/features/dashboard/components/DashboardBulkControls";
 import { exportStudentsToExcel } from "@/lib/exportExcel";
 import { useLanguage } from "@/lib/i18n";
 import { useTheme } from "@/lib/ThemeContext";
@@ -59,43 +61,21 @@ import { StudentTable } from "@/features/dashboard/components/StudentTable";
 
 const log = createLogger("ui/Dashboard");
 
-// Hiển thị ngày ISO (YYYY-MM-DD) theo định dạng Việt Nam (DD/MM/YYYY)
-function formatIsoDateVN(iso?: string): string {
-  if (!iso) return "";
-  const [year, month, day] = iso.split("-");
-  if (!year || !month || !day) return iso;
-  return `${day}/${month}/${year}`;
-}
-
-// Lấy ngày đầu & ngày cuối của một tháng "YYYY-MM"
-function getMonthDateBounds(month: string): { from: string; to: string } {
-  const [year, monthNum] = month.split("-").map(Number);
-  if (!year || !monthNum) return { from: "", to: "" };
-  const lastDay = new Date(year, monthNum, 0).getDate();
-  return {
-    from: `${month}-01`,
-    to: `${month}-${String(lastDay).padStart(2, "0")}`,
-  };
-}
-
 export default function Dashboard() {
   const { showToast } = useToast();
-  const { language, setLanguage, t } = useLanguage();
+  const { language, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
 
-  // Selected Month State (tháng neo để tính học phí/đối soát)
-  const [selectedMonth, setSelectedMonth] = useState<string>("");
+  // Workspace navigation state
+  const [activeSection, setActiveSection] = useState<AdminSection>("students");
+  const [operationsTab, setOperationsTab] = useState<OperationsTab>("attendance");
+  const [financeTab, setFinanceTab] = useState<FinanceTab>("summary");
+  const [manageTab, setManageTab] = useState<ManageTab>("classes");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Kỳ học phí tùy chỉnh: Từ ngày - Đến ngày (ví dụ 15/11 - 15/12)
-  const [isRangeMode, setIsRangeMode] = useState<boolean>(false);
-  const [periodFrom, setPeriodFrom] = useState<string>("");
-  const [periodTo, setPeriodTo] = useState<string>("");
-  const [periodRevenue, setPeriodRevenue] = useState<{
-    total: number;
-    paid_students: number;
-    from: string;
-    to: string;
-  } | null>(null);
+  // Selected Month
+  const [selectedMonth, setSelectedMonth] = useState<string>("");
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Đồng bộ tháng mặc định phía client để tránh hydration mismatch SSR.
@@ -118,29 +98,23 @@ export default function Dashboard() {
   const [loginPassword, setLoginPassword] = useState("");
   const [isSubmittingLogin, setIsSubmittingLogin] = useState(false);
 
-  // Helper kiểm tra quyền hạn (Role-Based Access Control)
-  const hasPerm = (permKey: string): boolean => {
-    if (!adminUser) return false;
-    if (adminUser.is_owner === 1 || adminUser.permissions?.includes("*")) return true;
-    return Boolean(adminUser.permissions?.includes(permKey));
-  };
+  const hasPerm = useCallback(
+    (permKey: string): boolean => {
+      if (!adminUser) return false;
+      if (adminUser.is_owner === 1 || adminUser.permissions?.includes("*")) return true;
+      return Boolean(adminUser.permissions?.includes(permKey));
+    },
+    [adminUser]
+  );
 
   const canViewTuition = hasPerm("tuition.view");
   const canViewRevenue = hasPerm("revenue.reports");
 
-  // Modals state
-  const [isDailyAttendanceModalOpen, setIsDailyAttendanceModalOpen] = useState(false);
-  const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
-  const [staffModalInitialTab, setStaffModalInitialTab] = useState<"teachers" | "staff" | "roles">(
-    "teachers"
-  );
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [isClassModalOpen, setIsClassModalOpen] = useState(false);
+  // Overlay Modals state
   const [isMakeupModalOpen, setIsMakeupModalOpen] = useState(false);
   const [selectedStudentForMakeup, setSelectedStudentForMakeup] = useState<string | undefined>(
     undefined
   );
-
   const [isStudentModalOpen, setIsStudentModalOpen] = useState(false);
   const [studentToEdit, setStudentToEdit] = useState<Student | null>(null);
   const [slotPrefill, setSlotPrefill] = useState<{
@@ -152,27 +126,24 @@ export default function Dashboard() {
 
   const [isMonthlyModalOpen, setIsMonthlyModalOpen] = useState(false);
   const [studentForMonthly, setStudentForMonthly] = useState<Student | null>(null);
-
   const [isZaloModalOpen, setIsZaloModalOpen] = useState(false);
   const [studentForZalo, setStudentForZalo] = useState<Student | null>(null);
-
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [studentForDetail, setStudentForDetail] = useState<Student | null>(null);
-
   const [isChangeStatusModalOpen, setIsChangeStatusModalOpen] = useState(false);
   const [studentForStatusChange, setStudentForStatusChange] = useState<Student | null>(null);
+  const [isQuickAuditModalOpen, setIsQuickAuditModalOpen] = useState(false);
+  const [studentForQuickAudit, setStudentForQuickAudit] = useState<Student | null>(null);
 
-  const [isStatusLogModalOpen, setIsStatusLogModalOpen] = useState(false);
-  const [isMonthlySummaryModalOpen, setIsMonthlySummaryModalOpen] = useState(false);
-  const [isTuitionQueueModalOpen, setIsTuitionQueueModalOpen] = useState(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
   const [isAppInfoModalOpen, setIsAppInfoModalOpen] = useState(false);
   const [isExcelImportModalOpen, setIsExcelImportModalOpen] = useState(false);
-  const [isQuickAuditModalOpen, setIsQuickAuditModalOpen] = useState(false);
-  const [studentForQuickAudit, setStudentForQuickAudit] = useState<Student | null>(null);
-  const [isAvailabilityModalOpen, setIsAvailabilityModalOpen] = useState(false);
+  const [isCreateBranchModalOpen, setIsCreateBranchModalOpen] = useState(false);
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
+  const [isParentInboxOpen, setIsParentInboxOpen] = useState(false);
+  const [parentFeedbackUnreadCount, setParentFeedbackUnreadCount] = useState(0);
 
-  // Custom Delete Confirmation Modal state
+  // Delete Student Confirmation
   const [studentToDelete, setStudentToDelete] = useState<Student | null>(null);
   const [isDeletingStudent, setIsDeletingStudent] = useState(false);
 
@@ -188,7 +159,6 @@ export default function Dashboard() {
   const [schedulePresets, setSchedulePresets] = useState<SchedulePreset[]>([]);
   const [currentSchool, setCurrentSchool] = useState<DashboardSchoolBranch | null>(null);
   const [availableSchools, setAvailableSchools] = useState<DashboardSchoolBranch[]>([]);
-  const [isCreateBranchModalOpen, setIsCreateBranchModalOpen] = useState(false);
 
   // Settings
   const [baseTuition, setBaseTuition] = useState<number>(0);
@@ -225,7 +195,6 @@ export default function Dashboard() {
   const [selectedClassFilter, setSelectedClassFilter] = useState("all");
   const [selectedSubjectFilter, setSelectedSubjectFilter] = useState("all");
   const [selectedLevelFilter, setSelectedLevelFilter] = useState("all");
-  const [selectedSlotFilter, setSelectedSlotFilter] = useState("all");
   const [selectedTeacherFilter, setSelectedTeacherFilter] = useState("all");
   const [selectedStatusFilter, setSelectedStatusFilter] = useState<
     "all" | "studying" | "reserved" | "dropped"
@@ -240,6 +209,28 @@ export default function Dashboard() {
   >("level");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
 
+  // Bulk Selection States
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
+  const [isBulkOperating, setIsBulkOperating] = useState(false);
+  const [bulkConfirmModal, setBulkConfirmModal] = useState<BulkConfirmModalState | null>(null);
+
+  const handleToggleSidebarCollapse = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      if (typeof window !== "undefined") {
+        localStorage.setItem("admin_sidebar_collapsed", String(next));
+      }
+      return next;
+    });
+  };
+
+  const handleSelectSection = (section: AdminSection) => {
+    setActiveSection(section);
+    if (section !== "students") {
+      setSelectedStudentIds([]);
+    }
+  };
+
   const handleHeaderSort = (field: "name" | "level" | "status" | "teacher" | "tuition") => {
     if (sortField === field) {
       if (sortOrder === "asc") setSortOrder("desc");
@@ -253,18 +244,15 @@ export default function Dashboard() {
     }
   };
 
-  // Main Dashboard View Mode
-  const [mainViewMode, setMainViewMode] = useState<"table" | "schedule_matrix">("table");
-
-  // Bulk Selection States
-  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
-  const [isBulkOperating, setIsBulkOperating] = useState(false);
-  const [bulkConfirmModal, setBulkConfirmModal] = useState<{
-    isOpen: boolean;
-    action: "delete" | "reserve" | "drop" | "resume";
-    title: string;
-    description: string;
-  } | null>(null);
+  const handleResetAllFilters = () => {
+    setSearchQuery("");
+    setSelectedSubjectFilter("all");
+    setSelectedClassFilter("all");
+    setSelectedTeacherFilter("all");
+    setSelectedLevelFilter("all");
+    setSelectedStatusFilter("all");
+    setSelectedPaymentFilter("all");
+  };
 
   // Check IP restriction & Admin Auth on mount
   useEffect(() => {
@@ -272,6 +260,14 @@ export default function Dashboard() {
       try {
         const ipRes = await fetch("/api/admin/check-ip");
         const ipJson = await ipRes.json();
+
+        if (typeof window !== "undefined") {
+          const savedCollapsed = localStorage.getItem("admin_sidebar_collapsed");
+          if (savedCollapsed === "true") {
+            setSidebarCollapsed(true);
+          }
+        }
+
         if (ipJson.allowed === false) {
           setIpStatus({
             checked: true,
@@ -314,32 +310,21 @@ export default function Dashboard() {
             if (bJson.success && Array.isArray(bJson.data) && bJson.data.length > 0) {
               setAvailableSchools(bJson.data);
               const lastSchoolId = localStorage.getItem("admin_last_school_id");
-              if (lastSchoolId) {
-                const matched = bJson.data.find((s: DbRow) => s.id === lastSchoolId);
-                if (matched) {
-                  initialSchool = {
-                    id: matched.id,
-                    name: matched.name,
-                    code: matched.code,
-                    address: matched.address,
-                    phone: matched.phone,
-                  };
-                }
-              } else {
-                const matchedCurrent = bJson.data.find((s: DbRow) => s.id === json.admin.school_id);
-                if (matchedCurrent) {
-                  initialSchool = {
-                    id: matchedCurrent.id,
-                    name: matchedCurrent.name,
-                    code: matchedCurrent.code,
-                    address: matchedCurrent.address,
-                    phone: matchedCurrent.phone,
-                  };
-                }
+              const matched = lastSchoolId
+                ? bJson.data.find((s: DbRow) => s.id === lastSchoolId)
+                : bJson.data.find((s: DbRow) => s.id === json.admin.school_id);
+              if (matched) {
+                initialSchool = {
+                  id: matched.id,
+                  name: matched.name,
+                  code: matched.code,
+                  address: matched.address,
+                  phone: matched.phone,
+                };
               }
             }
           } catch (err) {
-            log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (Dashboard)", { error: err });
+            log.debug("Bỏ qua lỗi tải danh sách chi nhánh (Dashboard)", { error: err });
           }
 
           setCurrentSchool(initialSchool);
@@ -356,7 +341,7 @@ export default function Dashboard() {
     initializePortal();
   }, []);
 
-  // Tự động làm mới quyền hạn định kỳ và khi tab được focus lại
+  // Auto-refresh permissions periodically and on tab focus
   useEffect(() => {
     if (!isAuthenticated) return;
     let cancelled = false;
@@ -386,7 +371,7 @@ export default function Dashboard() {
           setAdminUser(null);
         }
       } catch (err) {
-        log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (Dashboard)", { error: err });
+        log.debug("Bỏ qua lỗi làm mới quyền Admin", { error: err });
       }
     };
 
@@ -439,10 +424,7 @@ export default function Dashboard() {
           code: data.admin.school_code,
         };
 
-        const loginHeaders = {
-          Authorization: `Bearer ${data.token}`,
-        };
-
+        const loginHeaders = { Authorization: `Bearer ${data.token}` };
         if (typeof window !== "undefined") {
           localStorage.setItem("admin_last_school_id", data.admin.school_id);
         }
@@ -464,7 +446,7 @@ export default function Dashboard() {
             }
           }
         } catch (err) {
-          log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (Dashboard)", { error: err });
+          log.debug("Bỏ qua lỗi tải chi nhánh khi đăng nhập", { error: err });
         }
 
         setCurrentSchool(schoolObj);
@@ -489,8 +471,7 @@ export default function Dashboard() {
 
   const handleBranchCreated = (newBranch: DashboardSchoolBranch) => {
     setAvailableSchools((prev) => {
-      const exists = prev.some((s) => s.id === newBranch.id);
-      if (exists) return prev;
+      if (prev.some((s) => s.id === newBranch.id)) return prev;
       return [...prev, newBranch];
     });
     handleSwitchBranch(newBranch);
@@ -504,7 +485,7 @@ export default function Dashboard() {
         body: JSON.stringify({ action: "logout" }),
       });
     } catch (err) {
-      log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (Dashboard)", { error: err });
+      log.debug("Bỏ qua lỗi khi đăng xuất", { error: err });
     }
 
     localStorage.removeItem("admin_token");
@@ -520,7 +501,6 @@ export default function Dashboard() {
     showToast("Đã đăng xuất khỏi cổng Quản trị cơ sở", "success");
   };
 
-  // Helper lấy headers có kèm Authorization token & schoolId
   const getAuthHeaders = (overrideSchoolId?: string): Record<string, string> => {
     const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
     const headers: Record<string, string> = {};
@@ -530,32 +510,36 @@ export default function Dashboard() {
     return headers;
   };
 
-  // Đổi ngôn ngữ giao diện & lưu vào cài đặt cơ sở
-  const handleLanguageChange = (newL: AppLanguage) => {
-    setLanguage(newL);
-    const newMonthFmt =
-      newL === "vi"
-        ? "vietnamese"
-        : newL === "zh"
-          ? "chinese"
-          : newL === "ja"
-            ? "japanese"
-            : "english";
-    setMonthFormat(newMonthFmt);
-    fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
-      body: JSON.stringify({
-        school_id: currentSchool?.id || undefined,
-        app_language: newL,
-        month_format: newMonthFmt,
-      }),
-    }).catch((err) => {
-      log.debug("Bỏ qua lỗi lưu ngôn ngữ Dashboard", { error: err });
-    });
+  const handleAdminChangePassword = async (
+    currentPassword: string,
+    newPassword: string
+  ): Promise<boolean> => {
+    try {
+      const res = await fetch("/api/admin/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+          confirm_password: newPassword,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (data.token && typeof window !== "undefined") {
+          localStorage.setItem("admin_token", data.token);
+        }
+        showToast(data.message || "Đổi mật khẩu thành công!", "success");
+        return true;
+      }
+      showToast(data.message || "Đổi mật khẩu thất bại!", "error");
+      return false;
+    } catch {
+      showToast("Lỗi kết nối máy chủ!", "error");
+      return false;
+    }
   };
 
-  // Load Settings
   const loadSettings = async (schoolId?: string) => {
     try {
       const targetSchoolId = schoolId || currentSchool?.id || "";
@@ -567,9 +551,6 @@ export default function Dashboard() {
       if (json.success) {
         setBaseTuition(json.data.base_tuition);
         setDurationMode(json.data.duration_mode || "by_hours");
-        if (json.data.app_language) {
-          setLanguage(json.data.app_language);
-        }
         setMonthFormat(json.data.month_format || "vietnamese");
         setDefaultHours(json.data.default_hours_per_week || 3);
         setDefaultSessions(json.data.default_sessions_per_week || 3);
@@ -629,7 +610,6 @@ export default function Dashboard() {
     }
   };
 
-  // Load Teachers
   const loadTeachers = async (schoolId?: string) => {
     try {
       const targetSchoolId = schoolId || currentSchool?.id || "";
@@ -638,15 +618,12 @@ export default function Dashboard() {
         headers: getAuthHeaders(targetSchoolId),
       });
       const json = await res.json();
-      if (json.success) {
-        setTeachers(json.data);
-      }
+      if (json.success) setTeachers(json.data);
     } catch (err) {
       log.error("Failed to load teachers:", { error: err });
     }
   };
 
-  // Load Classes
   const loadClasses = async (schoolId?: string) => {
     try {
       const targetSchoolId = schoolId || currentSchool?.id || "";
@@ -655,33 +632,42 @@ export default function Dashboard() {
         headers: getAuthHeaders(targetSchoolId),
       });
       const json = await res.json();
-      if (json.success) {
-        setClasses(json.data);
-      }
+      if (json.success) setClasses(json.data);
     } catch (err) {
       log.error("Failed to load classes:", { error: err });
     }
   };
 
-  // Load Students for Selected Month
+  const loadParentFeedbackUnreadCount = async (schoolId?: string) => {
+    try {
+      const targetSchoolId = schoolId || currentSchool?.id || "";
+      const query = targetSchoolId ? `?school_id=${targetSchoolId}` : "";
+      const res = await fetch(`/api/feedbacks/parent${query}`, {
+        headers: getAuthHeaders(targetSchoolId),
+      });
+      const json = await res.json();
+      if (json.success && Array.isArray(json.data)) {
+        setParentFeedbackUnreadCount(
+          (json.data as Array<{ status?: string }>).filter((f) => f.status === "pending").length
+        );
+      }
+    } catch (err) {
+      log.debug("Bỏ qua lỗi tải số thư phụ huynh chưa xử lý", { error: err });
+    }
+  };
+
   const loadStudents = async (month: string, schoolId?: string, silent: boolean = false) => {
     try {
       if (!silent) setIsLoading(true);
       const targetSchoolId = schoolId || currentSchool?.id || "";
       const schoolParam = targetSchoolId ? `&school_id=${targetSchoolId}` : "";
-      const rangeActive =
-        isRangeMode && Boolean(periodFrom) && Boolean(periodTo) && periodFrom <= periodTo;
-      const rangeParam = rangeActive
-        ? `&period_from=${encodeURIComponent(periodFrom)}&period_to=${encodeURIComponent(periodTo)}`
-        : "";
-      const res = await fetch(`/api/students?month=${month}${schoolParam}${rangeParam}`, {
+      const res = await fetch(`/api/students?month=${month}${schoolParam}`, {
         headers: getAuthHeaders(targetSchoolId),
       });
       const json = await res.json();
       if (json.success) {
         setStudents(json.data.students);
         setBaseTuition(json.data.base_tuition);
-        setPeriodRevenue(json.data.period_revenue || null);
       } else if (!silent) {
         showToast(json.message || "Không thể tải danh sách học sinh", "error");
       }
@@ -700,30 +686,26 @@ export default function Dashboard() {
       setStudents([]);
       setClasses([]);
       setTeachers([]);
+      setParentFeedbackUnreadCount(0);
       return;
     }
 
     loadSettings(currentSchool.id);
     loadTeachers(currentSchool.id);
     loadClasses(currentSchool.id);
-
-    if (isRangeMode && (!periodFrom || !periodTo || periodFrom > periodTo)) {
-      setStudents([]);
-      return;
-    }
+    loadParentFeedbackUnreadCount(currentSchool.id);
     loadStudents(selectedMonth, currentSchool.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Các hàm tải sử dụng getAuthHeaders hiện hành theo bộ phụ thuộc trên.
-  }, [isAuthenticated, currentSchool?.id, selectedMonth, isRangeMode, periodFrom, periodTo]);
+  }, [isAuthenticated, currentSchool?.id, selectedMonth]);
 
-  // Refresh all
   const handleRefresh = () => {
     loadSettings();
     loadTeachers();
     loadClasses();
+    loadParentFeedbackUnreadCount();
     loadStudents(selectedMonth, currentSchool?.id);
   };
 
-  // Confirm delete student
   const confirmDeleteStudent = async () => {
     if (!studentToDelete) return;
     try {
@@ -747,33 +729,6 @@ export default function Dashboard() {
     }
   };
 
-  // Quick toggle reconciliation for a student in this month
-  const handleToggleStudentReconciliation = async (student: Student) => {
-    const isCurrentlyPaid = student.payment_status === "paid";
-    try {
-      const res = await fetch("/api/payments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
-        body: JSON.stringify({
-          action: isCurrentlyPaid ? "mark_unpaid" : "mark_paid",
-          student_id: student.id,
-          month: selectedMonth,
-          package_id: student.tuition_package_id,
-          amount: student.current_tuition,
-        }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        showToast(data.message, "success");
-        loadStudents(selectedMonth, undefined, true);
-      } else {
-        showToast(data.message || "Không thể cập nhật đối soát!", "error");
-      }
-    } catch {
-      showToast("Lỗi kết nối máy chủ!", "error");
-    }
-  };
-
   const handleOpenQuickAudit = (student: Student) => {
     if (!hasPerm("tuition.audit")) {
       showToast("Bạn không có quyền thu học phí / đối soát công nợ!", "error");
@@ -783,16 +738,19 @@ export default function Dashboard() {
     setIsQuickAuditModalOpen(true);
   };
 
-  // Filtered & Sorted Students
   const filteredStudents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const qRaw = searchQuery.trim();
     const list = students.filter((s) => {
       const matchSearch =
-        s.name.toLowerCase().includes(searchQuery.toLowerCase()) || s.phone.includes(searchQuery);
+        !q ||
+        s.name.toLowerCase().includes(q) ||
+        s.phone.includes(qRaw) ||
+        (s.student_code ? s.student_code.toLowerCase().includes(q) : false);
       const matchSubject =
         selectedSubjectFilter === "all" || s.subject_id === selectedSubjectFilter;
       const matchClass = selectedClassFilter === "all" || s.class_id === selectedClassFilter;
       const matchLevel = selectedLevelFilter === "all" || s.level_id === selectedLevelFilter;
-      const matchSlot = selectedSlotFilter === "all" || s.time_slot_id === selectedSlotFilter;
       const matchTeacher =
         selectedTeacherFilter === "all" || s.teacher_id === selectedTeacherFilter;
       const matchStatus =
@@ -807,30 +765,26 @@ export default function Dashboard() {
         matchSubject &&
         matchClass &&
         matchLevel &&
-        matchSlot &&
         matchTeacher &&
         matchStatus &&
         matchPayment
       );
     });
 
-    if (sortField === "default") {
-      return list;
-    }
+    if (sortField === "default") return list;
 
     return [...list].sort((a, b) => {
       let cmp = 0;
       if (sortField === "level") {
         const orderA = a.level_sort_order ?? 999;
         const orderB = b.level_sort_order ?? 999;
-        if (orderA !== orderB) {
-          cmp = orderA - orderB;
-        } else {
-          cmp = (a.level_name || "").localeCompare(b.level_name || "", "vi", {
-            sensitivity: "base",
-            numeric: true,
-          });
-        }
+        cmp =
+          orderA !== orderB
+            ? orderA - orderB
+            : (a.level_name || "").localeCompare(b.level_name || "", "vi", {
+                sensitivity: "base",
+                numeric: true,
+              });
       } else if (sortField === "name") {
         cmp = (a.name || "").localeCompare(b.name || "", "vi", { sensitivity: "base" });
       } else if (sortField === "tuition" && canViewTuition) {
@@ -848,7 +802,6 @@ export default function Dashboard() {
     selectedSubjectFilter,
     selectedClassFilter,
     selectedLevelFilter,
-    selectedSlotFilter,
     selectedTeacherFilter,
     selectedStatusFilter,
     selectedPaymentFilter,
@@ -857,27 +810,109 @@ export default function Dashboard() {
     canViewTuition,
   ]);
 
-  // Statistics
-  const totalRevenueThisMonth = useMemo(() => {
-    return filteredStudents.reduce((sum, s) => sum + (s.current_tuition || 0), 0);
-  }, [filteredStudents]);
-
-  const isRangeValid =
-    isRangeMode && Boolean(periodFrom) && Boolean(periodTo) && periodFrom <= periodTo;
-  const periodDisplayLabel = isRangeValid
-    ? `${formatIsoDateVN(periodFrom)} - ${formatIsoDateVN(periodTo)}`
-    : formatMonthDisplay(selectedMonth, monthFormat);
-  const periodShortLabel = isRangeValid
-    ? `${formatIsoDateVN(periodFrom).slice(0, 5)} - ${formatIsoDateVN(periodTo).slice(0, 5)}`
-    : "";
-
-  const overriddenCount = useMemo(() => {
-    return filteredStudents.filter((s) => Boolean(s.monthly_override)).length;
-  }, [filteredStudents]);
-
-  const totalPendingMakeups = useMemo(() => {
-    return students.filter((s) => Number(s.available_minutes ?? 0) < 0).length;
+  // Statistics (tổng hợp trên toàn danh sách cơ sở trong tháng, không bị sập về 0 khi đang lọc bảng)
+  const { studyingCount, reservedCount, droppedCount } = useMemo(() => {
+    let studying = 0;
+    let reserved = 0;
+    let dropped = 0;
+    for (const s of students) {
+      const st = s.status || "studying";
+      if (st === "reserved") reserved += 1;
+      else if (st === "dropped") dropped += 1;
+      else studying += 1;
+    }
+    return { studyingCount: studying, reservedCount: reserved, droppedCount: dropped };
   }, [students]);
+
+  const { paidCount, unpaidCount, collectedAmount, unpaidAmount, totalRevenueThisMonth } =
+    useMemo(() => {
+      let paid = 0;
+      let unpaid = 0;
+      let collected = 0;
+      let outstanding = 0;
+      for (const s of students) {
+        const amount = s.current_tuition || 0;
+        const isStudying = (s.status || "studying") === "studying";
+        if (s.payment_status === "paid") {
+          paid += 1;
+          collected += amount;
+        } else if (isStudying) {
+          unpaid += 1;
+          outstanding += amount;
+        }
+      }
+      return {
+        paidCount: paid,
+        unpaidCount: unpaid,
+        collectedAmount: collected,
+        unpaidAmount: outstanding,
+        totalRevenueThisMonth: collected + outstanding,
+      };
+    }, [students]);
+
+  const overriddenCount = useMemo(
+    () => students.filter((s) => Boolean(s.monthly_override)).length,
+    [students]
+  );
+
+  const totalPendingMakeups = useMemo(
+    () => students.filter((s) => Number(s.available_minutes ?? 0) < 0).length,
+    [students]
+  );
+
+  const sidebarUnpaidCount = useMemo(
+    () =>
+      students.filter(
+        (s) => (s.status || "studying") === "studying" && s.payment_status === "unpaid"
+      ).length,
+    [students]
+  );
+
+  // RBAC fallback resolution for workspaces & sub-tabs
+  const canAttendance = hasPerm("attendance.manage");
+  const canMakeups = hasPerm("makeups.manage");
+  const canStatusLogs = hasPerm("students.status");
+  const canSummary = hasPerm("revenue.reports");
+  const canReminders = hasPerm("tuition.remind") || hasPerm("tuition.view");
+  const canClasses = hasPerm("classes.manage");
+  const canStaff = hasPerm("staff.manage") || hasPerm("teachers.manage");
+  const canSettings = hasPerm("settings.manage");
+
+  const effectiveOperationsTab: OperationsTab =
+    (operationsTab === "attendance" && canAttendance) ||
+    (operationsTab === "makeups" && canMakeups) ||
+    (operationsTab === "status_logs" && canStatusLogs)
+      ? operationsTab
+      : canAttendance
+        ? "attendance"
+        : canMakeups
+          ? "makeups"
+          : "status_logs";
+
+  const effectiveFinanceTab: FinanceTab =
+    (financeTab === "summary" && canSummary) || (financeTab === "reminders" && canReminders)
+      ? financeTab
+      : canSummary
+        ? "summary"
+        : "reminders";
+
+  const effectiveManageTab: ManageTab =
+    (manageTab === "classes" && canClasses) ||
+    (manageTab === "staff" && canStaff) ||
+    (manageTab === "settings" && canSettings)
+      ? manageTab
+      : canClasses
+        ? "classes"
+        : canStaff
+          ? "staff"
+          : "settings";
+
+  const effectiveSection: AdminSection =
+    (activeSection === "operations" && !(canAttendance || canMakeups || canStatusLogs)) ||
+    (activeSection === "finance" && !(canSummary || canReminders)) ||
+    (activeSection === "manage" && !(canClasses || canStaff || canSettings))
+      ? "students"
+      : activeSection;
 
   // Bulk Selection Helpers
   const isAllFilteredSelected = useMemo(() => {
@@ -914,7 +949,6 @@ export default function Dashboard() {
           effective_date: getTodayDateStr(),
         }),
       });
-
       const data = await res.json();
       if (data.success) {
         showToast(data.message, "success");
@@ -938,6 +972,31 @@ export default function Dashboard() {
         phone: currentSchool.phone,
       }
     : undefined;
+
+  const sectionHeaderCopy: Record<AdminSection, { title: string; subtitle: string }> = {
+    students: {
+      title: "Học viên & Ghi danh",
+      subtitle: currentSchool?.name
+        ? `Cơ sở: ${currentSchool.name}`
+        : "Quản lý danh sách học viên, học phí và lịch học",
+    },
+    schedule: {
+      title: "Lịch học & Ca trống",
+      subtitle: "Sơ đồ phân ca theo thứ, giáo viên và tư vấn ca trống cho phụ huynh",
+    },
+    operations: {
+      title: "Điểm danh & Học bù",
+      subtitle: "Chuyên cần hằng ngày, ví giờ học bù và biến động trạng thái",
+    },
+    finance: {
+      title: "Học phí & Thu chi",
+      subtitle: "Tổng hợp doanh thu tháng, đối soát giao dịch và gửi nhắc nợ Zalo",
+    },
+    manage: {
+      title: "Quản trị cơ sở",
+      subtitle: "Lớp học, nhân sự phân quyền RBAC và cấu hình trung tâm",
+    },
+  };
 
   // 0. IP Blocked
   if (ipStatus.checked && !ipStatus.allowed) {
@@ -964,593 +1023,321 @@ export default function Dashboard() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex flex-col font-sans">
-      <DashboardHeader
-        t={t}
-        language={language}
-        onLanguageChange={handleLanguageChange}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        adminUser={adminUser}
-        hasPerm={hasPerm}
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex font-sans">
+      <DashboardSidebar
+        activeSection={effectiveSection}
+        onSelectSection={handleSelectSection}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={handleToggleSidebarCollapse}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
         currentSchool={currentSchool}
         availableSchools={availableSchools}
         onSwitchBranch={handleSwitchBranch}
         onOpenCreateBranch={() => setIsCreateBranchModalOpen(true)}
-        totalPendingMakeups={totalPendingMakeups}
-        classesCount={classes.length}
-        unpaidCount={students.filter((s) => s.payment_status === "unpaid").length}
-        onOpenAiAssistant={() => setIsAiModalOpen(true)}
-        onOpenStaffModal={() => {
-          setStaffModalInitialTab("teachers");
-          setIsStaffModalOpen(true);
-        }}
-        onOpenClassModal={() => setIsClassModalOpen(true)}
-        onOpenDailyAttendanceModal={() => setIsDailyAttendanceModalOpen(true)}
-        onOpenMakeupModal={() => {
-          setSelectedStudentForMakeup(undefined);
-          setIsMakeupModalOpen(true);
-        }}
-        onOpenStatusLogModal={() => setIsStatusLogModalOpen(true)}
-        onOpenMonthlySummaryModal={() => setIsMonthlySummaryModalOpen(true)}
-        onOpenTuitionQueueModal={() => setIsTuitionQueueModalOpen(true)}
-        onOpenExcelImportModal={() => setIsExcelImportModalOpen(true)}
-        onExportExcel={() => {
-          exportStudentsToExcel(filteredStudents, selectedMonth, currentSchool?.name || "TrungTam");
-          showToast("Đã xuất file Excel học viên thành công!", "success");
-        }}
-        onOpenSettingsModal={() => setIsSettingsOpen(true)}
         onOpenAppInfoModal={() => setIsAppInfoModalOpen(true)}
-        onOpenAddStudentModal={() => {
-          setStudentToEdit(null);
-          setIsStudentModalOpen(true);
+        hasPerm={hasPerm}
+        isOwner={adminUser?.is_owner === 1}
+        counts={{
+          students: students.length,
+          pendingMakeups: totalPendingMakeups,
+          unpaid: sidebarUnpaidCount,
         }}
-        onLogout={handleAdminLogout}
       />
 
-      {/* Main Workspace Container */}
-      <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
-        {/* Top Control Bar: Month Selector & KPI Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {/* Period Selector Card */}
-          <div className="bg-white dark:bg-slate-900 p-5 rounded-3xl border border-slate-200/80 dark:border-slate-800 shadow-sm flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                <Calendar className="w-4 h-4 text-indigo-500" />
-                {t.tuition_month}
-              </span>
-              <button
-                onClick={() => {
-                  setIsRangeMode(false);
-                  setPeriodFrom("");
-                  setPeriodTo("");
-                  setPeriodRevenue(null);
-                  setSelectedMonth(getCurrentMonthStr());
-                }}
-                title={t.current_month}
-                className="px-2.5 py-1 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-950/50 dark:hover:text-indigo-300 text-slate-600 dark:text-slate-300 transition cursor-pointer"
-              >
-                {t.current_month}
-              </button>
-            </div>
-
-            <div className="mt-3 flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <span
-                  className={`block font-black text-slate-900 dark:text-white tracking-tight leading-tight ${
-                    isRangeValid ? "text-lg sm:text-xl" : "text-2xl"
-                  }`}
-                >
-                  {isRangeValid ? (
-                    <>
-                      {formatIsoDateVN(periodFrom)}
-                      <span className="text-slate-400 mx-1 font-bold">→</span>
-                      {formatIsoDateVN(periodTo)}
-                    </>
-                  ) : (
-                    formatMonthDisplay(selectedMonth, monthFormat)
-                  )}
-                </span>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  {isRangeValid
-                    ? `Kỳ tùy chỉnh · Đối soát theo tháng ${formatMonthDisplay(selectedMonth, monthFormat)}`
-                    : t.app_subtitle}
-                </p>
-                {isRangeMode && periodFrom && periodTo && periodFrom > periodTo && (
-                  <p className="text-[10px] font-bold text-rose-600 dark:text-rose-400 mt-1">
-                    Từ ngày phải trước hoặc bằng đến ngày.
-                  </p>
-                )}
-              </div>
-              {!isRangeMode && (
-                <MonthPicker
-                  value={selectedMonth}
-                  onChange={(newM) => setSelectedMonth(newM)}
-                  monthFormat={monthFormat}
-                />
-              )}
-            </div>
-
-            {isRangeMode && (
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-[9px] font-black uppercase tracking-wider text-slate-400 mb-1">
-                    Từ ngày
-                  </label>
-                  <input
-                    type="date"
-                    value={periodFrom}
-                    onChange={(e) => {
-                      const value = e.target.value;
-                      setPeriodFrom(value);
-                      if (value && (!periodTo || value <= periodTo)) {
-                        setSelectedMonth(value.slice(0, 7));
-                      }
-                    }}
-                    className="w-full px-2 py-1.5 text-[11px] font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500 dark:[color-scheme:dark]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[9px] font-black uppercase tracking-wider text-slate-400 mb-1">
-                    Đến ngày
-                  </label>
-                  <input
-                    type="date"
-                    value={periodTo}
-                    onChange={(e) => setPeriodTo(e.target.value)}
-                    className="w-full px-2 py-1.5 text-[11px] font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500 dark:[color-scheme:dark]"
-                  />
-                </div>
-              </div>
-            )}
-
-            <div className="mt-2 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  if (isRangeMode) {
-                    setIsRangeMode(false);
-                    setPeriodFrom("");
-                    setPeriodTo("");
-                    setPeriodRevenue(null);
-                  } else {
-                    const bounds = getMonthDateBounds(selectedMonth);
-                    setPeriodFrom(bounds.from);
-                    setPeriodTo(bounds.to);
-                    setIsRangeMode(true);
-                  }
-                }}
-                className="text-[10.5px] font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 flex items-center gap-1 cursor-pointer"
-              >
-                <Calendar className="w-3 h-3" />
-                {isRangeMode ? "Chọn theo tháng" : "Tùy chọn từ ngày - đến ngày"}
-              </button>
-              {isRangeValid && (
-                <span className="text-[9.5px] text-slate-400 dark:text-slate-500 font-semibold">
-                  Tự động áp dụng
-                </span>
-              )}
-            </div>
-          </div>
-
-          <DashboardKpiCards
-            t={t}
-            isRangeValid={isRangeValid}
-            periodShortLabel={periodShortLabel}
-            selectedMonth={selectedMonth}
-            monthFormat={monthFormat}
-            periodRevenue={periodRevenue}
-            totalRevenueThisMonth={totalRevenueThisMonth}
-            visibleStudentsCount={filteredStudents.length}
-            packageCount={tuitionPackages.length}
-            overriddenCount={overriddenCount}
-            canViewRevenue={canViewRevenue}
-            canViewTuition={canViewTuition}
-          />
-        </div>
-
-        <DashboardFilterBar
+      <div className="flex-1 min-w-0 flex flex-col">
+        <DashboardHeader
           t={t}
-          mainViewMode={mainViewMode}
-          onMainViewModeChange={setMainViewMode}
-          canConsultSchedule={hasPerm("schedule.consult")}
-          onOpenAvailabilityModal={() => setIsAvailabilityModalOpen(true)}
-          canViewTuition={canViewTuition}
-          students={students}
-          selectedStatusFilter={selectedStatusFilter}
-          onStatusFilterChange={setSelectedStatusFilter}
-          selectedPaymentFilter={selectedPaymentFilter}
-          onPaymentFilterChange={setSelectedPaymentFilter}
-          searchQuery={searchQuery}
-          onSearchQueryChange={setSearchQuery}
-          selectedSubjectFilter={selectedSubjectFilter}
-          onSubjectFilterChange={setSelectedSubjectFilter}
-          selectedClassFilter={selectedClassFilter}
-          onClassFilterChange={setSelectedClassFilter}
-          selectedTeacherFilter={selectedTeacherFilter}
-          onTeacherFilterChange={setSelectedTeacherFilter}
-          selectedLevelFilter={selectedLevelFilter}
-          onLevelFilterChange={setSelectedLevelFilter}
-          selectedSlotFilter={selectedSlotFilter}
-          onSlotFilterChange={setSelectedSlotFilter}
-          subjects={subjects}
-          classes={classes}
-          teachers={teachers}
-          levels={levels}
-          timeSlots={timeSlots}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          adminUser={adminUser}
+          hasPerm={hasPerm}
+          sectionTitle={sectionHeaderCopy[effectiveSection].title}
+          sectionSubtitle={sectionHeaderCopy[effectiveSection].subtitle}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          selectedMonth={selectedMonth}
+          onSelectMonth={setSelectedMonth}
+          monthFormat={monthFormat}
+          showMonthPicker={
+            effectiveSection === "students" ||
+            effectiveSection === "finance" ||
+            (effectiveSection === "operations" && effectiveOperationsTab === "status_logs")
+          }
+          parentFeedbackUnreadCount={parentFeedbackUnreadCount}
+          onOpenParentInbox={() => setIsParentInboxOpen(true)}
+          onOpenAiAssistant={() => setIsAiModalOpen(true)}
+          onOpenAddStudentModal={() => {
+            setStudentToEdit(null);
+            setIsStudentModalOpen(true);
+          }}
+          onOpenChangePassword={() => setIsChangePasswordOpen(true)}
+          onLogout={handleAdminLogout}
         />
 
-        {/* Chế độ 1: Bảng danh sách học sinh */}
-        {mainViewMode === "table" && (
-          <StudentTable
-            t={t}
-            language={language}
-            isLoading={isLoading}
-            filteredStudents={filteredStudents}
-            schedulePresets={schedulePresets}
+        <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
+          {effectiveSection === "students" && (
+            <div className="space-y-4 ui-fade-in">
+              <DashboardKpiCards
+                t={t}
+                selectedMonth={selectedMonth}
+                monthFormat={monthFormat}
+                totalRevenueThisMonth={totalRevenueThisMonth}
+                studyingCount={studyingCount}
+                reservedCount={reservedCount}
+                droppedCount={droppedCount}
+                paidCount={paidCount}
+                unpaidCount={unpaidCount}
+                collectedAmount={collectedAmount}
+                unpaidAmount={unpaidAmount}
+                packageCount={tuitionPackages.length}
+                overriddenCount={overriddenCount}
+                canViewRevenue={canViewRevenue}
+                canViewTuition={canViewTuition}
+                onQuickFilter={(filter) => {
+                  if (filter === "studying") {
+                    const isSame =
+                      selectedStatusFilter === "studying" && selectedPaymentFilter === "all";
+                    setSelectedStatusFilter(isSame ? "all" : "studying");
+                    setSelectedPaymentFilter("all");
+                  } else if (filter === "paid") {
+                    const isSame =
+                      selectedStatusFilter === "all" && selectedPaymentFilter === "paid";
+                    setSelectedStatusFilter("all");
+                    setSelectedPaymentFilter(isSame ? "all" : "paid");
+                  } else if (filter === "unpaid") {
+                    const isSame =
+                      selectedStatusFilter === "studying" && selectedPaymentFilter === "unpaid";
+                    setSelectedStatusFilter(isSame ? "all" : "studying");
+                    setSelectedPaymentFilter(isSame ? "all" : "unpaid");
+                  } else {
+                    handleResetAllFilters();
+                  }
+                }}
+              />
+
+              <DashboardFilterBar
+                t={t}
+                canViewTuition={canViewTuition}
+                canManageExcel={hasPerm("students.excel")}
+                onOpenExcelImport={() => setIsExcelImportModalOpen(true)}
+                onExportExcel={() => {
+                  exportStudentsToExcel(
+                    filteredStudents,
+                    selectedMonth,
+                    currentSchool?.name || "TrungTam"
+                  );
+                  showToast("Đã xuất file Excel học viên thành công!", "success");
+                }}
+                students={students}
+                selectedStatusFilter={selectedStatusFilter}
+                onStatusFilterChange={setSelectedStatusFilter}
+                selectedPaymentFilter={selectedPaymentFilter}
+                onPaymentFilterChange={setSelectedPaymentFilter}
+                searchQuery={searchQuery}
+                onSearchQueryChange={setSearchQuery}
+                selectedSubjectFilter={selectedSubjectFilter}
+                onSubjectFilterChange={setSelectedSubjectFilter}
+                selectedClassFilter={selectedClassFilter}
+                onClassFilterChange={setSelectedClassFilter}
+                selectedTeacherFilter={selectedTeacherFilter}
+                onTeacherFilterChange={setSelectedTeacherFilter}
+                selectedLevelFilter={selectedLevelFilter}
+                onLevelFilterChange={setSelectedLevelFilter}
+                onResetAllFilters={handleResetAllFilters}
+                subjects={subjects}
+                classes={classes}
+                teachers={teachers}
+                levels={levels}
+              />
+
+              <StudentTable
+                t={t}
+                language={language}
+                isLoading={isLoading}
+                filteredStudents={filteredStudents}
+                schedulePresets={schedulePresets}
+                selectedMonth={selectedMonth}
+                monthFormat={monthFormat}
+                sortField={sortField}
+                sortOrder={sortOrder}
+                onHeaderSort={handleHeaderSort}
+                selectedStudentIds={selectedStudentIds}
+                isAllFilteredSelected={isAllFilteredSelected}
+                onToggleSelectAll={handleToggleSelectAll}
+                onToggleSelectStudent={handleToggleSelectStudent}
+                canViewTuition={canViewTuition}
+                hasPerm={hasPerm}
+                onOpenStudentDetail={(st) => {
+                  setStudentForDetail(st);
+                  setIsDetailModalOpen(true);
+                }}
+                onOpenMakeup={(studentId) => {
+                  setSelectedStudentForMakeup(studentId);
+                  setIsMakeupModalOpen(true);
+                }}
+                onOpenStatusChange={(st) => {
+                  setStudentForStatusChange(st);
+                  setIsChangeStatusModalOpen(true);
+                }}
+                onOpenQuickAudit={handleOpenQuickAudit}
+                onOpenZaloReminder={(st) => {
+                  setStudentForZalo(st);
+                  setIsZaloModalOpen(true);
+                }}
+                onOpenMonthlyOverride={(st) => {
+                  setStudentForMonthly(st);
+                  setIsMonthlyModalOpen(true);
+                }}
+                onOpenEditStudent={(st) => {
+                  setStudentToEdit(st);
+                  setIsStudentModalOpen(true);
+                }}
+                onRequestDeleteStudent={(st) => setStudentToDelete(st)}
+              />
+            </div>
+          )}
+
+          {effectiveSection === "schedule" && (
+            <div key="schedule_workspace" className="ui-fade-in">
+              <ClassroomScheduleMatrix
+                students={students}
+                teachers={teachers}
+                timeSlots={timeSlots}
+                subjects={subjects}
+                classes={classes}
+                onSelectStudent={(st) => {
+                  setStudentForDetail(st);
+                  setIsDetailModalOpen(true);
+                }}
+                onAddStudentToSlot={(day, time, tcId, _subjectId, classId) => {
+                  setStudentToEdit(null);
+                  setSlotPrefill({ day, time, teacherId: tcId, classId });
+                  setIsStudentModalOpen(true);
+                }}
+                onRemoveStudentFromSlot={async ({ student, day, slotHour, startTime, endTime }) => {
+                  try {
+                    const res = await fetch(`/api/students/${student.id}`, {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+                      body: JSON.stringify({
+                        action: "remove_slot",
+                        day,
+                        slot_hour: slotHour,
+                        start_time: startTime,
+                        end_time: endTime,
+                      }),
+                    });
+                    const json = await res.json();
+                    if (json.success) {
+                      showToast(json.message || "Đã gỡ học viên khỏi ca học", "success");
+                      loadStudents(selectedMonth, currentSchool?.id, true);
+                      return true;
+                    }
+                    showToast(json.message || "Không thể gỡ học viên khỏi ca học", "error");
+                    return false;
+                  } catch {
+                    showToast("Lỗi kết nối máy chủ", "error");
+                    return false;
+                  }
+                }}
+                canEditSchedule={hasPerm("students.edit")}
+                canCreateStudent={hasPerm("students.create")}
+                canViewTuition={canViewTuition}
+                canConsultSchedule={hasPerm("schedule.consult")}
+              />
+            </div>
+          )}
+
+          <DashboardWorkspaces
+            activeSection={effectiveSection}
+            operationsTab={effectiveOperationsTab}
+            financeTab={effectiveFinanceTab}
+            manageTab={effectiveManageTab}
+            onOperationsTabChange={setOperationsTab}
+            onFinanceTabChange={setFinanceTab}
+            onManageTabChange={setManageTab}
+            permissions={{
+              canAttendance,
+              canMakeups,
+              canStatusLogs,
+              canSummary,
+              canReminders,
+              canClasses,
+              canStaff,
+              canSettings,
+            }}
+            totalPendingMakeups={totalPendingMakeups}
+            sidebarUnpaidCount={sidebarUnpaidCount}
             selectedMonth={selectedMonth}
-            monthFormat={monthFormat}
-            isRangeValid={isRangeValid}
-            periodDisplayLabel={periodDisplayLabel}
-            periodShortLabel={periodShortLabel}
-            sortField={sortField}
-            sortOrder={sortOrder}
-            onHeaderSort={handleHeaderSort}
-            selectedStudentIds={selectedStudentIds}
-            isAllFilteredSelected={isAllFilteredSelected}
-            onToggleSelectAll={handleToggleSelectAll}
-            onToggleSelectStudent={handleToggleSelectStudent}
-            canViewTuition={canViewTuition}
+            currentSchool={currentSchool}
+            adminUser={adminUser}
             hasPerm={hasPerm}
-            onOpenStudentDetail={(st) => {
-              setStudentForDetail(st);
-              setIsDetailModalOpen(true);
+            students={students}
+            classes={classes}
+            teachers={teachers}
+            schoolSettings={{
+              baseTuition,
+              durationMode,
+              monthFormat,
+              defaultHours,
+              defaultSessions,
+              defaultStudyTime,
+              defaultMinutesPerSession,
+              maxStudents,
+              crowdedThreshold,
+              capacityMode,
+              reconciliationMode,
+              zaloReminderMode,
+              zaloBotToken,
+              zaloOaSecretKey,
+              zaloAccessToken,
+              zaloTemplateId,
+              zaloBotName,
+              zaloAdminChatId,
+              zaloNotifyPayment,
+              zaloNotifyStudentAbsence,
+              zaloNotifyTeacherLeave,
+              zaloNotifyParentFeedback,
+              sepayApiKey,
+              sepayAccountNumber,
+              sepayBankName,
+              sepayPrefix,
+              timeSlots,
+              levels,
+              discountPresets,
+              tuitionPackages,
+              subjects,
+              schedulePresets,
             }}
-            onOpenMakeup={(studentId) => {
-              setSelectedStudentForMakeup(studentId);
-              setIsMakeupModalOpen(true);
-            }}
-            onOpenStatusChange={(st) => {
-              setStudentForStatusChange(st);
-              setIsChangeStatusModalOpen(true);
-            }}
+            onExitWorkspace={() => handleSelectSection("students")}
+            onRefresh={handleRefresh}
+            onRefreshStudentsSilent={() => loadStudents(selectedMonth, undefined, true)}
             onOpenQuickAudit={handleOpenQuickAudit}
-            onOpenZaloReminder={(st) => {
-              setStudentForZalo(st);
-              setIsZaloModalOpen(true);
-            }}
-            onOpenMonthlyOverride={(st) => {
-              setStudentForMonthly(st);
-              setIsMonthlyModalOpen(true);
-            }}
-            onOpenEditStudent={(st) => {
-              setStudentToEdit(st);
-              setIsStudentModalOpen(true);
-            }}
-            onRequestDeleteStudent={(st) => setStudentToDelete(st)}
           />
-        )}
+        </main>
+      </div>
 
-        {/* Chế độ 2: Sơ Đồ Lớp Học Ma Trận (Theo Thứ, Khung Giờ & Giáo Viên) */}
-        {mainViewMode === "schedule_matrix" && (
-          <div key="schedule_matrix_view" className="animate-in fade-in duration-200 ease-out">
-            <ClassroomScheduleMatrix
-              students={students}
-              teachers={teachers}
-              timeSlots={timeSlots}
-              subjects={subjects}
-              classes={classes}
-              onSelectStudent={(st) => {
-                setStudentForDetail(st);
-                setIsDetailModalOpen(true);
-              }}
-              onAddStudentToSlot={(day, time, tcId, _subjectId, classId) => {
-                setStudentToEdit(null);
-                setSlotPrefill({ day, time, teacherId: tcId, classId });
-                setIsStudentModalOpen(true);
-              }}
-              onRemoveStudentFromSlot={async ({ student, day, slotHour, startTime, endTime }) => {
-                try {
-                  const res = await fetch(`/api/students/${student.id}`, {
-                    method: "PATCH",
-                    headers: {
-                      "Content-Type": "application/json",
-                      ...getAuthHeaders(),
-                    },
-                    body: JSON.stringify({
-                      action: "remove_slot",
-                      day,
-                      slot_hour: slotHour,
-                      start_time: startTime,
-                      end_time: endTime,
-                    }),
-                  });
-                  const json = await res.json();
-                  if (json.success) {
-                    showToast(json.message || "Đã gỡ học viên khỏi ca học", "success");
-                    loadStudents(selectedMonth, currentSchool?.id, true);
-                    return true;
-                  }
-                  showToast(json.message || "Không thể gỡ học viên khỏi ca học", "error");
-                  return false;
-                } catch {
-                  showToast("Lỗi kết nối máy chủ", "error");
-                  return false;
-                }
-              }}
-              canEditSchedule={hasPerm("students.edit")}
-              canCreateStudent={hasPerm("students.create")}
-              canViewTuition={hasPerm("tuition.view")}
-              onOpenConsultation={() => setIsAvailabilityModalOpen(true)}
-            />
-          </div>
-        )}
-
-        {/* Floating Bulk Action Bar */}
-        {selectedStudentIds.length > 0 && (
-          <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-slate-900/95 dark:bg-slate-800/95 text-white border border-slate-700/80 rounded-2xl shadow-2xl backdrop-blur-md px-4 py-3 flex items-center gap-3 sm:gap-4 animate-in fade-in slide-in-from-bottom-5 duration-200">
-            <div className="flex items-center gap-2 pr-3 border-r border-slate-700">
-              <span className="w-6 h-6 rounded-lg bg-indigo-600 text-white font-black text-xs flex items-center justify-center">
-                {selectedStudentIds.length}
-              </span>
-              <span className="text-xs font-bold text-slate-200 hidden sm:inline">
-                Đã chọn {selectedStudentIds.length} học sinh
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              {hasPerm("students.status") && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setBulkConfirmModal({
-                        isOpen: true,
-                        action: "reserve",
-                        title: "Bảo lưu hàng loạt",
-                        description: `Bạn có chắc muốn chuyển ${selectedStudentIds.length} học sinh đã chọn sang trạng thái BẢO LƯU?`,
-                      })
-                    }
-                    className="px-3 py-1.5 text-xs font-bold rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 transition flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <PauseCircle className="w-3.5 h-3.5" />
-                    <span>Bảo Lưu</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setBulkConfirmModal({
-                        isOpen: true,
-                        action: "drop",
-                        title: "Nghỉ học hàng loạt",
-                        description: `Bạn có chắc muốn chuyển ${selectedStudentIds.length} học sinh đã chọn sang trạng thái NGHỈ HỌC?`,
-                      })
-                    }
-                    className="px-3 py-1.5 text-xs font-bold rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 transition flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <UserX className="w-3.5 h-3.5" />
-                    <span>Nghỉ Học</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setBulkConfirmModal({
-                        isOpen: true,
-                        action: "resume",
-                        title: "Học tiếp hàng loạt",
-                        description: `Bạn có chắc muốn kích hoạt ${selectedStudentIds.length} học sinh đã chọn trở lại trạng thái ĐANG HỌC?`,
-                      })
-                    }
-                    className="px-3 py-1.5 text-xs font-bold rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 transition flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <UserCheck className="w-3.5 h-3.5" />
-                    <span>Học Tiếp</span>
-                  </button>
-                </>
-              )}
-
-              {hasPerm("students.delete") && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setBulkConfirmModal({
-                      isOpen: true,
-                      action: "delete",
-                      title: "Xóa học sinh hàng loạt",
-                      description: `CẢNH BÁO: Thao tác này sẽ xóa vĩnh viễn ${selectedStudentIds.length} học sinh và toàn bộ lịch sử học phí! Bạn có chắc chắn muốn xóa?`,
-                    })
-                  }
-                  className="px-3 py-1.5 text-xs font-bold rounded-xl bg-rose-600 hover:bg-rose-700 text-white transition flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Xóa Hàng Loạt</span>
-                </button>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setSelectedStudentIds([])}
-              className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition ml-1"
-              title="Bỏ chọn tất cả"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-      </main>
-
-      {/* Bulk Confirm Modal */}
-      {bulkConfirmModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4 animate-in fade-in zoom-in-95">
-            <div
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto ${
-                bulkConfirmModal.action === "delete"
-                  ? "bg-rose-100 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400"
-                  : bulkConfirmModal.action === "reserve"
-                    ? "bg-amber-100 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400"
-                    : "bg-indigo-100 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400"
-              }`}
-            >
-              {bulkConfirmModal.action === "delete" ? (
-                <Trash2 className="w-6 h-6" />
-              ) : bulkConfirmModal.action === "reserve" ? (
-                <PauseCircle className="w-6 h-6" />
-              ) : (
-                <UserCheck className="w-6 h-6" />
-              )}
-            </div>
-
-            <div className="text-center space-y-1">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                {bulkConfirmModal.title}
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                {bulkConfirmModal.description}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2 pt-2">
-              <button
-                type="button"
-                disabled={isBulkOperating}
-                onClick={() => setBulkConfirmModal(null)}
-                className="flex-1 py-2.5 text-xs font-bold rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition"
-              >
-                Hủy bỏ
-              </button>
-
-              <button
-                type="button"
-                disabled={isBulkOperating}
-                onClick={() => handleExecuteBulkAction(bulkConfirmModal.action)}
-                className={`flex-1 py-2.5 text-xs font-bold rounded-xl text-white shadow-md transition disabled:opacity-50 flex items-center justify-center gap-1.5 ${
-                  bulkConfirmModal.action === "delete"
-                    ? "bg-rose-600 hover:bg-rose-700 shadow-rose-600/30"
-                    : bulkConfirmModal.action === "reserve"
-                      ? "bg-amber-600 hover:bg-amber-700 shadow-amber-600/30"
-                      : "bg-indigo-600 hover:bg-indigo-700 shadow-indigo-600/30"
-                }`}
-              >
-                {isBulkOperating ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>Đang xử lý...</span>
-                  </>
-                ) : (
-                  <span>Xác Nhận Thực Hiện</span>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Custom Delete Confirmation Modal */}
-      {studentToDelete && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4 animate-in fade-in zoom-in-95">
-            <div className="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 flex items-center justify-center mx-auto">
-              <Trash2 className="w-6 h-6" />
-            </div>
-            <div className="text-center space-y-1">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Xác nhận xóa học sinh?
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Bạn có chắc chắn muốn xóa học sinh{" "}
-                <strong className="text-slate-800 dark:text-slate-200">
-                  {studentToDelete.name}
-                </strong>{" "}
-                ({studentToDelete.phone})? Hành động này không thể hoàn tác.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setStudentToDelete(null)}
-                className="flex-1 py-2.5 text-xs font-bold rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition"
-              >
-                Hủy bỏ
-              </button>
-              <button
-                type="button"
-                disabled={isDeletingStudent}
-                onClick={confirmDeleteStudent}
-                className="flex-1 py-2.5 text-xs font-bold rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-md shadow-rose-600/30 transition disabled:opacity-50"
-              >
-                {isDeletingStudent ? "Đang xóa..." : "Xác nhận xóa"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Settings Modal */}
-      <SettingsModal
-        key={`settings-${currentSchool?.id || "none"}-${isSettingsOpen ? "open" : "closed"}`}
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        onSaved={handleRefresh}
-        initialBaseTuition={baseTuition}
-        initialDurationMode={durationMode}
-        initialMonthFormat={monthFormat}
-        initialDefaultHours={defaultHours}
-        initialDefaultSessions={defaultSessions}
-        initialDefaultStudyTime={defaultStudyTime}
-        initialMaxStudents={maxStudents}
-        initialCrowdedThreshold={crowdedThreshold}
-        initialCapacityMode={capacityMode}
-        initialReconciliationMode={reconciliationMode}
-        initialSepayApiKey={sepayApiKey}
-        initialSepayAccountNumber={sepayAccountNumber}
-        initialSepayBankName={sepayBankName}
-        initialSepayPrefix={sepayPrefix}
-        initialDefaultMinutesPerSession={defaultMinutesPerSession}
-        initialZaloReminderMode={zaloReminderMode}
-        initialZaloBotToken={zaloBotToken}
-        initialZaloOaSecretKey={zaloOaSecretKey}
-        initialZaloAccessToken={zaloAccessToken}
-        initialZaloTemplateId={zaloTemplateId}
-        initialAppLanguage={language}
-        initialZaloBotName={zaloBotName}
-        initialZaloAdminChatId={zaloAdminChatId}
-        initialZaloNotifyPayment={zaloNotifyPayment}
-        initialZaloNotifyStudentAbsence={zaloNotifyStudentAbsence}
-        initialZaloNotifyTeacherLeave={zaloNotifyTeacherLeave}
-        initialZaloNotifyParentFeedback={zaloNotifyParentFeedback}
-        initialTimeSlots={timeSlots}
-        initialLevelSurcharges={levels}
-        initialDiscountPresets={discountPresets}
-        initialTuitionPackages={tuitionPackages}
-        initialSubjects={subjects}
-        initialSchedulePresets={schedulePresets}
-        schoolId={currentSchool?.id}
+      <DashboardBulkControls
+        showBulkBar={effectiveSection === "students"}
+        selectedStudentIds={selectedStudentIds}
+        hasPerm={hasPerm}
+        onClearSelection={() => setSelectedStudentIds([])}
+        bulkConfirmModal={bulkConfirmModal}
+        onSetBulkConfirmModal={setBulkConfirmModal}
+        isBulkOperating={isBulkOperating}
+        onExecuteBulkAction={handleExecuteBulkAction}
+        studentToDelete={studentToDelete}
+        isDeletingStudent={isDeletingStudent}
+        onCancelDeleteStudent={() => setStudentToDelete(null)}
+        onConfirmDeleteStudent={confirmDeleteStudent}
       />
 
-      {/* Class Management Modal */}
-      <ClassManagementModal
-        key={`class-mgmt-${isClassModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}`}
-        isOpen={isClassModalOpen}
-        onClose={() => setIsClassModalOpen(false)}
-        classes={classes}
-        teachers={teachers}
-        subjects={subjects}
-        students={students}
-        schoolId={currentSchool?.id}
-        onRefresh={handleRefresh}
-      />
-
-      {/* Make Up Classes & Absence Modal */}
+      {/* Pre-filtered Student Makeup Modal (triggered from row/detail) */}
       <MakeUpClassesModal
         key={`makeup-${isMakeupModalOpen ? "open" : "closed"}-${selectedStudentForMakeup || "all"}-${currentSchool?.id || "none"}`}
         isOpen={isMakeupModalOpen}
         onClose={() => setIsMakeupModalOpen(false)}
         students={students}
-        timeSlots={timeSlots}
         initialStudentId={selectedStudentForMakeup}
         schoolId={currentSchool?.id}
         onRefresh={handleRefresh}
@@ -1577,16 +1364,12 @@ export default function Dashboard() {
         students={students}
         schedulePresets={schedulePresets}
         schoolId={currentSchool?.id}
-        defaultDurationMode={durationMode}
-        defaultSessions={defaultSessions}
-        defaultHours={defaultHours}
-        defaultStudyTime={defaultStudyTime}
         initialTeacherId={slotPrefill.teacherId}
         initialClassId={slotPrefill.classId}
         initialDay={slotPrefill.day}
         initialStartTime={slotPrefill.time}
         canManageTuition={hasPerm("tuition.view") || hasPerm("tuition.override")}
-        canViewTuition={hasPerm("tuition.view")}
+        canViewTuition={canViewTuition}
       />
 
       {/* Monthly Tuition Override Modal */}
@@ -1607,8 +1390,13 @@ export default function Dashboard() {
         onClose={() => setIsZaloModalOpen(false)}
         student={studentForZalo}
         selectedMonth={selectedMonth}
+        monthFormat={monthFormat}
         schoolId={currentSchool?.id}
         schoolName={currentSchool?.name}
+        sepayBankName={sepayBankName}
+        sepayAccountNumber={sepayAccountNumber}
+        sepayPrefix={sepayPrefix}
+        currentAdminName={adminUser?.full_name || adminUser?.username || "Quản trị viên"}
       />
 
       {/* Student Detail Modal */}
@@ -1619,6 +1407,11 @@ export default function Dashboard() {
         student={studentForDetail}
         selectedMonth={selectedMonth}
         hasPerm={hasPerm}
+        onOpenEdit={(st) => {
+          setIsDetailModalOpen(false);
+          setStudentToEdit(st);
+          setIsStudentModalOpen(true);
+        }}
         onOpenStatusChange={(st) => {
           setStudentForStatusChange(st);
           setIsChangeStatusModalOpen(true);
@@ -1627,7 +1420,15 @@ export default function Dashboard() {
           setStudentForZalo(st);
           setIsZaloModalOpen(true);
         }}
-        onReconciliationToggle={handleToggleStudentReconciliation}
+        onOpenQuickAudit={(st) => {
+          setIsDetailModalOpen(false);
+          handleOpenQuickAudit(st);
+        }}
+        onOpenMonthlyOverride={(st) => {
+          setIsDetailModalOpen(false);
+          setStudentForMonthly(st);
+          setIsMonthlyModalOpen(true);
+        }}
         onOpenWallet={(st) => {
           setIsDetailModalOpen(false);
           setSelectedStudentForMakeup(st.id);
@@ -1658,46 +1459,26 @@ export default function Dashboard() {
         onSuccess={() => loadStudents(selectedMonth, undefined, true)}
       />
 
-      {/* Status Log Modal */}
-      <StatusLogModal
-        key={`status-log-${isStatusLogModalOpen ? "open" : "closed"}-${selectedMonth}`}
-        isOpen={isStatusLogModalOpen}
-        onClose={() => setIsStatusLogModalOpen(false)}
-        selectedMonth={selectedMonth}
-        monthFormat={monthFormat}
-        schoolId={currentSchool?.id}
-        onRefreshData={() => loadStudents(selectedMonth, undefined, true)}
+      {/* Parent Feedback Inbox Modal */}
+      <ParentFeedbackInboxModal
+        key={`parent-inbox-${isParentInboxOpen ? "open" : "closed"}-${currentSchool?.id || "none"}`}
+        isOpen={isParentInboxOpen}
+        onClose={() => setIsParentInboxOpen(false)}
+        schoolId={currentSchool?.id || "school-default"}
+        onUnreadCountChange={setParentFeedbackUnreadCount}
       />
 
-      {/* Monthly Summary Modal */}
-      <MonthlySummaryModal
-        key={`monthly-summary-${isMonthlySummaryModalOpen ? "open" : "closed"}-${selectedMonth}`}
-        isOpen={isMonthlySummaryModalOpen}
-        onClose={() => setIsMonthlySummaryModalOpen(false)}
-        initialMonth={selectedMonth}
-        monthFormat={monthFormat}
-        schoolId={currentSchool?.id}
-        onRefreshData={() => loadStudents(selectedMonth)}
+      {/* Admin Change Password Modal */}
+      <ChangePasswordModal
+        key={`admin-change-pwd-${isChangePasswordOpen ? "open" : "closed"}-${adminUser?.id || "none"}`}
+        isOpen={isChangePasswordOpen}
+        onClose={() => setIsChangePasswordOpen(false)}
+        title="Đổi mật khẩu quản trị viên"
+        subtitle={adminUser?.full_name || adminUser?.username || "Tài khoản quản trị"}
+        onSubmit={handleAdminChangePassword}
       />
 
-      {/* Tuition Reminder Queue Modal */}
-      <TuitionReminderQueueModal
-        key={`reminder-queue-${isTuitionQueueModalOpen ? "open" : "closed"}-${selectedMonth}`}
-        isOpen={isTuitionQueueModalOpen}
-        onClose={() => setIsTuitionQueueModalOpen(false)}
-        students={students}
-        initialMonth={selectedMonth}
-        monthFormat={monthFormat}
-        schoolId={currentSchool?.id}
-        schoolName={currentSchool?.name}
-        sepayBankName={sepayBankName}
-        sepayAccountNumber={sepayAccountNumber}
-        sepayPrefix={sepayPrefix}
-        currentAdminName={adminUser?.full_name || adminUser?.username || "Lễ tân"}
-        onRefreshData={() => loadStudents(selectedMonth, undefined, true)}
-      />
-
-      {/* App Info & Feedback Modal */}
+      {/* App Info & Guide Modal */}
       <AppInfoModal
         key={`app-info-${isAppInfoModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}`}
         isOpen={isAppInfoModalOpen}
@@ -1719,51 +1500,6 @@ export default function Dashboard() {
         schoolId={currentSchool?.id}
       />
 
-      {/* Schedule Availability Consultation Modal */}
-      <ScheduleAvailabilityModal
-        key={`availability-${isAvailabilityModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}`}
-        isOpen={isAvailabilityModalOpen}
-        onClose={() => setIsAvailabilityModalOpen(false)}
-        students={students}
-        teachers={teachers}
-        classes={classes}
-        timeSlots={timeSlots}
-        subjects={subjects}
-        onSelectSlotToEnroll={(day, time, tcId, _subId, clsId) => {
-          setStudentToEdit(null);
-          setSlotPrefill({ day, time, teacherId: tcId, classId: clsId });
-          setIsStudentModalOpen(true);
-        }}
-      />
-
-      {/* Staff & Role-Based Permissions Management Modal */}
-      <StaffManagementModal
-        key={`staff-${isStaffModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}`}
-        isOpen={isStaffModalOpen}
-        onClose={() => setIsStaffModalOpen(false)}
-        schoolId={currentSchool?.id}
-        schoolName={currentSchool?.name}
-        teachers={teachers}
-        timeSlots={timeSlots}
-        onRefresh={handleRefresh}
-        initialTab={staffModalInitialTab}
-        hasPerm={hasPerm}
-        isOwner={adminUser?.is_owner === 1}
-      />
-
-      {/* Daily Attendance & Lesson Log Modal */}
-      <DailyAttendanceModal
-        key={`attendance-${isDailyAttendanceModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}`}
-        isOpen={isDailyAttendanceModalOpen}
-        onClose={() => setIsDailyAttendanceModalOpen(false)}
-        classes={classes}
-        teachers={teachers}
-        students={students}
-        schoolId={currentSchool?.id}
-        defaultMinutesPerSession={defaultMinutesPerSession}
-        onRefresh={handleRefresh}
-      />
-
       {/* Admin AI Assistant Modal */}
       <AdminAiAssistantModal
         key={`ai-assistant-${isAiModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}`}
@@ -1772,6 +1508,8 @@ export default function Dashboard() {
         schoolId={currentSchool?.id}
         schoolName={currentSchool?.name}
         adminName={adminUser?.full_name || adminUser?.username || "Quản lý"}
+        canViewRevenue={canViewRevenue || canViewTuition}
+        onDataChanged={handleRefresh}
       />
 
       {/* Create New Branch Modal */}

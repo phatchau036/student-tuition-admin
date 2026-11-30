@@ -41,7 +41,7 @@ Toàn bộ tài liệu kỹ thuật được chuẩn hóa gọn thành **13 tệ
 ## 2. QUY TRÌNH 3 BƯỚC BẮT BUỘC
 
 1. **BƯỚC 1 — ĐỌC TÀI LIỆU:** Tra cứu bảng trên để đọc đúng file `docs/` liên quan và nắm vững ADR trong [docs/DECISIONS.md](./docs/DECISIONS.md).
-2. **BƯỚC 2 — THỰC THI CHUẨN XÁC:** Tuân thủ quy chuẩn kiến trúc (Thin API Wrapper `<= 60` dòng tại `src/app/api/`, SQL/logic tại `src/server/services/`, migration tại `src/server/db/`, Zero-Residue, không commit `data/*.db` hay `.env`).
+2. **BƯỚC 2 — THỰC THI CHUẨN XÁC:** Tuân thủ quy chuẩn kiến trúc (Thin API Wrapper `<= 60` dòng tại `src/app/api/`, SQL/logic tại `src/server/services/`, file mới `<= 650` dòng theo File-Size Ratchet, giữ sạch ranh giới Client/Server trong `src/lib/`, migration tại `src/server/db/`, Zero-Residue, không commit `data/*.db` hay `.env`).
 3. **BƯỚC 3 — VERIFY & GHI LOG:** Chạy `npm run verify` (`format:check` + `typecheck` + `lint` + `check:guardrails` + `test` + `build`) và ghi 1 dòng trạng thái vào bảng nhật ký cuối tài liệu vừa tác động + [docs/INDEX.md](./docs/INDEX.md).
 
 ---
@@ -54,7 +54,7 @@ Toàn bộ tài liệu kỹ thuật được chuẩn hóa gọn thành **13 tệ
   - `npm run format`: Format mã nguồn với Prettier.
   - `npm run check`: Chạy `format:check`, `typecheck`, `lint`, `check:guardrails`, `test`.
   - `npm run verify`: Chạy toàn bộ `check` + `build`.
-  - `npm run check:guardrails`: Quét nhanh 7 invariants trong [scripts/check-guardrails.js](./scripts/check-guardrails.js).
+  - `npm run check:guardrails`: Quét nhanh **13 invariants** trong [scripts/check-guardrails.js](./scripts/check-guardrails.js) (File-Size Ratchet, ranh giới Client/Server, Thin API + `API_REFERENCE` parity, AI RBAC parity, Zalo URL SSOT, Git leak guard...).
   - `node scripts/run-upgrade.js`: Tự nâng cấp nóng từ Git kèm cờ `.maintenance`.
 
 ---

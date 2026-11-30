@@ -41,8 +41,8 @@ Mở trình duyệt tại `http://localhost:3000`:
 | `npm run format` | Chuẩn hóa format với Prettier | Trước khi kiểm tra / commit |
 | `npm run check` | Chạy `format:check` + `typecheck` + `lint` + `check:guardrails` + `test` | Nhanh chóng kiểm tra chất lượng trước khi push |
 | `npm run verify` | Chạy toàn bộ `check` + `next build` (47 routes) | **Bắt buộc PASS 100%** trước khi hoàn thành task/PR |
-| `npm run check:guardrails` | Quét 7 quy tắc bất biến (Zero-Residue, Thin API, Doc links...) | Khi sửa docs, API route hoặc thêm file |
-| `npm test` | Chạy unit tests bằng `node --test tests/` | Khi sửa logic nghiệp vụ hoặc bảo mật |
+| `npm run check:guardrails` | Quét **13 quy tắc bất biến** (Zero-Residue, File-Size Ratchet, Ranh giới tầng, Thin API, Doc Parity...) | Khi sửa docs, API route, import hoặc thêm file |
+| `npm test` | Chạy **70 unit tests** (10 files) bằng `node --test tests/` | Khi sửa logic nghiệp vụ, bảo mật hoặc AI/Zalo |
 
 ---
 
@@ -65,6 +65,21 @@ Mọi tính năng đều đi qua đúng 5 tầng kiến trúc để giữ codeba
 6. **Unit Test & Verification:**
    - Thêm unit test thuần trong `tests/unit/`, chạy `npm run verify` và cập nhật nhật ký ở cuối tài liệu `docs/` tương ứng.
 
+### 4.1. 3 Công thức Thêm Nhanh Hay Dùng Nhất (Chống Viết Nhầm Tầng)
+
+| Cần thêm mới | Điền đúng các tệp này theo thứ tự | Guardrails sẽ tự kiểm gì? |
+|---|---|---|
+| **API Endpoint mới** | 1) Logic/SQL + Auth vào `src/server/services/<name>.service.ts` ➔ 2) Wrapper `<= 60` dòng tại `src/app/api/<path>/route.ts` ➔ 3) Khai báo đường dẫn vào [API_REFERENCE.md](./API_REFERENCE.md) | Chặn wrapper `> 60` dòng, chặn import DB trong `route.ts`, chặn quên khai báo docs |
+| **Tool AI / Lệnh Zalo Admin** | 1) Schema + Permission key vào [aiTools.ts](../src/lib/aiTools.ts) ➔ 2) Xử lý vào module `*Query*.ts` ([aiToolsQuery.ts](../src/lib/aiToolsQuery.ts), [aiAdminExtraQuery.ts](../src/lib/aiAdminExtraQuery.ts)) hoặc `*Actions*.ts` ([aiToolsActions.ts](../src/lib/aiToolsActions.ts) kèm [aiConfirmGuard.ts](../src/lib/aiConfirmGuard.ts) cho thao tác nhạy cảm) ➔ 3) Nối `/lenh` vào [zaloAssistantCommands.ts](../src/lib/zaloAssistantCommands.ts) | Chặn thiếu `AI_TOOL_PERMISSION_MAP`, chặn rò rỉ dữ liệu ngoài `school_id`, chặn dùng chung file client |
+| **Bảng hoặc Cột DB mới** | 1) `CREATE TABLE` (có `school_id`) hoặc `safeMigration()` trong `src/server/db/` ➔ 2) Cập nhật interface trong `src/types/` (chỉ import relative `./`) ➔ 3) Khai báo lại trong [DATABASE.md](./DATABASE.md) | Chặn import sai tầng trong `src/types/`, chặn commit `data/admin.db` |
+
+### 4.2. Checklist 60 Giây Trước Khi Mở PR
+
+- [ ] File mới tạo `<= 650` dòng; không nhét thêm logic vào các file lớn cũ (tách sang file con).
+- [ ] Module mới trong `src/lib/` dùng được cho UI thì **tuyệt đối không import** `@/server/*`, `db`, `crypto`, `fs`, `@libsql/client`.
+- [ ] Không có `console.*`, `alert/confirm/prompt`, code comment-out hay file trong `scripts/dev/`.
+- [ ] Chạy `npm run format && npm run verify` PASS 100%, `git status` không dính `data/*.db` hay `.env`.
+
 ---
 
 ## 5. Các bẫy thường gặp khi mới vào dự án
@@ -82,3 +97,5 @@ Mọi tính năng đều đi qua đúng 5 tầng kiến trúc để giữ codeba
 | Ngày | Nội dung | Tác giả | Trạng thái |
 |---|---|---|---|
 | 2026-11-28 | Khởi tạo tài liệu Onboarding 30 phút cho kỹ sư mới | Main Agent | Hoàn thành |
+| 2026-11-29 | Bổ sung 3 công thức thêm nhanh (API, Tool AI/Zalo, DB Migration), checklist 60s PR & đồng bộ 13 invariants | Main Agent | Hoàn thành |
+| 2026-11-30 | Cập nhật số lượng 70 unit tests (10 files) và công thức thêm tool AI theo kiến trúc module hóa + xác nhận 2 bước | Main Agent | Hoàn thành |

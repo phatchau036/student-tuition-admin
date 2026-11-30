@@ -43,7 +43,8 @@ export const SmartExcelImportModal: React.FC<SmartExcelImportModalProps> = ({
   const { showToast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [step, setStep] = useState<"upload" | "mapping" | "preview">("upload");
+  const [step, setStep] = useState<"upload" | "mapping">("upload");
+  const [isDragging, setIsDragging] = useState(false);
   const [workbook, setWorkbook] = useState<XLSX.WorkBook | null>(null);
   const [sheetNames, setSheetNames] = useState<string[]>([]);
   const [selectedSheet, setSelectedSheet] = useState<string>("");
@@ -71,10 +72,7 @@ export const SmartExcelImportModal: React.FC<SmartExcelImportModalProps> = ({
   if (!isOpen) return null;
 
   // 1. Handle File Upload
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  const processExcelFile = (file: File) => {
     const reader = new FileReader();
     reader.onload = (evt) => {
       try {
@@ -91,6 +89,12 @@ export const SmartExcelImportModal: React.FC<SmartExcelImportModalProps> = ({
       }
     };
     reader.readAsBinaryString(file);
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    processExcelFile(file);
   };
 
   // 2. Parse sheet and auto-guess columns
@@ -351,7 +355,22 @@ export const SmartExcelImportModal: React.FC<SmartExcelImportModalProps> = ({
             <div className="space-y-4">
               <div
                 onClick={() => fileInputRef.current?.click()}
-                className="border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-emerald-500 rounded-3xl p-8 sm:p-12 text-center cursor-pointer bg-slate-50/50 dark:bg-slate-800/30 hover:bg-emerald-50/20 transition group"
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDragging(false);
+                  const file = e.dataTransfer.files?.[0];
+                  if (file) processExcelFile(file);
+                }}
+                className={`border-2 border-dashed rounded-3xl p-8 sm:p-12 text-center cursor-pointer transition group ${
+                  isDragging
+                    ? "border-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/30"
+                    : "border-slate-300 dark:border-slate-700 hover:border-emerald-500 bg-slate-50/50 dark:bg-slate-800/30 hover:bg-emerald-50/20"
+                }`}
               >
                 <input
                   ref={fileInputRef}

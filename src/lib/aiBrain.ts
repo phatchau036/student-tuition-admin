@@ -1,7 +1,22 @@
 import { getDb, initDb } from "@/lib/db";
 import { formatVND } from "@/lib/tuition";
 import { AI_ADMIN_TOOLS, AI_TOOL_PERMISSION_MAP, executeAiAdminTool } from "@/lib/aiTools";
+import { SYSTEM_FEATURE_KNOWLEDGE_BASE } from "@/lib/aiKnowledgeBase";
+import {
+  classifyConfirmationReply,
+  clearPendingConfirmation,
+  consumePendingConfirmation,
+  getPendingConfirmation,
+  savePendingConfirmation,
+} from "@/lib/aiConfirmGuard";
 import { createLogger } from "@/lib/logger";
+import { isLikelyZaloChatId } from "@/lib/aiZaloChatId";
+import {
+  buildAiSystemPrompt,
+  getVietnamDateContext,
+  parseAiToolArguments,
+} from "@/lib/aiSystemPrompt";
+import { formatReplyForZalo } from "@/lib/zaloBotPayload";
 import type { DbRow } from "@/lib/types";
 
 const log = createLogger("lib/aiBrain");
@@ -13,8 +28,14 @@ export interface AiConfig {
   isActive: boolean;
 }
 
+export interface AiAssistantDetailedResult {
+  reply: string;
+  mutated: boolean;
+  requiresConfirmation: boolean;
+}
+
 /**
- * Đọc cấu hình AI từ bảng settings trong SQLite
+ * Đọc cấu hình AI từ bảng settings trong SQLite (ưu tiên DB, fallback sang biến môi trường .env)
  */
 export async function getAiConfig(): Promise<AiConfig> {
   await initDb();
@@ -39,93 +60,22 @@ export async function getAiConfig(): Promise<AiConfig> {
     if (k === "ai_is_active") isActive = v !== "0";
   }
 
+  if (!baseUrl && process.env.AI_BASE_URL) {
+    baseUrl = process.env.AI_BASE_URL.trim();
+  }
+  if (!apiKey && process.env.AI_API_KEY) {
+    apiKey = process.env.AI_API_KEY.trim();
+  }
+  if (!model && process.env.AI_MODEL) {
+    model = process.env.AI_MODEL.trim();
+  }
+
   if (baseUrl.endsWith("/")) {
     baseUrl = baseUrl.slice(0, -1);
   }
 
   return { baseUrl, apiKey, model, isActive };
 }
-
-/**
- * CẨM NANG TOÀN BỘ CHỨC NĂNG CỦA PHẦN MỀM QUẢN LÝ CƠ SỞ (DÀNH CHO ADMIN)
- * TUYỆT ĐỐI KHÔNG CHỨA BẤT KỲ THÔNG TIN NÀO VỀ CẤP QUẢN TRỊ HỆ THỐNG (/he-thong).
- */
-const SYSTEM_FEATURE_KNOWLEDGE_BASE = `
-# CẨM NANG HƯỚNG DẪN 100% TÍNH NĂNG VẬN HÀNH CƠ SỞ CHO ADMIN & QUẢN LÝ:
-
-1. QUẢN LÝ NHÂN SỰ & PHÂN QUYỀN (Menu Nghiệp Vụ > "Tài Khoản & Phân Quyền"):
-   - Có 3 Tab tập trung:
-	     • Tab 1: "Đội Ngũ Giáo Viên": 
-	       - Quản lý danh sách giáo viên đứng lớp (Họ tên, SĐT, Bộ môn, Màu thẻ nhận diện. Sĩ số tối đa được quản lý chuẩn xác theo từng Lớp học).
-	       - Thêm giáo viên mới: Bấm "+ Thêm Giáo Viên Mới", nhập Họ tên và SĐT (đây chính là tài khoản đăng nhập).
-	       - Cơ chế bảo mật cố định: Giáo viên được gán vai trò cố định "Giáo viên đứng lớp". Thầy cô đăng nhập Cổng Giáo Viên (/giao-vien) bằng Số điện thoại và Mật khẩu (mặc định ban đầu: 123456, giáo viên có thể tự đổi mật khẩu sau khi vào cổng). Quyền hạn chỉ xem ca dạy, điểm danh, chấm sao, nhận xét và báo nghỉ. Giáo viên KHÔNG THỂ thay đổi quyền hạn và KHÔNG THỂ xem tiền bạc hay doanh thu của cơ sở.
-	       - Nút "Gửi Zalo": Tự động copy mẫu tin nhắn hướng dẫn đăng nhập gửi cho giáo viên qua Zalo (kèm SĐT và mật khẩu ban đầu).
-     • Tab 2: "Nhân Viên Quản Trị":
-       - Quản lý nhân viên văn phòng (Lễ tân, Kế toán...) đăng nhập vào trang quản trị /admin bằng Tên đăng nhập (Username) và Mật khẩu.
-       - Bấm "+ Tạo Tài Khoản Nhân Viên", nhập họ tên, username, mật khẩu (có nút Tự sinh mã) và chọn Nhóm quyền.
-       - Có thể đổi mật khẩu, tạm khóa (Lock) hoặc xóa tài khoản nhân viên.
-     • Tab 3: "Nhóm Quyền & Vai Trò":
-       - Danh sách các vai trò phân quyền. Vai trò "Giáo Viên Đứng Lớp (Cố Định)" được ghim ở đầu và khóa cứng để bảo vệ dữ liệu.
-       - Quản lý có thể bấm "+ Tạo Nhóm Quyền Mới" (ví dụ: Nhân viên Lễ tân, Kế toán) và tick chọn trong 19 quyền hạn chi tiết (chia làm 5 nhóm: Quản lý học sinh, Học phí & Doanh thu, Lịch học & Điểm danh, Lớp học & Giáo viên, Cài đặt cơ sở). Nhân viên không có quyền xem học phí sẽ bị che số tiền thành dấu ••••••.
-
-2. QUẢN LÝ HỌC SINH (Student Management):
-   - Thêm học sinh: Trên Dashboard, bấm nút "+ Thêm học sinh" (màu xanh). Nhập Họ tên, Số điện thoại phụ huynh, chọn Bộ môn, Lớp học, Trình độ/Level.
-   - Chọn lịch học & thời lượng: Có thể chọn nhanh theo Kiểu lịch mẫu (Thứ chẵn 2-4-6, Thứ lẻ 3-5-7, Cuối tuần T7-CN) hoặc tự chọn từng thứ trong tuần kèm giờ học cụ thể (ví dụ 18:00 - 19:30). Hệ thống tự động tính ra số tiếng/tuần và số phút 1 buổi.
-   - Sửa thông tin: Bấm trực tiếp vào dòng học sinh hoặc bấm nút 3 chấm góc phải chọn "Chỉnh sửa".
-   - Chuyển trạng thái: Bấm nút 3 chấm chọn "Chuyển trạng thái" để cho học sinh:
-     • Đang học (studying).
-     • Bảo lưu (reserved): Nhập ngày bắt đầu bảo lưu, lý do và ngày dự kiến quay lại học. Học sinh bảo lưu sẽ không bị tính học phí kỳ sau.
-     • Nghỉ học (dropped): Đánh dấu nghỉ hẳn.
-   - Lịch sử biến động học sinh: Mở Menu Nghiệp vụ > "Nhật Ký Biến Động" để xem báo cáo theo tháng danh sách ai bảo lưu, ai nghỉ học, ai quay lại học.
-   - Hồ sơ học sinh chi tiết: Bấm vào tên học sinh để xem chi tiết: công nợ, lịch sử thanh toán, và tab "Nhật Ký Học Tập" xem toàn bộ các buổi học đã điểm danh, nhận xét của giáo viên.
-   - Nhập/Xuất Excel: Mở Menu Nghiệp vụ > "Nhập Excel Thông Minh" để import danh sách học sinh từ file Excel tự động.
-
-3. THỜI KHÓA BIỂU & MA TRẬN PHÒNG HỌC 7 CỘT (ClassroomScheduleMatrix):
-   - Có 3 chế độ xem:
-     • "Lưới 7 Ngày": Hiển thị toàn bộ lịch học từ Thứ 2 đến Chủ Nhật, thẳng hàng theo từng khung giờ. Có vạch đỏ "Bây giờ" theo thời gian thực.
-     • "Theo Thứ": Chọn từng thứ trong tuần để xem chi tiết các ca học và danh sách học viên trong ca. Có nút "+ Thêm học viên vào ca" trực tiếp.
-     • "Theo Giáo Viên": Xem danh sách ca dạy và tổng số học sinh của từng giáo viên.
-   - Nhận diện ca kéo dài: Học sinh học ca dài (ví dụ 18:00 - 20:00) được hiển thị ở cả 2 khung giờ 18:00 và 19:00 kèm nhãn nổi bật "↳ Từ 18:00".
-   - Bộ lọc thông minh: Lọc theo Bộ môn, Lớp học, Giáo viên, Trạng thái học phí (Đã đóng / Chưa đóng), ô tìm kiếm tên học sinh.
-   - Ô tick "[✓] Ẩn ca trống": Khi bật, ma trận tự động thu gọn chỉ hiện các khung giờ thực tế có học sinh học.
-   - Nút "Điểm Nóng": Bấm vào để lọc ngay các học sinh chưa được phân công giáo viên hoặc đang bị nợ học phí quá hạn.
-   - Nút "Tư Vấn Ca Trống": Mở cửa sổ phân tích các khung giờ còn trống chỗ trong tuần để tư vấn cho phụ huynh mới đăng ký.
-
-4. ĐIỂM DANH CA DẠY & SỔ LIÊN LẠC ĐIỆN TỬ:
-   - Điểm danh phía Quản lý / Admin: Mở Menu Nghiệp vụ > "Điểm Danh & Sổ Bài Học" (DailyAttendanceModal). Chọn ngày cần điểm danh, hệ thống liệt kê các ca dạy toàn trường. Admin có thể tích: Có mặt, Vắng có phép, Vắng không phép; chấm sao (1-5 sao), viết nhận xét và dặn dò bài tập về nhà. Thẻ học viên hiển thị rõ [✓ Đã điểm danh] và KHÔNG KHÓA NÚT, luôn cho phép chỉnh sửa bổ sung.
-   - Điểm danh phía Giáo viên: Giáo viên đăng nhập Cổng Giáo Viên (/giao-vien) bằng SĐT, vào tab "Điểm Danh & Nhận Xét". Thầy cô cũng có đầy đủ tính năng điểm danh theo ca, chấm sao và viết nhận xét.
-   - Nút "✨ AI Gợi ý": Ở cả hai nơi, cạnh ô nhận xét đều có nút AI Gợi ý giúp tự động tạo nhận xét sư phạm và dặn dò bài tập chỉ trong 1 giây.
-   - Sổ học tập phía Phụ huynh: Phụ huynh đăng nhập Cổng Phụ Huynh (/phu-huynh) bằng SĐT, mở tab "Sổ Học Tập" để xem chi tiết từng buổi học của con (ngày giờ, thầy cô đứng lớp, số sao, lời nhận xét và bài tập về nhà).
-
-5. BÁO NGHỈ & XẾP LỊCH HỌC BÙ (VÍ GIỜ HỌC - HOUR WALLET):
-   - Phụ huynh báo nghỉ: Phụ huynh vào /phu-huynh bấm "Báo nghỉ học", chọn ngày nghỉ và lý do. Hệ thống tự động cộng dồn số phút của buổi học vào Quỹ giờ học bù (Ví giờ).
-   - Đặt lịch học bù: Phụ huynh hoặc Admin chọn ngày và ca học bù còn trống chỗ. Khi buổi bù hoàn thành, hệ thống tự động trừ giờ trong ví.
-   - Sổ cái giờ học (hour_ledger): Quản lý số dư giờ học minh bạch, tự động hoàn giờ khi nghỉ có phép và trừ giờ khi đã học bù.
-
-6. GIÁO VIÊN BÁO NGHỈ & DUYỆT PHÂN CÔNG DẠY THAY:
-   - Giáo viên xin nghỉ: Giáo viên vào /giao-vien > tab "Báo Nghỉ", chọn ngày nghỉ, ca nghỉ, lý do và đề xuất giáo viên dạy thay dự kiến (nếu có).
-   - Admin duyệt đơn: Mở Menu Nghiệp vụ > "Đội Ngũ Giáo Viên" (hoặc Tài Khoản & Phân Quyền), bấm tab "Đơn Xin Nghỉ Của Giáo Viên". Quản lý có thể bấm "Duyệt đơn" (phân công giáo viên dạy thay chính thức) hoặc "Từ chối đơn".
-
-7. HÀNG ĐỢI NHẮC HỌC PHÍ NHANH QUA ZALO:
-   - Vào Menu Nghiệp Vụ > chọn "Hàng Đợi Nhắc Học Phí".
-   - Hệ thống gom toàn bộ học sinh chưa đóng kỳ này và học sinh còn nợ dồn thành 1 danh sách tập trung kèm 4 thẻ thống kê: Tổng cần thu, Chưa nhắc hôm nay, Đã nhắc hôm nay, Tổng tiền nợ.
-   - Nút "Gửi Zalo" 2 giây: Tự động copy mẫu tin nhắn thông báo học phí chuẩn (kèm số tiền, thông tin ngân hàng và link ảnh mã QR VietQR đúng số tiền), mở thẳng ứng dụng Zalo tới phụ huynh. Lễ tân chỉ cần dán (Ctrl+V) gửi đi.
-   - Chống nhắc trùng: Dòng học sinh sau khi gửi sẽ tự động gắn nhãn [✓ Đã nhắc hôm nay] kèm mốc giờ cụ thể để ca trực khác không nhắn tin trùng.
-   - Có hỗ trợ gửi tự động qua Zalo Bot nếu học sinh có Zalo Chat ID.
-
-8. HỌC PHÍ, CHU KỲ & ĐỐI SOÁT SEPAY TỰ ĐỘNG:
-   - Gói học phí: Cài đặt trong mục Cài Đặt > Gói Học Phí (theo tháng, quý 3 tháng, khóa 6 tháng, theo tuần).
-   - Thu tiền / Đối soát: Bấm trực tiếp vào huy hiệu học phí của học sinh trên bảng để đánh dấu Đã đóng / Chưa đóng, hoặc tick từng tháng cụ thể.
-   - Điều chỉnh học phí tháng: Cho phép thêm bớt các khoản riêng (tiền giáo trình, áo đồng phục, giảm trừ cá nhân).
-   - Đối soát tự động SePay: Khi phụ huynh chuyển khoản đúng cú pháp (HP {MãHS}), hệ thống tự động gạch nợ học phí và cấp giờ học vào ví ngay lập tức.
-   - Xuất biên lai điện tử (e-Receipt): Tải ảnh biên lai thanh toán đẹp mắt để gửi Zalo cho phụ huynh và hỗ trợ lưu số biên lai giấy viết tay.
-   - Tổng kết doanh thu tháng: Mở nút "Tổng Kết Tháng" trên Dashboard để xem báo cáo doanh thu đã thu, còn nợ và danh sách giao dịch SePay.
-
-9. THÔNG BÁO TỰ ĐỘNG VỀ ZALO ADMIN QUA ZALO BOT:
-   - Cài đặt trong Cài Đặt > Nhắc Zalo Bot.
-   - Khi phụ huynh đóng học phí SePay thành công, học sinh nộp đơn báo nghỉ, giáo viên nộp đơn xin nghỉ dạy, hoặc phụ huynh gửi góp ý ➔ Zalo Bot sẽ tự động gửi tin nhắn báo cáo tức thì về Zalo cá nhân của Admin.
-   - Admin có thể nhắn tin trực tiếp cho con Bot trên điện thoại để hỏi: "Doanh thu tháng này là bao nhiêu?", "Còn ai chưa đóng tiền?", "Hôm nay ai học?", "Làm sao thêm học sinh?"... Bot sẽ tự động trả lời chính xác.
-`;
 
 /**
  * Thu thập số liệu vận hành của cơ sở trong tháng hiện tại
@@ -138,7 +88,8 @@ export async function getSchoolOperationalContext(
   try {
     await initDb();
     const db = getDb();
-    const currentMonth = monthParam || new Date().toISOString().slice(0, 7);
+    const vnDate = getVietnamDateContext();
+    const currentMonth = monthParam || vnDate.currentMonth;
     const canViewRevenue = options?.canViewRevenue !== false;
     const canViewTuition = options?.canViewTuition !== false;
 
@@ -217,31 +168,58 @@ export async function getSchoolOperationalContext(
         financeLines.push(
           `  • Danh sách các em chưa đóng tiền: ${unpaidList
             .slice(0, 15)
-            .map((u) => `${u.name} (${u.phone || u.code || "chưa có SĐT"})`)
+            .map(
+              (u) =>
+                `${u.name} (${(u.phone && !isLikelyZaloChatId(u.phone) ? u.phone : null) || u.code || "chưa có SĐT"})`
+            )
             .join(", ")}${unpaidList.length > 15 ? ` và ${unpaidList.length - 15} em khác...` : ""}`
         );
       }
       financeSection = financeLines.join("\n");
     }
 
-    // 5. Thống kê giáo viên và lớp học
-    const teachersRes = await db.execute({
-      sql: "SELECT COUNT(*) as count FROM teachers WHERE school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default'))",
-      args: [schoolId, schoolId],
-    });
-    const classesRes = await db.execute({
-      sql: "SELECT COUNT(*) as count FROM classes WHERE school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default'))",
-      args: [schoolId, schoolId],
-    });
+    // 5. Thống kê giáo viên, lớp học, trình độ & bộ môn hiện có
+    const scopeFilter =
+      "school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default'))";
+    const [teachersRes, classesRes, levelsRes, subjectsRes, packagesRes] = await Promise.all([
+      db.execute({
+        sql: `SELECT name FROM teachers WHERE ${scopeFilter} AND COALESCE(is_active, 1) = 1 ORDER BY created_at ASC`,
+        args: [schoolId, schoolId],
+      }),
+      db.execute({
+        sql: `SELECT name FROM classes WHERE ${scopeFilter} AND COALESCE(status, 'active') = 'active' ORDER BY created_at ASC`,
+        args: [schoolId, schoolId],
+      }),
+      db.execute({
+        sql: `SELECT level_name FROM level_surcharges WHERE ${scopeFilter} ORDER BY sort_order ASC`,
+        args: [schoolId, schoolId],
+      }),
+      db.execute({
+        sql: `SELECT name FROM subjects WHERE ${scopeFilter} AND COALESCE(is_active, 1) = 1 ORDER BY created_at ASC`,
+        args: [schoolId, schoolId],
+      }),
+      db.execute({
+        sql: `SELECT name FROM tuition_packages WHERE ${scopeFilter} AND COALESCE(is_active, 1) = 1 ORDER BY cycle_value ASC`,
+        args: [schoolId, schoolId],
+      }),
+    ]);
 
-    const teacherCount = Number(teachersRes.rows[0]?.count || 0);
-    const classCount = Number(classesRes.rows[0]?.count || 0);
+    const teacherNames = teachersRes.rows.map((r) => String(r.name || "").trim()).filter(Boolean);
+    const classNames = classesRes.rows.map((r) => String(r.name || "").trim()).filter(Boolean);
+    const levelNames = levelsRes.rows.map((r) => String(r.level_name || "").trim()).filter(Boolean);
+    const subjectNames = subjectsRes.rows.map((r) => String(r.name || "").trim()).filter(Boolean);
+    const packageNames = packagesRes.rows.map((r) => String(r.name || "").trim()).filter(Boolean);
 
     return `
 DỮ LIỆU VẬN HÀNH THỜI GIAN THỰC CỦA CƠ SỞ (KỲ ${currentMonth}):
 - Tên cơ sở: ${schoolName}
+- Ngày hiện tại (VN): ${vnDate.todayDayOfWeek}, ${vnDate.todayIso} | Ngày mai: ${vnDate.tomorrowIso} | Hôm qua: ${vnDate.yesterdayIso} | Kỳ hiện tại: ${currentMonth}
 - Tổng số học sinh: ${studentsRes.rows.length} em (Đang học: ${studyingCount}, Bảo lưu: ${reservedCount}, Nghỉ hẳn: ${droppedCount})
-- Đội ngũ: ${teacherCount} giáo viên, ${classCount} lớp học
+- Giáo viên (${teacherNames.length}): ${teacherNames.slice(0, 15).join(", ") || "Chưa có"}${teacherNames.length > 15 ? "..." : ""}
+- Lớp học (${classNames.length}): ${classNames.slice(0, 15).join(", ") || "Chưa có"}${classNames.length > 15 ? "..." : ""}
+- Trình độ hiện có: ${levelNames.join(", ") || "Chưa cài đặt"}
+- Bộ môn hiện có: ${subjectNames.join(", ") || "Chưa cài đặt"}
+- Gói học phí hiện có: ${packageNames.slice(0, 15).join(", ") || "Mặc định cơ sở"}
 ${financeSection}
 `;
   } catch (err) {
@@ -250,25 +228,70 @@ ${financeSection}
   }
 }
 
-/**
- * Trả lời câu hỏi của Admin (qua Web Chat hoặc qua Zalo Bot)
- */
-export async function askAiAssistant(params: {
+export interface AskAiAssistantParams {
   userMessage: string;
   history?: Array<{ role: "user" | "assistant"; content: string }>;
   schoolId?: string;
+  schoolName?: string;
   senderName?: string;
+  senderChatId?: string;
+  sessionKey?: string;
   isZalo?: boolean;
   canViewRevenue?: boolean;
   canViewTuition?: boolean;
   isOwner?: boolean;
   permissions?: string[];
-}): Promise<string> {
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchAiCompletionWithRetry(
+  url: string,
+  apiKey: string,
+  requestBody: DbRow
+): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(requestBody),
+        signal: AbortSignal.timeout(30000),
+      });
+      if (response.ok || (response.status !== 429 && response.status < 500) || attempt === 1) {
+        return response;
+      }
+      log.warn("AI API transient status, retrying once", { status: response.status });
+    } catch (err) {
+      lastError = err;
+      if (attempt === 1) throw err;
+      log.warn("AI API request error, retrying once", { error: err });
+    }
+    await sleepMs(1200);
+  }
+  throw lastError instanceof Error ? lastError : new Error("AI API request failed");
+}
+
+/**
+ * Trả lời câu hỏi & thực thi thao tác cho Admin kèm cờ `mutated` / `requiresConfirmation`.
+ */
+export async function askAiAssistantDetailed(
+  params: AskAiAssistantParams
+): Promise<AiAssistantDetailedResult> {
   const {
     userMessage,
     history = [],
     schoolId = "school-default",
+    schoolName = "",
     senderName = "Admin",
+    senderChatId = "",
+    sessionKey = "",
     isZalo = false,
     canViewRevenue = true,
     canViewTuition = true,
@@ -276,13 +299,57 @@ export async function askAiAssistant(params: {
     permissions = [],
   } = params;
   const effectiveIsOwner = isOwner ?? Boolean(isZalo);
+  const finalizeReply = (text: string): string => (isZalo ? formatReplyForZalo(text) : text.trim());
+
+  if (sessionKey) {
+    const pending = getPendingConfirmation(sessionKey);
+    if (pending) {
+      if (pending.schoolId !== schoolId) {
+        clearPendingConfirmation(sessionKey);
+      } else {
+        const replyKind = classifyConfirmationReply(userMessage);
+        if (replyKind === "confirm") {
+          const consumed = consumePendingConfirmation(sessionKey);
+          if (consumed) {
+            const execResult = await executeAiAdminTool(
+              consumed.toolName,
+              consumed.args as DbRow,
+              consumed.schoolId,
+              { isOwner: effectiveIsOwner, permissions },
+              { confirmed: true }
+            );
+            return {
+              reply: finalizeReply(execResult.message),
+              mutated: Boolean(execResult.success && !execResult.requires_confirmation),
+              requiresConfirmation: Boolean(execResult.requires_confirmation),
+            };
+          }
+        } else if (replyKind === "cancel") {
+          clearPendingConfirmation(sessionKey);
+          return {
+            reply: finalizeReply(
+              "❌ Đã hủy thao tác đang chờ xác nhận. Dữ liệu trung tâm vẫn được giữ nguyên ạ!"
+            ),
+            mutated: false,
+            requiresConfirmation: false,
+          };
+        } else {
+          clearPendingConfirmation(sessionKey);
+        }
+      }
+    }
+  }
 
   const config = await getAiConfig();
   if (!config.baseUrl || !config.apiKey || !config.isActive) {
-    return "Tính năng này hiện chưa được hỗ trợ.";
+    return {
+      reply:
+        "Trợ lý AI hiện chưa được bật hoặc thiếu cấu hình API Key. Anh/Chị có thể dùng các lệnh nhanh qua /menu trên Zalo.",
+      mutated: false,
+      requiresConfirmation: false,
+    };
   }
 
-  // Thu thập dữ liệu vận hành thời gian thực của cơ sở (đã lọc theo quyền tài khoản)
   const operationalContext = await getSchoolOperationalContext(schoolId, undefined, {
     canViewRevenue,
     canViewTuition,
@@ -294,158 +361,190 @@ export async function askAiAssistant(params: {
     return effectiveIsOwner || permissions.includes("*") || permissions.includes(reqPerm);
   });
 
-  const permissionNote = `
-QUYỀN TRUY CẬP CỦA TÀI KHOẢN ĐANG DÙNG:
-- Xem doanh thu tổng hợp: ${canViewRevenue ? "CÓ" : "KHÔNG"}
-- Xem học phí & công nợ từng học sinh: ${canViewTuition ? "CÓ" : "KHÔNG"}
-Nếu một mục là KHÔNG, tuyệt đối không được tiết lộ số tiền, danh sách nợ hoặc suy đoán số liệu tương ứng; hãy lịch sự từ chối và đề nghị liên hệ Chủ cơ sở để được cấp quyền.
-`;
+  const resolvedSchoolName =
+    schoolName.trim() ||
+    /^- Tên cơ sở:\s*(.+)$/m.exec(operationalContext)?.[1]?.trim() ||
+    "Trung tâm";
 
-  const systemPrompt = `
-Bạn là "Trợ Lý AI Quản Trị Cơ Sở" của ${senderName}.
-Bạn am hiểu sâu sắc số liệu vận hành, nghiệp vụ giáo dục, lịch học, học phí và toàn bộ các tính năng của phần mềm cơ sở.
+  const systemPrompt = buildAiSystemPrompt({
+    schoolId,
+    schoolName: resolvedSchoolName,
+    senderName,
+    senderChatId,
+    isZalo,
+    operationalContext,
+    canViewRevenue,
+    canViewTuition,
+    knowledgeBase: SYSTEM_FEATURE_KNOWLEDGE_BASE,
+  });
 
-${operationalContext}
-
-${permissionNote}
-
-${SYSTEM_FEATURE_KNOWLEDGE_BASE}
-
-QUY TẮC PHẢN HỒI QUAN TRỌNG:
-1. Phạm vi kiến thức: Bạn là trợ lý cấp cơ sở dành cho Admin/Quản lý. Bạn giải đáp toàn bộ thông tin về học sinh, giáo viên, phụ huynh, lớp học, học phí, doanh thu và các tính năng vận hành. TUYỆT ĐỐI KHÔNG đề cập hay nhắc đến cấp quản trị hệ thống, mã nguồn hoặc các vấn đề máy chủ kỹ thuật.
-2. Khi người dùng hỏi về SỐ LIỆU (Doanh thu tháng này, còn ai chưa đóng tiền, sĩ số học sinh...):
-   - Trả lời CHÍNH XÁC dựa trên số liệu thực tế được cung cấp ở trên.
-   - Nêu rõ số tiền, số lượng học sinh và liệt kê danh sách học sinh cụ thể.
-   - Nếu tài khoản KHÔNG có quyền tương ứng theo mục "QUYỀN TRUY CẬP" ở trên, chỉ được trả lời rằng không có quyền xem và hướng dẫn liên hệ Chủ cơ sở; không được tiết lộ hay ước đoán con số.
-3. Khi người dùng hỏi về CÁCH DÙNG WEB (Làm sao thêm giáo viên? Làm sao thêm học sinh? Điểm danh thế nào?):
-   - Trả lời RÕ RÀNG là web ĐÃ CÓ tính năng đó.
-   - Hướng dẫn TỪNG BƯỚC cụ thể:
-     • Thêm giáo viên: Vào Menu Nghiệp vụ > "Tài Khoản & Phân Quyền" > chọn tab "Đội Ngũ Giáo Viên" > bấm "+ Thêm Giáo Viên Mới". Giáo viên đăng nhập Cổng Giáo Viên (/giao-vien) bằng SĐT và Mật khẩu (mặc định 123456, giáo viên có thể tự đổi mật khẩu sau khi vào) với vai trò cố định, không xem được doanh thu hay học phí cơ sở.
-     • Thêm học sinh: Trên Dashboard bấm nút "+ Thêm học sinh", chọn lớp, kiểu lịch...
-     • Nhắc học phí: Vào Menu Nghiệp vụ > chọn "Hàng Đợi Nhắc Học Phí", bấm "Gửi Zalo" 2 giây.
-     • Điểm danh: Vào Menu Nghiệp vụ > chọn "Điểm Danh & Sổ Bài Học".
-4. KHI NGƯỜI DÙNG RA LỆNH THỰC THI TÁC VỤ (AI AGENT ACTION):
-   - Bạn ĐÃ ĐƯỢC CẤP CÁC CÔNG CỤ (TOOLS) để tự động thao tác vào hệ thống:
-     • Thêm học sinh mới ➔ Gọi tool 'create_student_action'
-     • Điểm danh hoặc báo vắng (có phép/không phép) ➔ Gọi tool 'mark_attendance_action'
-     • Bảo lưu / Nghỉ học / Đi học lại ➔ Gọi tool 'change_student_status_action'
-     • Bắn tin nhắn nhắc nợ Zalo Bot ➔ Gọi tool 'send_tuition_reminder_action'
-   - Khi phát hiện ý định muốn thực hiện hành động, hãy gọi ngay tool tương ứng với các tham số bạn trích xuất được từ câu lệnh. Sau khi tool chạy xong, thông báo ngắn gọn, rõ ràng kết quả lại cho Admin!
-5. Văn phong & Định dạng:
-   - Xưng hô "Em" và "Anh/Chị" (hoặc "Thầy/Cô"), lịch sự, chu đáo, súc tích.
-   ${isZalo ? "- Vì đang gửi qua Zalo, câu trả lời cần ngắn gọn, dùng gạch đầu dòng rõ ràng." : "- Trình bày đẹp mắt bằng định dạng Markdown, dùng icon sinh động."}
-6. Bảo mật: Tuyệt đối không bịa đặt số liệu không có trong báo cáo, không bao giờ tiết lộ API key hay mật khẩu cơ sở.
-`;
-
-  const messagesPayload = [
+  const workingMessages: DbRow[] = [
     { role: "system", content: systemPrompt },
-    ...history.slice(-6).map((h) => ({ role: h.role, content: h.content })),
+    ...history.slice(-10).map((h) => ({ role: h.role, content: h.content })),
     { role: "user", content: userMessage },
   ];
+
+  let mutated = false;
+  const executedToolSummaries: string[] = [];
+  const executedActionSummaries: string[] = [];
 
   try {
     const url = `${config.baseUrl}/chat/completions`;
     const modelToUse = config.model || "gemini-3.8-flash";
 
-    // Vòng 1: Gửi prompt kèm tools (nếu tài khoản được cấp quyền tương ứng) để AI quyết định trả lời hay thực thi tác vụ
-    const requestBody: DbRow = {
-      model: modelToUse,
-      messages: messagesPayload,
-      temperature: 0.5,
-      max_tokens: 1500,
+    // Tối đa 4 vòng gọi tool liên tiếp + 1 vòng tổng hợp cuối
+    for (let round = 0; round < 5; round++) {
+      const allowToolsThisRound = round < 4 && allowedTools.length > 0;
+      const requestBody: DbRow = {
+        model: modelToUse,
+        messages: workingMessages,
+        temperature: 0.2,
+        max_tokens: 2000,
+      };
+      if (allowToolsThisRound) {
+        requestBody.tools = allowedTools;
+        requestBody.tool_choice = "auto";
+      }
+
+      const response = await fetchAiCompletionWithRetry(url, config.apiKey, requestBody);
+      if (!response.ok) {
+        const errText = await response.text();
+        log.error("AI API returned an error response", {
+          status: response.status,
+          round,
+          body: errText,
+        });
+        if (executedToolSummaries.length > 0) {
+          return {
+            reply: finalizeReply(executedToolSummaries.join("\n\n")),
+            mutated,
+            requiresConfirmation: false,
+          };
+        }
+        return {
+          reply:
+            "⚠️ Kết nối Trợ lý AI tạm thời bị gián đoạn hoặc quá tải. Anh/Chị vui lòng gửi lại sau vài giây (hoặc dùng các lệnh nhanh qua /menu luôn hoạt động tức thì).",
+          mutated: false,
+          requiresConfirmation: false,
+        };
+      }
+
+      const data = await response.json();
+      const choiceMessage = data.choices?.[0]?.message;
+
+      if (
+        allowToolsThisRound &&
+        choiceMessage?.tool_calls &&
+        Array.isArray(choiceMessage.tool_calls) &&
+        choiceMessage.tool_calls.length > 0
+      ) {
+        workingMessages.push(choiceMessage);
+
+        for (const tCall of choiceMessage.tool_calls) {
+          const fnName = String(tCall.function?.name || "");
+          const fnArgs = parseAiToolArguments(tCall.function?.arguments) as DbRow;
+
+          log.debug(`[AI Agent] Round ${round} executing tool: ${fnName}`, fnArgs);
+          const result = await executeAiAdminTool(fnName, fnArgs, schoolId, {
+            isOwner: effectiveIsOwner,
+            permissions,
+          });
+          if (result.requires_confirmation) {
+            if (sessionKey) {
+              savePendingConfirmation(sessionKey, {
+                schoolId,
+                toolName: fnName,
+                args: (result.confirm_args as Record<string, unknown>) || fnArgs,
+                summaryText: result.message,
+              });
+            }
+            const combinedConfirm =
+              executedActionSummaries.length > 0
+                ? `${executedActionSummaries.join("\n\n")}\n\n${result.message}`
+                : result.message;
+            return {
+              reply: finalizeReply(combinedConfirm),
+              mutated,
+              requiresConfirmation: true,
+            };
+          }
+
+          if (result.success && !fnName.endsWith("_query")) {
+            mutated = true;
+          }
+
+          if (result.message) {
+            executedToolSummaries.push(result.message);
+            if (!fnName.endsWith("_query")) {
+              executedActionSummaries.push(result.message);
+            }
+          }
+
+          workingMessages.push({
+            role: "tool",
+            tool_call_id: tCall.id,
+            name: fnName,
+            content: JSON.stringify(result),
+          });
+        }
+        continue;
+      }
+
+      const content = typeof choiceMessage?.content === "string" ? choiceMessage.content : "";
+      if (content.trim()) {
+        return { reply: finalizeReply(content), mutated, requiresConfirmation: false };
+      }
+      if (executedToolSummaries.length > 0) {
+        return {
+          reply: finalizeReply(executedToolSummaries.join("\n\n")),
+          mutated,
+          requiresConfirmation: false,
+        };
+      }
+      return {
+        reply:
+          "⚠️ Trợ lý AI chưa nhận được nội dung phản hồi phù hợp. Anh/Chị thử diễn đạt lại ngắn gọn hơn giúp em nhé!",
+        mutated,
+        requiresConfirmation: false,
+      };
+    }
+
+    if (executedToolSummaries.length > 0) {
+      return {
+        reply: finalizeReply(executedToolSummaries.join("\n\n")),
+        mutated,
+        requiresConfirmation: false,
+      };
+    }
+    return {
+      reply: "Em đã hoàn tất xử lý yêu cầu của Anh/Chị ạ!",
+      mutated,
+      requiresConfirmation: false,
     };
-    if (allowedTools.length > 0) {
-      requestBody.tools = allowedTools;
-      requestBody.tool_choice = "auto";
-    }
-
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${config.apiKey}`,
-      },
-      body: JSON.stringify(requestBody),
-    });
-
-    if (!response.ok) {
-      const errText = await response.text();
-      log.error("AI API returned an error response", {
-        status: response.status,
-        body: errText,
-      });
-      return "Tính năng này hiện chưa được hỗ trợ.";
-    }
-
-    const data = await response.json();
-    const choiceMessage = data.choices?.[0]?.message;
-
-    // Kiểm tra nếu AI quyết định gọi Tool tác vụ (Function Calling)
-    if (
-      choiceMessage?.tool_calls &&
-      Array.isArray(choiceMessage.tool_calls) &&
-      choiceMessage.tool_calls.length > 0
-    ) {
-      const toolResultsMessages: DbRow[] = [choiceMessage];
-
-      for (const tCall of choiceMessage.tool_calls) {
-        const fnName = tCall.function?.name;
-        let fnArgs: DbRow = {};
-        try {
-          fnArgs = JSON.parse(tCall.function?.arguments || "{}");
-        } catch (err) {
-          log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (aiBrain)", { error: err });
-        }
-
-        log.debug(`[AI Agent] Executing action tool: ${fnName}`, fnArgs);
-        const result = await executeAiAdminTool(fnName, fnArgs, schoolId, {
-          isOwner: effectiveIsOwner,
-          permissions,
-        });
-
-        toolResultsMessages.push({
-          role: "tool",
-          tool_call_id: tCall.id,
-          name: fnName,
-          content: JSON.stringify(result),
-        });
-      }
-
-      // Vòng 2: Gửi kết quả thực thi tool trở lại cho AI tóm tắt phản hồi đẹp mắt
-      const secondRoundMessages = [...messagesPayload, ...toolResultsMessages];
-
-      const followUpResponse = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${config.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: modelToUse,
-          messages: secondRoundMessages,
-          temperature: 0.5,
-          max_tokens: 1500,
-        }),
-      });
-
-      if (followUpResponse.ok) {
-        const followUpData = await followUpResponse.json();
-        const followUpAnswer = followUpData.choices?.[0]?.message?.content;
-        if (followUpAnswer) {
-          return followUpAnswer.trim();
-        }
-      }
-
-      // Fallback nếu vòng 2 gặp sự cố
-      return "Em đã thực hiện xong yêu cầu của Anh/Chị rồi ạ!";
-    }
-
-    const answer = choiceMessage?.content || "Tính năng này hiện chưa được hỗ trợ.";
-    return answer.trim();
   } catch (error: unknown) {
-    log.error("askAiAssistant error:", { error: error });
-    return "Tính năng này hiện chưa được hỗ trợ.";
+    log.error("askAiAssistant error:", { error });
+    if (executedToolSummaries.length > 0) {
+      return {
+        reply: finalizeReply(executedToolSummaries.join("\n\n")),
+        mutated,
+        requiresConfirmation: false,
+      };
+    }
+    return {
+      reply:
+        "⚠️ Kết nối Trợ lý AI tạm thời bị gián đoạn hoặc quá tải. Anh/Chị vui lòng gửi lại sau vài giây (hoặc dùng các lệnh nhanh qua /menu luôn hoạt động tức thì).",
+      mutated: false,
+      requiresConfirmation: false,
+    };
   }
+}
+
+/**
+ * Trả lời câu hỏi của Admin (qua Web Chat hoặc qua Zalo Bot).
+ */
+export async function askAiAssistant(params: AskAiAssistantParams): Promise<string> {
+  const res = await askAiAssistantDetailed(params);
+  return res.reply;
 }
 
 /**

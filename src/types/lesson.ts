@@ -32,6 +32,7 @@ export interface AttendanceRecordInput {
   student_id: string;
   student_name?: string;
   class_id?: string;
+  teacher_id?: string;
   start_time: string;
   planned_minutes?: number;
   status: "attended" | "absent_excused" | "absent_unexcused";

@@ -21,6 +21,10 @@ import {
 interface ScheduleAvailabilityModalProps {
   isOpen: boolean;
   onClose: () => void;
+  inlineMode?: boolean;
+  externalSubjectId?: string;
+  externalClassId?: string;
+  externalTeacherId?: string;
   students: Student[];
   teachers: Teacher[];
   classes?: ClassRoom[];
@@ -69,6 +73,10 @@ function isTimeOverlap(s1: string, e1: string, s2: string, e2: string): boolean 
 export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps> = ({
   isOpen,
   onClose,
+  inlineMode = false,
+  externalSubjectId,
+  externalClassId,
+  externalTeacherId,
   students,
   teachers,
   classes = [],
@@ -84,6 +92,10 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
   const [selectedDay, setSelectedDay] = useState<string>("all");
   const [onlySpacious, setOnlySpacious] = useState<boolean>(false); // Chỉ hiện ca còn >= 3 chỗ
   const [isCopied, setIsCopied] = useState(false);
+
+  const effectiveSubject = externalSubjectId ?? selectedSubject;
+  const effectiveClass = externalClassId ?? selectedClass;
+  const effectiveTeacher = externalTeacherId ?? selectedTeacher;
 
   // Lọc danh sách giáo viên đang hoạt động
   const activeTeachers = useMemo(() => {
@@ -113,10 +125,10 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
         if (cls.status === "closed") continue;
 
         // Bộ lọc lớp học
-        if (selectedClass !== "all" && cls.id !== selectedClass) continue;
+        if (effectiveClass !== "all" && cls.id !== effectiveClass) continue;
 
         // Bộ lọc bộ môn
-        if (selectedSubject !== "all" && cls.subject_id !== selectedSubject) continue;
+        if (effectiveSubject !== "all" && cls.subject_id !== effectiveSubject) continue;
 
         let schList: Array<{ day: string; start_time: string; end_time: string }> = [];
         try {
@@ -158,7 +170,7 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
           if (dayAss.length > 0) {
             // Có phân công ca cụ thể cho từng giáo viên trong lớp
             for (const ass of dayAss) {
-              if (selectedTeacher !== "all" && ass.teacher_id !== selectedTeacher) {
+              if (effectiveTeacher !== "all" && ass.teacher_id !== effectiveTeacher) {
                 continue;
               }
 
@@ -244,9 +256,9 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
 
             for (const s of daySchedules) {
               if (
-                selectedTeacher !== "all" &&
+                effectiveTeacher !== "all" &&
                 cls.teacher_id &&
-                cls.teacher_id !== selectedTeacher
+                cls.teacher_id !== effectiveTeacher
               ) {
                 continue;
               }
@@ -323,9 +335,9 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
           const slotCapacity = slot.max_students || 10;
 
           for (const tc of activeTeachers) {
-            if (selectedTeacher !== "all" && tc.id !== selectedTeacher) continue;
-            if (selectedSubject !== "all") {
-              const subObj = subjects.find((s) => s.id === selectedSubject);
+            if (effectiveTeacher !== "all" && tc.id !== effectiveTeacher) continue;
+            if (effectiveSubject !== "all") {
+              const subObj = subjects.find((s) => s.id === effectiveSubject);
               if (
                 subObj &&
                 tc.specialty &&
@@ -384,9 +396,9 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
     activeTeachers,
     timeSlots,
     subjects,
-    selectedSubject,
-    selectedClass,
-    selectedTeacher,
+    effectiveSubject,
+    effectiveClass,
+    effectiveTeacher,
     onlySpacious,
     teacherMap,
     subjectMap,
@@ -406,8 +418,8 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
   // ⭐ MẪU TIN NHẮN TƯ VẤN ZALO / PHỤ HUYNH CHUẨN XÁC KÈM TÊN LỚP, PHÒNG & GIỜ
   const consultationText = useMemo(() => {
     const subName =
-      selectedSubject !== "all"
-        ? subjects.find((s) => s.id === selectedSubject)?.name || "Bộ môn"
+      effectiveSubject !== "all"
+        ? subjects.find((s) => s.id === effectiveSubject)?.name || "Bộ môn"
         : "các bộ môn";
 
     let text = `Dạ Trung Tâm xin gửi Quý Phụ Huynh thông tin các lớp học [${subName}] hiện đang CÒN CHỖ:\n\n`;
@@ -436,7 +448,7 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
     }
 
     return text.trim();
-  }, [vacanciesByDay, selectedDay, selectedSubject, subjects]);
+  }, [vacanciesByDay, selectedDay, effectiveSubject, subjects]);
 
   const handleCopyConsultation = () => {
     if (navigator.clipboard) {
@@ -450,40 +462,54 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
     }
   };
 
-  if (!isOpen) return null;
+  if (!isOpen && !inlineMode) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto font-sans">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-3xl w-full max-w-4xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+    <div
+      className={
+        inlineMode
+          ? "w-full font-sans"
+          : "fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto font-sans"
+      }
+    >
+      <div
+        className={
+          inlineMode
+            ? "bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl w-full flex flex-col overflow-hidden ui-fade-in"
+            : "bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl w-full max-w-4xl shadow-2xl flex flex-col max-h-[92vh] overflow-hidden ui-scale-in"
+        }
+      >
         {/* Header */}
-        <div className="px-6 py-4.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between bg-linear-to-r from-amber-500/10 via-indigo-500/5 to-transparent">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-amber-500 text-white flex items-center justify-center font-black shadow-md shadow-amber-500/25">
-              <Sparkles className="w-5 h-5" />
+        {!inlineMode && (
+          <div className="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-950/40">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+                  Ca trống &amp; Tư vấn tuyển sinh
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Tra cứu chính xác lớp học nào, thứ mấy, phòng nào và giáo viên nào đang còn chỗ
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-lg font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
-                <span>Kết Luận Ca Trống & Tư Vấn Tuyển Sinh Nhanh</span>
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Tra cứu chính xác lớp học nào, thứ mấy, phòng nào và giáo viên nào đang còn chỗ
-              </p>
-            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+        )}
 
         {/* Toolbar Bộ Lọc Nhanh */}
         <div className="p-4 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/30 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap flex-1">
             {/* Lọc Lớp Học */}
-            {classes.length > 0 && (
+            {externalClassId === undefined && classes.length > 0 && (
               <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold">
                 <Layers className="w-3.5 h-3.5 text-blue-600" />
                 <select
@@ -502,38 +528,42 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
             )}
 
             {/* Lọc Bộ Môn */}
-            <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold">
-              <BookOpen className="w-3.5 h-3.5 text-indigo-600" />
-              <select
-                value={selectedSubject}
-                onChange={(e) => setSelectedSubject(e.target.value)}
-                className="bg-transparent outline-none text-slate-800 dark:text-slate-200 cursor-pointer"
-              >
-                <option value="all">Tất cả Bộ môn</option>
-                {subjects.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {externalSubjectId === undefined && (
+              <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold">
+                <BookOpen className="w-3.5 h-3.5 text-indigo-600" />
+                <select
+                  value={selectedSubject}
+                  onChange={(e) => setSelectedSubject(e.target.value)}
+                  className="bg-transparent outline-none text-slate-800 dark:text-slate-200 cursor-pointer"
+                >
+                  <option value="all">Tất cả Bộ môn</option>
+                  {subjects.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Lọc Giáo Viên */}
-            <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold">
-              <User className="w-3.5 h-3.5 text-emerald-600" />
-              <select
-                value={selectedTeacher}
-                onChange={(e) => setSelectedTeacher(e.target.value)}
-                className="bg-transparent outline-none text-slate-800 dark:text-slate-200 cursor-pointer"
-              >
-                <option value="all">Tất cả Giáo viên ({activeTeachers.length})</option>
-                {activeTeachers.map((tc) => (
-                  <option key={tc.id} value={tc.id}>
-                    {tc.name} {tc.specialty ? `(${tc.specialty})` : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {externalTeacherId === undefined && (
+              <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold">
+                <User className="w-3.5 h-3.5 text-emerald-600" />
+                <select
+                  value={selectedTeacher}
+                  onChange={(e) => setSelectedTeacher(e.target.value)}
+                  className="bg-transparent outline-none text-slate-800 dark:text-slate-200 cursor-pointer"
+                >
+                  <option value="all">Tất cả Giáo viên ({activeTeachers.length})</option>
+                  {activeTeachers.map((tc) => (
+                    <option key={tc.id} value={tc.id}>
+                      {tc.name} {tc.specialty ? `(${tc.specialty})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Lọc Thứ trong tuần */}
             <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 font-bold">
@@ -584,14 +614,6 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
                 <MessageSquare className="w-3.5 h-3.5" />
                 <span>Nội Dung Tư Vấn Nhanh Phụ Huynh (Sẵn Sàng Gửi Zalo/SMS)</span>
               </span>
-              <button
-                type="button"
-                onClick={handleCopyConsultation}
-                className="text-[11px] font-bold text-indigo-600 hover:underline flex items-center gap-1 cursor-pointer"
-              >
-                <Copy className="w-3 h-3" />
-                <span>Sao chép toàn bộ</span>
-              </button>
             </div>
             <pre className="text-xs font-mono text-slate-700 dark:text-slate-300 whitespace-pre-wrap leading-relaxed max-h-36 overflow-y-auto scrollbar-thin">
               {consultationText}
@@ -646,7 +668,7 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
                             isWeekend ? "bg-amber-500" : "bg-indigo-600"
                           }`}
                         >
-                          {dayName.replace("Thứ ", "T")}
+                          {dayName === "Chủ Nhật" ? "CN" : dayName.replace("Thứ ", "T")}
                         </span>
                         <span className="font-black text-sm text-slate-900 dark:text-white">
                           {dayName}
@@ -740,7 +762,7 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
                             <button
                               type="button"
                               onClick={() => {
-                                onClose();
+                                if (!inlineMode) onClose();
                                 onSelectSlotToEnroll?.(
                                   item.day,
                                   item.startTime,
@@ -766,19 +788,20 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3.5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-between text-xs">
-          <span className="text-slate-500">
-            Dữ liệu được đối soát theo thời gian thực dựa trên sĩ số học sinh và phân công ca giảng
-            dạy của từng Lớp học.
-          </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 font-bold rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
-          >
-            Đóng
-          </button>
-        </div>
+        {!inlineMode && (
+          <div className="px-6 py-3.5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 flex items-center justify-between text-xs">
+            <span className="text-slate-500">
+              Dữ liệu đối soát theo thời gian thực dựa trên sĩ số học sinh và ca giảng dạy.
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 font-semibold rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+            >
+              Đóng
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

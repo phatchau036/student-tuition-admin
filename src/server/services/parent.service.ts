@@ -68,11 +68,13 @@ export async function handleParentPost(req: Request) {
                  COALESCE(sc.phone, (SELECT phone FROM schools LIMIT 1), '') as school_phone,
                  l.level_name, l.surcharge_amount as level_surcharge, l.surcharge_type as level_surcharge_type,
                  tc.name as teacher_name, tc.phone as teacher_phone, tc.color as teacher_color,
+                 sub.name as subject_name,
                  pkg.name as tuition_package_name, pkg.amount as tuition_package_amount
           FROM students s
           LEFT JOIN schools sc ON s.school_id = sc.id
           LEFT JOIN level_surcharges l ON s.level_id = l.id
           LEFT JOIN teachers tc ON s.teacher_id = tc.id
+          LEFT JOIN subjects sub ON s.subject_id = sub.id
           LEFT JOIN tuition_packages pkg ON s.tuition_package_id = pkg.id
           WHERE (UPPER(s.student_code) = UPPER(?) OR s.id = ?)
             ${domainSchoolId ? "AND s.school_id = ?" : ""}
@@ -90,11 +92,13 @@ export async function handleParentPost(req: Request) {
                  COALESCE(sc.phone, (SELECT phone FROM schools LIMIT 1), '') as school_phone,
                  l.level_name, l.surcharge_amount as level_surcharge, l.surcharge_type as level_surcharge_type,
                  tc.name as teacher_name, tc.phone as teacher_phone, tc.color as teacher_color,
+                 sub.name as subject_name,
                  pkg.name as tuition_package_name, pkg.amount as tuition_package_amount
           FROM students s
           LEFT JOIN schools sc ON s.school_id = sc.id
           LEFT JOIN level_surcharges l ON s.level_id = l.id
           LEFT JOIN teachers tc ON s.teacher_id = tc.id
+          LEFT JOIN subjects sub ON s.subject_id = sub.id
           LEFT JOIN tuition_packages pkg ON s.tuition_package_id = pkg.id
           WHERE ((replace(replace(replace(s.phone, ' ', ''), '.', ''), '-', '') LIKE ? AND ? != '')
              OR UPPER(s.student_code) = UPPER(?))
@@ -303,6 +307,7 @@ export async function handleParentPost(req: Request) {
           school_name: String(st.school_name || "Trung Tâm Đào Tạo"),
           school_address: String(st.school_address || ""),
           school_phone: String(st.school_phone || ""),
+          subject_name: st.subject_name ? String(st.subject_name) : "",
           level_name: String(st.level_name || "Chưa phân loại"),
           teacher_name: st.teacher_name ? String(st.teacher_name) : "Chưa phân công",
           teacher_phone: st.teacher_phone ? String(st.teacher_phone) : "",

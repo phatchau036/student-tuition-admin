@@ -130,7 +130,7 @@ export const TeacherCentricView: React.FC<TeacherCentricViewProps> = ({
                                 <div className="flex items-center justify-between font-bold text-indigo-600 dark:text-indigo-400 mb-1">
                                   <span>Ca {formatHourLabel(h)}</span>
                                   <span className="text-[10px] text-slate-400">
-                                    {studentsInSlot.length}/{tc.max_students || 10} học viên
+                                    {studentsInSlot.length} học viên
                                   </span>
                                 </div>
                                 <div className="flex flex-wrap gap-1">

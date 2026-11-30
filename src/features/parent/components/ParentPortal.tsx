@@ -1,12 +1,10 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   Phone,
   User,
   Calendar,
-  CheckCircle2,
-  AlertCircle,
   Building2,
   LogOut,
   ChevronRight,
@@ -15,16 +13,19 @@ import {
   Moon,
   CreditCard,
   BookOpen,
+  Clock,
+  GraduationCap,
 } from "lucide-react";
 import {
   formatVND,
   formatMonthDisplay,
   generateUpcomingStudentSchedule,
+  getTodayDateStr,
   UpcomingLessonSession,
 } from "@/lib/tuition";
-import { MonthFormat, AppLanguage, StudentPayment } from "@/lib/types";
-import { useLanguage } from "@/lib/i18n";
+import { MonthFormat, StudentPayment } from "@/lib/types";
 import { useTheme } from "@/lib/ThemeContext";
+import { useToast } from "@/components/ui/Toast";
 import { createLogger } from "@/lib/logger";
 import { StudentData, MakeupItem, SlotOccupancy, ParentClassOccupancy } from "./parentTypes";
 import { ParentScheduleTab } from "./ParentScheduleTab";
@@ -35,15 +36,27 @@ import { ParentModals } from "./ParentModals";
 
 const log = createLogger("ui/ParentPortal");
 
+function formatWalletLabel(minutesVal: number | undefined): string {
+  const avail = Number(minutesVal ?? 0);
+  const abs = Math.abs(avail);
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  const label =
+    avail === 0 ? "0 giờ" : h > 0 ? `${h}h${m > 0 ? String(m).padStart(2, "0") : ""}` : `${m} phút`;
+  return avail < 0 ? `Thiếu ${label}` : label;
+}
+
 export default function ParentPortal() {
-  const { language, setLanguage, t } = useLanguage();
+  const { showToast } = useToast();
   const { theme, toggleTheme } = useTheme();
   const [phoneNumber, setPhoneNumber] = useState("");
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [isRestoringSession, setIsRestoringSession] = useState(true);
   const [students, setStudents] = useState<StudentData[]>([]);
   const [monthFormat, setMonthFormat] = useState<MonthFormat>("vietnamese");
   const [activeStudentIndex, setActiveStudentIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
+  const [todayDateStr, setTodayDateStr] = useState("");
 
   // Absence modal
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
@@ -59,6 +72,7 @@ export default function ParentPortal() {
   const [makeupStartTime, setMakeupStartTime] = useState("18:00");
   const [makeupEndTime, setMakeupEndTime] = useState("19:00");
   const [makeupMinutes, setMakeupMinutes] = useState(60);
+  const makeupMinutesRef = useRef(60);
   const [makeupNote, setMakeupNote] = useState("");
   const [occupancySlots, setOccupancySlots] = useState<SlotOccupancy[]>([]);
   const [occupancyClasses, setOccupancyClasses] = useState<ParentClassOccupancy[]>([]);
@@ -66,17 +80,20 @@ export default function ParentPortal() {
   const [dayNameVi, setDayNameVi] = useState("");
   const [isSubmittingMakeup, setIsSubmittingMakeup] = useState(false);
 
-  // Cập nhật giờ học bù và thời lượng
+  useEffect(() => {
+    makeupMinutesRef.current = makeupMinutes;
+  }, [makeupMinutes]);
+
   const handleUpdateMakeupTimes = (start: string, minutes: number) => {
     setMakeupStartTime(start);
     setMakeupMinutes(minutes);
+    makeupMinutesRef.current = minutes;
     const [sh, sm] = start.split(":").map(Number);
     if (!isNaN(sh)) {
       const totalM = sh * 60 + (sm || 0) + minutes;
       const eh = Math.floor(totalM / 60);
       const em = totalM % 60;
-      const endStr = `${String(eh).padStart(2, "0")}:${String(em).padStart(2, "0")}`;
-      setMakeupEndTime(endStr);
+      setMakeupEndTime(`${String(eh).padStart(2, "0")}:${String(em).padStart(2, "0")}`);
     }
   };
 
@@ -123,17 +140,6 @@ export default function ParentPortal() {
     "schedule" | "diary" | "tuition" | "contact"
   >("schedule");
 
-  // Toast
-  const [toastMessage, setToastMessage] = useState<{
-    text: string;
-    type: "success" | "error";
-  } | null>(null);
-
-  const showToast = (text: string, type: "success" | "error" = "success") => {
-    setToastMessage({ text, type });
-    setTimeout(() => setToastMessage(null), 3000);
-  };
-
   const getParentHeaders = (jsonContentType = false): Record<string, string> => {
     const token = typeof window !== "undefined" ? localStorage.getItem("parent_token") : null;
     const headers: Record<string, string> = {};
@@ -142,20 +148,9 @@ export default function ParentPortal() {
     return headers;
   };
 
-  // Check saved login on mount
-  useEffect(() => {
-    const savedPhone = localStorage.getItem("parent_phone");
-    if (savedPhone) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- Khôi phục phiên đăng nhập phụ huynh khi tải trang.
-      setPhoneNumber(savedPhone);
-      handleLoginWithPhone(savedPhone, true);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Chỉ khôi phục một lần khi mount.
-  }, []);
-
   async function handleLoginWithPhone(phoneToAuth: string, isAutoRestore = false) {
     if (!phoneToAuth || !phoneToAuth.trim()) {
-      showToast("Vui lòng nhập số điện thoại!", "error");
+      showToast("Vui lòng nhập số điện thoại hoặc mã học viên!", "error");
       return;
     }
 
@@ -173,23 +168,16 @@ export default function ParentPortal() {
         }
         localStorage.setItem("parent_phone", phoneToAuth.trim());
         setStudents(data.data.students || []);
-        if (data.data.month_format) {
-          setMonthFormat(data.data.month_format);
-        }
-        if (data.data.bank_info) {
-          setBankInfo(data.data.bank_info);
-        }
-        if (data.data.zalo_bot) {
-          setZaloBotInfo(data.data.zalo_bot);
-        }
+        setActiveStudentIndex(0);
+        if (data.data.month_format) setMonthFormat(data.data.month_format);
+        if (data.data.bank_info) setBankInfo(data.data.bank_info);
+        if (data.data.zalo_bot) setZaloBotInfo(data.data.zalo_bot);
         setIsLoggedIn(true);
+      } else if (isAutoRestore) {
+        localStorage.removeItem("parent_token");
+        localStorage.removeItem("parent_phone");
       } else {
-        if (isAutoRestore) {
-          localStorage.removeItem("parent_token");
-          localStorage.removeItem("parent_phone");
-        } else {
-          showToast(data.message || "Không tìm thấy học sinh với số điện thoại này!", "error");
-        }
+        showToast(data.message || "Không tìm thấy học viên với thông tin này!", "error");
       }
     } catch {
       if (!isAutoRestore) {
@@ -199,6 +187,29 @@ export default function ParentPortal() {
       setIsLoading(false);
     }
   }
+
+  // Restore session cleanly without SSR hydration mismatch or login-card flash
+  useEffect(() => {
+    let active = true;
+    const restoreSession = async () => {
+      await Promise.resolve();
+      if (!active || typeof window === "undefined") return;
+      setTodayDateStr(getTodayDateStr());
+      const savedPhone = localStorage.getItem("parent_phone");
+      if (!savedPhone) {
+        setIsRestoringSession(false);
+        return;
+      }
+      setPhoneNumber(savedPhone);
+      await handleLoginWithPhone(savedPhone, true);
+      if (active) setIsRestoringSession(false);
+    };
+    restoreSession();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Chỉ khôi phục phiên một lần khi mount.
+  }, []);
 
   const handleLogout = async () => {
     try {
@@ -217,11 +228,11 @@ export default function ParentPortal() {
     setPhoneNumber("");
     setIsReceiptOpen(false);
     setReceiptPaymentRecord(null);
+    showToast("Đã đăng xuất khỏi Cổng Phụ Huynh", "success");
   };
 
   const activeStudent = students[activeStudentIndex] || null;
 
-  // Lịch học còn lại 30 ngày tới
   const upcomingSchedule = useMemo(() => {
     if (!activeStudent) return [] as UpcomingLessonSession[];
     return generateUpcomingStudentSchedule(
@@ -230,7 +241,7 @@ export default function ParentPortal() {
         study_time_detail: activeStudent.study_time_detail,
         registered_days: activeStudent.registered_days,
         sessions_per_week: activeStudent.sessions_per_week,
-        subject_name: undefined,
+        subject_name: activeStudent.subject_name || undefined,
         teacher_name: activeStudent.teacher_name,
         makeups: activeStudent.makeups,
       },
@@ -238,14 +249,12 @@ export default function ParentPortal() {
     );
   }, [activeStudent]);
 
-  // Refresh student data
   const refreshStudentData = async () => {
     if (phoneNumber) {
       await handleLoginWithPhone(phoneNumber);
     }
   };
 
-  // Handle Save / Disconnect Student Zalo Chat ID
   const handleSaveStudentZalo = async (newId: string | null) => {
     if (!activeStudent) return;
     try {
@@ -278,7 +287,6 @@ export default function ParentPortal() {
     }
   };
 
-  // Handle report absence
   const handleReportAbsence = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeStudent || !selectedLessonDate) {
@@ -301,7 +309,6 @@ export default function ParentPortal() {
 
     try {
       setIsSubmittingAbsence(true);
-
       let sessionMin = 90;
       if (chosenLesson.timeRange && chosenLesson.timeRange.includes("-")) {
         const [start, end] = chosenLesson.timeRange.split("-").map((s) => s.trim());
@@ -328,7 +335,7 @@ export default function ParentPortal() {
       if (data.success) {
         showToast(
           data.message ||
-            `Đã báo nghỉ thành công! +${sessionMin} phút đã được cộng vào Ví Giờ Học.`,
+            `Đã báo nghỉ thành công! +${sessionMin} phút được bảo lưu trong Ví giờ học bù.`,
           "success"
         );
         setIsReportModalOpen(false);
@@ -345,11 +352,12 @@ export default function ParentPortal() {
     }
   };
 
-  // Query occupancy when makeup date changes
+  // Query occupancy only when date or school changes — never reset user's chosen class/time when changing duration
   useEffect(() => {
     if (!makeupDate) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Xóa danh sách khung giờ cũ khi reset ngày học bù.
       setOccupancySlots([]);
+      setOccupancyClasses([]);
       setSelectedSlotId("");
       return;
     }
@@ -371,6 +379,7 @@ export default function ParentPortal() {
           setOccupancyClasses(classesList);
           setDayNameVi(json.data.day_name || "");
 
+          const currentMins = makeupMinutesRef.current;
           if (classesList.length > 0) {
             const firstClassAvail = classesList.find((c) => !c.is_full) || classesList[0];
             setSelectedClassId(firstClassAvail.class_id);
@@ -381,7 +390,7 @@ export default function ParentPortal() {
                 firstClassAvail.shifts.find((s) => !s.is_full) || firstClassAvail.shifts[0];
               initStart = firstShift.start_time || "18:00";
             }
-            handleUpdateMakeupTimes(initStart, makeupMinutes);
+            handleUpdateMakeupTimes(initStart, currentMins);
 
             const matchedSlot =
               supportedSlots.find((s) => {
@@ -397,15 +406,13 @@ export default function ParentPortal() {
               supportedSlots.find((s) => !s.is_full) ||
               supportedSlots[0];
 
-            if (matchedSlot) {
-              setSelectedSlotId(matchedSlot.slot_id);
-            }
+            if (matchedSlot) setSelectedSlotId(matchedSlot.slot_id);
           } else {
             setSelectedClassId("");
             const firstNonFull = supportedSlots.find((s) => !s.is_full) || supportedSlots[0];
             if (firstNonFull) {
               setSelectedSlotId(firstNonFull.slot_id);
-              handleUpdateMakeupTimes(firstNonFull.start_time || "18:00", makeupMinutes);
+              handleUpdateMakeupTimes(firstNonFull.start_time || "18:00", currentMins);
             } else {
               setSelectedSlotId("");
             }
@@ -419,9 +426,8 @@ export default function ParentPortal() {
     };
 
     fetchOccupancy();
-  }, [makeupDate, makeupMinutes, activeStudent?.school_id]);
+  }, [makeupDate, activeStudent?.school_id]);
 
-  // Handle schedule makeup
   const handleScheduleMakeup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!schedulingItem || !makeupDate) {
@@ -465,7 +471,6 @@ export default function ParentPortal() {
     }
   };
 
-  // Handle submit feedback
   const handleSubmitFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!feedbackContent.trim()) {
@@ -536,89 +541,65 @@ export default function ParentPortal() {
     if (matchedSlot) setSelectedSlotId(matchedSlot.slot_id);
   };
 
-  return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex flex-col font-sans pb-16 sm:pb-8">
-      {/* Toast Alert */}
-      {toastMessage && (
-        <div className="fixed top-4 right-4 left-4 sm:left-auto z-50 flex items-center gap-2 px-4 py-3 rounded-2xl bg-slate-900 text-white shadow-2xl border border-slate-700 animate-in fade-in slide-in-from-top-4">
-          {toastMessage.type === "success" ? (
-            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-          ) : (
-            <AlertCircle className="w-5 h-5 text-rose-400 shrink-0" />
-          )}
-          <span className="text-sm font-semibold">{toastMessage.text}</span>
-        </div>
-      )}
+  const handleCopyText = async (val: string, msg: string) => {
+    try {
+      await navigator.clipboard.writeText(val);
+      showToast(msg, "success");
+    } catch {
+      showToast("Không thể sao chép tự động, vui lòng giữ và copy thủ công.", "error");
+    }
+  };
 
-      {/* Header */}
-      <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 shadow-xs">
-        <div className="max-w-md sm:max-w-xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold shadow-md shadow-emerald-600/30 shrink-0">
-              <User className="w-5 h-5" />
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans pb-safe">
+      {/* Slim SaaS Topbar */}
+      <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
+        <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+              <User className="w-4 h-4" />
             </div>
-            <div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
                   Cổng Phụ Huynh
                 </span>
                 {activeStudent?.school_name && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                    <Building2 className="w-3 h-3" />
-                    <span className="line-clamp-1">{activeStudent.school_name}</span>
+                  <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 truncate max-w-[180px]">
+                    <Building2 className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{activeStudent.school_name}</span>
                   </span>
                 )}
               </div>
-              <h1 className="text-base font-bold text-slate-900 dark:text-white leading-tight">
-                {isLoggedIn && activeStudent ? activeStudent.name : "Tra Cứu & Đăng Ký Học Bù"}
+              <h1 className="text-sm font-bold text-slate-900 dark:text-white leading-tight truncate">
+                {isLoggedIn && activeStudent ? activeStudent.name : "Tra cứu lịch học & Học phí"}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={toggleTheme}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition cursor-pointer"
+              aria-label={theme === "dark" ? "Chế độ Sáng" : "Chế độ Tối"}
               title={theme === "dark" ? "Chế độ Sáng" : "Chế độ Tối"}
             >
               {theme === "dark" ? (
-                <Sun className="w-3.5 h-3.5 text-amber-400" />
+                <Sun className="w-4 h-4 text-amber-400" />
               ) : (
-                <Moon className="w-3.5 h-3.5 text-slate-600" />
+                <Moon className="w-4 h-4 text-slate-600" />
               )}
             </button>
 
-            <select
-              value={language}
-              onChange={(e) => {
-                const newL = e.target.value as AppLanguage;
-                setLanguage(newL);
-                setMonthFormat(
-                  newL === "vi"
-                    ? "vietnamese"
-                    : newL === "zh"
-                      ? "chinese"
-                      : newL === "ja"
-                        ? "japanese"
-                        : "english"
-                );
-              }}
-              className="px-2 py-1 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 outline-none"
-            >
-              <option value="vi">🇻🇳 VI</option>
-              <option value="en">🇬🇧 EN</option>
-              <option value="zh">🇨🇳 中文</option>
-              <option value="ja">🇯🇵 日本語</option>
-            </select>
-
             {isLoggedIn && (
               <button
+                type="button"
                 onClick={handleLogout}
-                className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300 transition"
+                className="min-h-[44px] flex items-center gap-1.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 text-xs font-semibold transition cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                <span>{t.logout}</span>
+                <span>Đăng xuất</span>
               </button>
             )}
           </div>
@@ -626,19 +607,28 @@ export default function ParentPortal() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-md sm:max-w-xl w-full mx-auto px-4 py-4 sm:py-6 space-y-4">
-        {!isLoggedIn ? (
-          <div className="mt-4 p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xl space-y-5">
+      <main className="flex-1 max-w-xl w-full mx-auto px-4 py-5 space-y-4">
+        {isRestoringSession ? (
+          <div className="mt-6 p-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-center space-y-3 ui-fade-in">
+            <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 mx-auto flex items-center justify-center animate-spin">
+              <Clock className="w-5 h-5" />
+            </div>
+            <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+              Đang khôi phục thông tin học viên...
+            </p>
+          </div>
+        ) : !isLoggedIn ? (
+          <div className="mt-4 p-6 sm:p-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-5 ui-fade-in">
             <div className="text-center space-y-2">
-              <div className="w-16 h-16 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 mx-auto flex items-center justify-center">
-                <Phone className="w-8 h-8" />
+              <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 mx-auto flex items-center justify-center">
+                <Phone className="w-6 h-6" />
               </div>
-              <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-                Tra Cứu Học Viên & Học Bù
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+                Tra Cứu Học Viên &amp; Học Bù
               </h2>
-              <p className="text-xs text-slate-500">
-                Nhập <strong>Số điện thoại</strong> hoặc <strong>Mã học viên</strong> (ví dụ: HS01,
-                HS02...) để tra cứu lịch học, học phí và báo nghỉ học bù.
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                Nhập <strong>Số điện thoại</strong> hoặc <strong>Mã học viên</strong> (VD: HS01) để
+                xem lịch học, học phí và báo nghỉ giữ giờ học bù.
               </p>
             </div>
 
@@ -651,52 +641,52 @@ export default function ParentPortal() {
             >
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Số điện thoại HOẶC Mã học viên:
+                  Số điện thoại hoặc Mã học viên
                 </label>
                 <input
                   type="text"
                   required
+                  autoComplete="tel"
                   placeholder="Nhập SĐT hoặc Mã học viên (VD: HS01)"
                   value={phoneNumber}
                   onChange={(e) => setPhoneNumber(e.target.value)}
-                  className="w-full px-4 py-3 text-base font-semibold tracking-wider rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-emerald-500 text-center uppercase placeholder:normal-case"
+                  className="w-full min-h-[44px] px-4 py-2.5 text-sm font-semibold tracking-wide rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-indigo-500 text-center uppercase placeholder:normal-case"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-lg shadow-emerald-600/30 transition flex items-center justify-center gap-2 disabled:opacity-50"
+                className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow-sm transition flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
               >
                 {isLoading ? (
                   <span>Đang tra cứu...</span>
                 ) : (
                   <>
-                    <span>Tra Cứu Lịch Học & Học Bù</span>
+                    <span>Tra Cứu Lịch Học &amp; Học Bù</span>
                     <ChevronRight className="w-4 h-4" />
                   </>
                 )}
               </button>
             </form>
 
-            <div className="pt-2 text-center">
-              <p className="text-[11px] text-slate-400">
-                Nếu quý phụ huynh gặp khó khăn khi đăng nhập, vui lòng liên hệ hotline trung tâm.
-              </p>
-            </div>
+            <p className="text-[11px] text-center text-slate-400 dark:text-slate-500">
+              Nếu cần hỗ trợ tra cứu, vui lòng liên hệ trực tiếp với văn phòng trung tâm.
+            </p>
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-4 ui-fade-in">
             {students.length > 1 && (
               <div className="flex items-center gap-2 overflow-x-auto pb-1">
                 {students.map((st, idx) => (
                   <button
                     key={st.id}
+                    type="button"
                     onClick={() => setActiveStudentIndex(idx)}
-                    className={`px-3 py-1.5 text-xs font-bold rounded-xl whitespace-nowrap transition ${
+                    className={`min-h-[44px] px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap transition cursor-pointer ${
                       activeStudentIndex === idx
-                        ? "bg-emerald-600 text-white shadow-xs"
-                        : "bg-white dark:bg-slate-900 border border-slate-200 text-slate-700 dark:text-slate-300"
+                        ? "bg-indigo-600 text-white shadow-xs"
+                        : "bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-indigo-300 dark:hover:border-indigo-700"
                     }`}
                   >
                     {st.name}
@@ -705,143 +695,142 @@ export default function ParentPortal() {
               </div>
             )}
 
-            {/* School & Student Profile Card */}
+            {/* Compact Clickable Student Profile Strip */}
             {activeStudent && (
-              <div className="p-4.5 rounded-3xl bg-linear-to-br from-emerald-600 to-teal-700 text-white shadow-xl shadow-emerald-600/20 space-y-3">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <span className="text-[11px] uppercase tracking-wider font-bold text-emerald-100 flex items-center gap-1">
-                      <Building2 className="w-3.5 h-3.5" />
-                      {activeStudent.school_name}
-                    </span>
-                    <h2 className="text-xl font-black mt-0.5">{activeStudent.name}</h2>
-                    <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-white/20 backdrop-blur-md">
-                        Trình độ: {activeStudent.level_name}
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight truncate">
+                        {activeStudent.name}
+                      </h2>
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60">
+                        {activeStudent.level_name || "Chưa phân trình độ"}
                       </span>
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-emerald-900/60 text-emerald-200 border border-emerald-500/40">
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                         {activeStudent.student_code || activeStudent.phone}
                       </span>
                     </div>
                   </div>
 
-                  <div className="text-right">
-                    <p className="text-[11px] text-emerald-100">
-                      {activeStudent.is_overdue
-                        ? `Nợ (${activeStudent.unpaid_months_count} tháng)`
-                        : `Học phí ${formatMonthDisplay(activeStudent.current_month, monthFormat)}`}
-                    </p>
+                  <button
+                    type="button"
+                    onClick={() => setActiveParentTab("tuition")}
+                    className="min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-right shrink-0 transition cursor-pointer"
+                    title="Bấm để xem chi tiết học phí & QR thanh toán"
+                  >
                     <p
-                      className={`text-lg font-black ${activeStudent.is_overdue ? "text-amber-200" : "text-white"}`}
+                      className={`text-xs sm:text-sm font-bold tabular-nums leading-tight ${
+                        activeStudent.is_paid
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : activeStudent.is_overdue
+                            ? "text-rose-600 dark:text-rose-400"
+                            : "text-amber-600 dark:text-amber-400"
+                      }`}
                     >
                       {activeStudent.is_paid
-                        ? "Đã đóng"
+                        ? "Đã thanh toán"
                         : activeStudent.is_overdue && activeStudent.total_tuition_due
                           ? formatVND(activeStudent.total_tuition_due)
                           : formatVND(activeStudent.current_tuition)}
                     </p>
-                    {activeStudent.is_paid ? (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-200 bg-white/10 px-2 py-0.5 rounded mt-0.5">
-                        <CheckCircle2 className="w-3 h-3 text-emerald-300" /> Hoàn tất
-                      </span>
-                    ) : activeStudent.is_overdue ? (
-                      <span className="text-[10px] text-rose-200 font-bold block bg-rose-900/60 px-2 py-0.5 rounded mt-0.5">
-                        * Nợ quá hạn
-                      </span>
-                    ) : null}
-                  </div>
+                    <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400 block">
+                      {activeStudent.is_paid
+                        ? formatMonthDisplay(activeStudent.current_month, monthFormat)
+                        : activeStudent.is_overdue
+                          ? `Quá hạn (${activeStudent.unpaid_months_count}T) · Xem`
+                          : "Chờ đóng · Xem QR"}
+                    </span>
+                  </button>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/20 text-xs">
-                  <div className="bg-white/10 rounded-xl p-2.5 backdrop-blur-xs">
-                    <p className="text-emerald-100 text-[11px]">Giáo viên phụ trách:</p>
-                    <p className="font-bold mt-0.5">{activeStudent.teacher_name}</p>
-                  </div>
-                  <div className="bg-white/10 rounded-xl p-2.5 backdrop-blur-xs">
-                    <p className="text-emerald-100 text-[11px]">⏱️ Quỹ giờ bù:</p>
-                    <p
-                      className={`font-extrabold mt-0.5 ${
+                <div className="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                  <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-medium truncate">
+                    <GraduationCap className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span className="truncate">GV: {activeStudent.teacher_name}</span>
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveParentTab("schedule")}
+                    className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-indigo-50 dark:bg-slate-800/70 dark:hover:bg-indigo-950/40 border border-slate-200/80 dark:border-slate-700 font-semibold transition cursor-pointer"
+                    title="Bấm để xem lịch học & Ví giờ bù"
+                  >
+                    <Clock className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span className="text-slate-600 dark:text-slate-300 font-normal">
+                      Ví giờ bù:
+                    </span>
+                    <span
+                      className={
                         (activeStudent.available_minutes ?? 0) < 0
-                          ? "text-rose-300"
-                          : "text-amber-300"
-                      }`}
+                          ? "text-rose-600 dark:text-rose-400"
+                          : "text-emerald-600 dark:text-emerald-400"
+                      }
                     >
-                      {(() => {
-                        const avail = Number(activeStudent.available_minutes ?? 0);
-                        const abs = Math.abs(avail);
-                        const h = Math.floor(abs / 60);
-                        const m = abs % 60;
-                        const label =
-                          avail === 0
-                            ? "0 giờ"
-                            : h > 0
-                              ? `${h}h${m > 0 ? String(m).padStart(2, "0") : ""}`
-                              : `${m} phút`;
-                        return avail < 0 ? `Thiếu ${label}` : label;
-                      })()}
-                    </p>
-                  </div>
+                      {formatWalletLabel(activeStudent.available_minutes)}
+                    </span>
+                  </button>
                 </div>
               </div>
             )}
 
             {/* Segmented 4-Tab Navigation Bar */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-2xl bg-slate-200/80 dark:bg-slate-800/80 text-xs font-bold">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => setActiveParentTab("schedule")}
-                className={`py-2 px-1 rounded-xl transition flex items-center justify-center gap-1.5 ${
+                className={`min-h-[44px] px-2 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
                   activeParentTab === "schedule"
-                    ? "bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
+                    ? "bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                 }`}
               >
-                <Calendar className="w-3.5 h-3.5" />
-                <span className="truncate">Lịch học & Bù</span>
+                <Calendar className="w-4 h-4 shrink-0" />
+                <span className="truncate">Lịch &amp; Bù</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setActiveParentTab("diary")}
-                className={`py-2 px-1 rounded-xl transition flex items-center justify-center gap-1.5 ${
+                className={`min-h-[44px] px-2 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
                   activeParentTab === "diary"
-                    ? "bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
+                    ? "bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                 }`}
               >
-                <BookOpen className="w-3.5 h-3.5 text-indigo-500" />
-                <span className="truncate">Sổ Học Tập</span>
+                <BookOpen className="w-4 h-4 shrink-0" />
+                <span className="truncate">Sổ học tập</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setActiveParentTab("tuition")}
-                className={`py-2 px-1 rounded-xl transition flex items-center justify-center gap-1.5 relative ${
+                className={`min-h-[44px] px-2 rounded-xl transition flex items-center justify-center gap-1.5 relative cursor-pointer ${
                   activeParentTab === "tuition"
-                    ? "bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
+                    ? "bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                 }`}
               >
-                <CreditCard className="w-3.5 h-3.5" />
+                <CreditCard className="w-4 h-4 shrink-0" />
                 <span className="truncate">
                   {bankInfo.account_number && bankInfo.bank_name ? "Học phí & QR" : "Học phí"}
                 </span>
                 {activeStudent && !activeStudent.is_paid && (
-                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse absolute top-1.5 right-1.5" />
+                  <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
                 )}
               </button>
 
               <button
                 type="button"
                 onClick={() => setActiveParentTab("contact")}
-                className={`py-2 px-1 rounded-xl transition flex items-center justify-center gap-1.5 ${
+                className={`min-h-[44px] px-2 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer ${
                   activeParentTab === "contact"
-                    ? "bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs"
-                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
+                    ? "bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                 }`}
               >
-                <MessageSquareHeart className="w-3.5 h-3.5" />
-                <span className="truncate">Góp ý</span>
+                <MessageSquareHeart className="w-4 h-4 shrink-0" />
+                <span className="truncate">Liên hệ &amp; Zalo</span>
               </button>
             </div>
 
@@ -871,10 +860,7 @@ export default function ParentPortal() {
                 activeStudent={activeStudent}
                 monthFormat={monthFormat}
                 bankInfo={bankInfo}
-                onCopyText={(val, msg) => {
-                  navigator.clipboard.writeText(val);
-                  showToast(msg, "success");
-                }}
+                onCopyText={handleCopyText}
                 onOpenReceipt={(record) => {
                   setReceiptPaymentRecord(record);
                   setIsReceiptOpen(true);
@@ -899,6 +885,7 @@ export default function ParentPortal() {
       <ParentModals
         activeStudent={activeStudent}
         monthFormat={monthFormat}
+        todayDateStr={todayDateStr}
         upcomingSchedule={upcomingSchedule}
         isReportModalOpen={isReportModalOpen}
         onCloseReportModal={() => setIsReportModalOpen(false)}
