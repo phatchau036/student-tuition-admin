@@ -114,6 +114,8 @@ export function extractZaloInboundMessages(payload: unknown): ParsedZaloInboundM
     const itemFrom = asRecord(item.from);
     const itemSender = asRecord(item.sender);
     const msgSender = asRecord(msg.sender);
+    const itemFollower = asRecord(item.follower);
+    const itemUser = asRecord(item.user);
 
     const chatId = pickNonEmptyString([
       msgChat?.id,
@@ -122,10 +124,13 @@ export function extractZaloInboundMessages(payload: unknown): ParsedZaloInboundM
       itemFrom?.id,
       itemSender?.id,
       msgSender?.id,
+      itemFollower?.id,
+      itemUser?.id,
     ]);
     if (!chatId) continue;
 
-    const fromObj = msgFrom || itemFrom || itemSender || msgSender || {};
+    const fromObj =
+      msgFrom || itemFrom || itemSender || msgSender || itemFollower || itemUser || {};
     const fullName = [fromObj.first_name, fromObj.last_name]
       .map((part) => (part === null || part === undefined ? "" : String(part).trim()))
       .filter(Boolean)
@@ -358,4 +363,36 @@ export function createLinkedTimeoutSignal(
       }
     },
   };
+}
+
+/**
+ * Xác định có nên tự động gửi tin nhắn chào kèm Chat ID cho người dùng chưa phải Admin hay không
+ * (khi bấm Quan tâm/Theo dõi, nhấn Bắt đầu /start, nhắn tin lần đầu hoặc hỏi lấy Chat ID).
+ */
+export function shouldSendZaloChatIdWelcome(params: {
+  userText: string;
+  eventName?: string;
+  isFirstInteraction: boolean;
+}): boolean {
+  const evt = String(params.eventName || "")
+    .trim()
+    .toLowerCase();
+  if (evt.includes("unfollow")) {
+    return false;
+  }
+  if (evt && /(?:follow|start|subscribe)/i.test(evt)) {
+    return true;
+  }
+  if (params.isFirstInteraction) {
+    return true;
+  }
+  const trimmed = String(params.userText || "").trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/")) return true;
+
+  const lower = trimmed.toLowerCase();
+  if (/(?:^|[\s.,!?])(?:hi|hello|chào|chao|alo)(?=$|[\s.,!?])/i.test(lower)) {
+    return true;
+  }
+  return ["id", "chatid", "chat id", "mã", "ma"].includes(lower);
 }

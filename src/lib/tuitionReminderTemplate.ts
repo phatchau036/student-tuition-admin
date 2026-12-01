@@ -1,5 +1,6 @@
 import type { DbRow, MonthFormat, Student } from "@/lib/types";
 import { formatMonthDisplay, formatVND } from "@/lib/tuition";
+import { buildSepayTransferContent, buildVietQrImageUrl } from "@/lib/sepayWebhookParser";
 
 export interface TuitionReminderContext {
   student: Student;
@@ -25,15 +26,32 @@ export function buildVietQrUrl(params: {
   sepayBankName?: string;
   sepayAccountNumber?: string;
   sepayPrefix?: string;
+  month?: string;
+  includeMonth?: boolean;
 }): string {
-  const { amount, studentCodeOrPhone, schoolName, sepayBankName, sepayAccountNumber, sepayPrefix } =
-    params;
-  if (!sepayBankName || !sepayAccountNumber || amount <= 0) return "";
-  const cleanBank = sepayBankName.trim().toLowerCase();
-  const cleanAccount = sepayAccountNumber.trim();
-  const addInfo = `${sepayPrefix || "HP"}+${studentCodeOrPhone}`.replace(/\s+/g, "+");
-  const accountName = encodeURIComponent((schoolName || "TRUNG TAM").trim());
-  return `https://img.vietqr.io/image/${cleanBank}-${cleanAccount}-compact2.png?amount=${amount}&addInfo=${addInfo}&accountName=${accountName}`;
+  const {
+    amount,
+    studentCodeOrPhone,
+    schoolName,
+    sepayBankName,
+    sepayAccountNumber,
+    sepayPrefix,
+    month,
+    includeMonth,
+  } = params;
+  const addInfo = buildSepayTransferContent({
+    prefix: sepayPrefix,
+    studentCodeOrPhone,
+    month,
+    includeMonth,
+  });
+  return buildVietQrImageUrl({
+    bankName: sepayBankName,
+    accountNumber: sepayAccountNumber,
+    amount,
+    addInfo,
+    accountName: schoolName,
+  });
 }
 
 export function buildTuitionReminderMessage(ctx: TuitionReminderContext): {
@@ -54,6 +72,13 @@ export function buildTuitionReminderMessage(ctx: TuitionReminderContext): {
   const monthDisplay = formatMonthDisplay(month, monthFormat);
   const amount = getEffectiveReminderAmount(student);
   const codeOrPhone = student.student_code || student.phone || "";
+  const includeMonth = !student.is_overdue;
+  const transferContent = buildSepayTransferContent({
+    prefix: sepayPrefix,
+    studentCodeOrPhone: codeOrPhone,
+    month,
+    includeMonth,
+  });
   const vietQrUrl = buildVietQrUrl({
     amount,
     studentCodeOrPhone: codeOrPhone,
@@ -61,6 +86,8 @@ export function buildTuitionReminderMessage(ctx: TuitionReminderContext): {
     sepayBankName,
     sepayAccountNumber,
     sepayPrefix,
+    month,
+    includeMonth,
   });
 
   const breakdownParts: string[] = [];
@@ -98,7 +125,7 @@ export function buildTuitionReminderMessage(ctx: TuitionReminderContext): {
   • Ngân hàng: ${sepayBankName.toUpperCase()}
   • Số tài khoản: ${sepayAccountNumber}
   • Chủ tài khoản: ${centerLabel}
-  • Cú pháp CK: ${sepayPrefix || "HP"} ${codeOrPhone}`;
+  • Cú pháp CK: ${transferContent}`;
     if (vietQrUrl) {
       bankBlock += `\n  • Link QR thanh toán nhanh: ${vietQrUrl}`;
     }

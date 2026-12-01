@@ -32,6 +32,7 @@ import {
   getZaloBotPollerStatus,
   startZaloBotPoller,
   stopZaloBotPoller,
+  syncRunningPollerConfig,
 } from "@/server/services/zalo-bot-poller.service";
 
 const log = createLogger("api/zalo-bot");
@@ -519,7 +520,7 @@ export async function handleZaloBotPost(req: Request) {
         return NextResponse.json({
           success: Boolean(data.ok),
           message: data.ok
-            ? "Đã tắt Webhook cũ thành công! Bây giờ bạn có thể bấm 'Lấy Chat ID gần đây' ngay trên localhost."
+            ? "Đã tắt Webhook cũ thành công! Bây giờ bạn có thể bấm 'Bật Trợ lý Zalo' để lắng nghe và tự gửi Chat ID."
             : String(data.description || "Không thể tắt Webhook"),
           data: data.result,
         });
@@ -637,6 +638,10 @@ Từ bây giờ, bạn sẽ nhận được thông báo tức thì trên Zalo m�
           zalo_admin_chat_id: adminChatId,
         });
         await syncLegacyDefaultSchoolSettings(currentSchoolId);
+        syncRunningPollerConfig(currentSchoolId, {
+          adminChatId,
+          botToken: token,
+        });
 
         return NextResponse.json({
           success: true,

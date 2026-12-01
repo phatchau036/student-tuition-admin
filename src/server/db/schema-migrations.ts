@@ -191,6 +191,7 @@ export async function runDataMigrations(db: Client): Promise<void> {
   );
   await safeMigration(db, "ALTER TABLE system_feedbacks ADD COLUMN completed_by TEXT DEFAULT NULL");
   await safeMigration(db, "ALTER TABLE sepay_transactions ADD COLUMN school_id TEXT DEFAULT NULL");
+  await safeMigration(db, "ALTER TABLE sepay_transactions ADD COLUMN match_note TEXT DEFAULT ''");
   try {
     await db.execute(`
         UPDATE sepay_transactions
@@ -200,6 +201,62 @@ export async function runDataMigrations(db: Client): Promise<void> {
       `);
   } catch (err) {
     log.debug("Backfill school_id cho sepay_transactions thất bại", { error: err });
+  }
+
+  // Backfill student_code thật (HS01, HS02...) cho học sinh cũ chưa có mã (tránh lệch giữa VietQR & SePay webhook)
+  try {
+    const missingCodeRes = await db.execute(
+      `SELECT id, COALESCE(NULLIF(school_id, ''), 'school-default') AS scoped_school_id
+       FROM students
+       WHERE student_code IS NULL OR TRIM(student_code) = ''
+       ORDER BY created_at ASC, id ASC`
+    );
+    if (missingCodeRes.rows.length > 0) {
+      const bySchool = new Map<string, string[]>();
+      for (const row of missingCodeRes.rows) {
+        const scId = String(row.scoped_school_id || "school-default");
+        const list = bySchool.get(scId) || [];
+        list.push(String(row.id));
+        bySchool.set(scId, list);
+      }
+
+      for (const [scId, studentIds] of bySchool.entries()) {
+        const existingRes = await db.execute({
+          sql: `SELECT student_code FROM students
+                WHERE COALESCE(NULLIF(school_id, ''), 'school-default') = ?
+                  AND student_code IS NOT NULL AND TRIM(student_code) <> ''`,
+          args: [scId],
+        });
+        let maxNum = 0;
+        const usedCodes = new Set<string>();
+        for (const r of existingRes.rows) {
+          const code = String(r.student_code || "")
+            .trim()
+            .toUpperCase();
+          if (!code) continue;
+          usedCodes.add(code);
+          const m = /^HS[-_]?0*(\d+)$/i.exec(code);
+          if (m) {
+            const n = parseInt(m[1], 10);
+            if (n > maxNum) maxNum = n;
+          }
+        }
+        for (const stId of studentIds) {
+          let candidate = "";
+          do {
+            maxNum += 1;
+            candidate = `HS${String(maxNum).padStart(2, "0")}`;
+          } while (usedCodes.has(candidate));
+          usedCodes.add(candidate);
+          await db.execute({
+            sql: "UPDATE students SET student_code = ? WHERE id = ?",
+            args: [candidate, stId],
+          });
+        }
+      }
+    }
+  } catch (err) {
+    log.debug("Backfill student_code cho học sinh cũ thất bại", { error: err });
   }
 
   // 17. Zalo Inbound Messages Table (Lưu tin nhắn người dùng gửi tới Bot để lấy Chat ID tức thì theo từng cơ sở)

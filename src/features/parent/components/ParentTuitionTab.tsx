@@ -3,6 +3,7 @@
 import React from "react";
 import { MonthFormat, DbRow, StudentPayment } from "@/lib/types";
 import { formatVND, formatMonthDisplay } from "@/lib/tuition";
+import { buildSepayTransferContent, buildVietQrImageUrl } from "@/lib/sepayWebhookParser";
 import { createLogger } from "@/lib/logger";
 import { StudentData } from "./parentTypes";
 import { CreditCard, CheckCircle2, AlertCircle, QrCode, Copy, ExternalLink } from "lucide-react";
@@ -30,6 +31,24 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
   onCopyText,
   onOpenReceipt,
 }) => {
+  const effectiveAmount =
+    activeStudent.is_overdue && activeStudent.total_tuition_due
+      ? activeStudent.total_tuition_due
+      : activeStudent.current_tuition;
+  const transferContent = buildSepayTransferContent({
+    prefix: bankInfo.prefix || "HP",
+    studentCodeOrPhone: activeStudent.student_code || activeStudent.phone || "",
+    month: activeStudent.current_month,
+    includeMonth: !activeStudent.is_overdue,
+  });
+  const vietQrUrl = buildVietQrImageUrl({
+    bankName: bankInfo.bank_name,
+    accountNumber: bankInfo.account_number,
+    amount: effectiveAmount,
+    addInfo: transferContent,
+    accountName: activeStudent.school_name || "TRUNG TAM",
+  });
+
   return (
     <div className="space-y-3.5 ui-fade-in">
       <div
@@ -179,14 +198,16 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
           <div className="space-y-3">
             {bankInfo.account_number && bankInfo.bank_name ? (
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 flex flex-col sm:flex-row items-center gap-4">
-                <div className="w-32 h-32 rounded-xl bg-white p-1.5 border border-slate-200 shrink-0 flex items-center justify-center">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- Ảnh QR sinh động từ VietQR, không thể tối ưu qua next/image. */}
-                  <img
-                    src={`https://img.vietqr.io/image/${bankInfo.bank_name.trim().toLowerCase()}-${bankInfo.account_number.trim()}-compact2.png?amount=${activeStudent.is_overdue && activeStudent.total_tuition_due ? activeStudent.total_tuition_due : activeStudent.current_tuition}&addInfo=${bankInfo.prefix || "HP"}+${activeStudent.student_code || activeStudent.phone}&accountName=${encodeURIComponent(activeStudent.school_name || "TRUNG TAM")}`}
-                    alt="Mã QR Chuyển Khoản Học Phí"
-                    className="w-full h-full object-contain"
-                  />
-                </div>
+                {vietQrUrl && (
+                  <div className="w-32 h-32 rounded-xl bg-white p-1.5 border border-slate-200 shrink-0 flex items-center justify-center">
+                    {/* eslint-disable-next-line @next/next/no-img-element -- Ảnh QR sinh động từ VietQR, không thể tối ưu qua next/image. */}
+                    <img
+                      src={vietQrUrl}
+                      alt="Mã QR Chuyển Khoản Học Phí"
+                      className="w-full h-full object-contain"
+                    />
+                  </div>
+                )}
 
                 <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300 flex-1 w-full">
                   <p className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
@@ -223,18 +244,12 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
                     <span className="truncate">
                       Cú pháp:{" "}
                       <strong className="text-indigo-600 dark:text-indigo-400 font-mono font-bold">
-                        {bankInfo.prefix || "HP"}{" "}
-                        {activeStudent.student_code || activeStudent.phone}
+                        {transferContent}
                       </strong>
                     </span>
                     <button
                       type="button"
-                      onClick={() =>
-                        onCopyText(
-                          `${bankInfo.prefix || "HP"} ${activeStudent.student_code || activeStudent.phone}`,
-                          "Đã copy cú pháp chuyển khoản!"
-                        )
-                      }
+                      onClick={() => onCopyText(transferContent, "Đã copy cú pháp chuyển khoản!")}
                       className="min-h-[36px] px-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 flex items-center gap-1 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition shrink-0 cursor-pointer"
                     >
                       <Copy className="w-3.5 h-3.5" />
@@ -243,7 +258,7 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
                   </div>
 
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {bankInfo.reconciliation_mode === "sepay_auto"
+                    {bankInfo.reconciliation_mode === "auto"
                       ? "Hệ thống tự động ghi nhận học phí ngay khi chuyển khoản đúng cú pháp trên."
                       : "Vui lòng chuyển khoản đúng cú pháp trên. Trung tâm sẽ đối soát và xác nhận biên lai cho quý phụ huynh."}
                   </p>

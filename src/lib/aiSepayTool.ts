@@ -53,7 +53,13 @@ async function readEffectiveSepayState(schoolId: string): Promise<{
   const apiKey = (
     schoolCfg.sepay_api_key || (isDefaultSchool ? legacyMap.sepay_api_key || "" : "")
   ).trim();
-  const reconciliationMode = legacyMap.reconciliation_mode === "auto" ? "auto" : "manual";
+  const reconciliationMode =
+    schoolCfg.reconciliation_mode === "auto" ||
+    (isDefaultSchool &&
+      schoolCfg.reconciliation_mode !== "manual" &&
+      legacyMap.reconciliation_mode === "auto")
+      ? "auto"
+      : "manual";
 
   return { bankName, accountNumber, prefix: prefix || "HP", apiKey, reconciliationMode };
 }
@@ -138,11 +144,13 @@ export async function updateSepaySettings(
   let nextReconciliationMode: "auto" | "manual" | undefined;
   if (modeRes.mode === "set") {
     nextReconciliationMode = modeRes.value;
+    schoolPatch.reconciliation_mode = modeRes.value;
     changedParts.push(
       `Chế độ: ${modeRes.value === "auto" ? "Tự động SePay (auto)" : "Thủ công (manual)"}`
     );
   } else if (schoolPatch.sepay_api_key) {
     nextReconciliationMode = "auto";
+    schoolPatch.reconciliation_mode = "auto";
     changedParts.push("Chế độ: Tự động SePay (auto)");
   }
 
@@ -180,7 +188,7 @@ export async function updateSepaySettings(
     await syncLegacyDefaultSchoolSettings(schoolId);
   }
 
-  if (nextReconciliationMode) {
+  if (nextReconciliationMode && (!schoolId || schoolId === "school-default")) {
     await db.execute({
       sql: "INSERT INTO settings (key, value) VALUES ('reconciliation_mode', ?) ON CONFLICT(key) DO UPDATE SET value = ?",
       args: [nextReconciliationMode, nextReconciliationMode],

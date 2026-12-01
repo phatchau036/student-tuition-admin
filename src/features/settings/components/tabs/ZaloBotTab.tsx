@@ -38,8 +38,6 @@ interface ZaloBotTabProps {
   isSettingWebhook: boolean;
   isCheckingWebhook?: boolean;
   isDeletingWebhook?: boolean;
-  isFetchingUpdates: boolean;
-  listenCountdown?: number;
   isSendingAdminTest: boolean;
   webhookUrl: string;
   isLocalEnv?: boolean;
@@ -49,8 +47,6 @@ interface ZaloBotTabProps {
   onAutoSetWebhook: () => void;
   onCheckWebhookInfo?: () => void;
   onDeleteWebhook?: () => void;
-  onFetchRecentChats: () => void;
-  onCancelFetchRecentChats?: () => void;
   onTestAdminMessage: () => void;
   pollerRunning?: boolean;
   pollerHandledCount?: number;
@@ -81,8 +77,6 @@ export function ZaloBotTab({
   isSettingWebhook,
   isCheckingWebhook = false,
   isDeletingWebhook = false,
-  isFetchingUpdates,
-  listenCountdown = 0,
   isSendingAdminTest,
   webhookUrl,
   isLocalEnv = false,
@@ -92,8 +86,6 @@ export function ZaloBotTab({
   onAutoSetWebhook,
   onCheckWebhookInfo,
   onDeleteWebhook,
-  onFetchRecentChats,
-  onCancelFetchRecentChats,
   onTestAdminMessage,
   pollerRunning = false,
   pollerHandledCount = 0,
@@ -342,8 +334,6 @@ export function ZaloBotTab({
         zaloBotAccountName={zaloBotAccountName}
         zaloAdminChatId={zaloAdminChatId}
         onZaloAdminChatIdChange={onZaloAdminChatIdChange}
-        isFetchingUpdates={isFetchingUpdates}
-        listenCountdown={listenCountdown}
         isSendingAdminTest={isSendingAdminTest}
         isLocalEnv={isLocalEnv}
         pollerRunning={pollerRunning}
@@ -351,8 +341,6 @@ export function ZaloBotTab({
         pollerLastError={pollerLastError}
         aiReadyForZalo={aiReadyForZalo}
         isTogglingPoller={isTogglingPoller}
-        onFetchRecentChats={onFetchRecentChats}
-        onCancelFetchRecentChats={onCancelFetchRecentChats}
         onTestAdminMessage={onTestAdminMessage}
         onTogglePoller={onTogglePoller}
       />

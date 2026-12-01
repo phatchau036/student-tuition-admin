@@ -21,6 +21,7 @@ export interface SchoolSettings {
   sepay_account_number: string;
   sepay_api_key: string;
   sepay_prefix: string;
+  reconciliation_mode: "manual" | "auto";
   base_tuition: number;
   schedule_presets: string;
   zalo_bot_token: string;
@@ -33,6 +34,7 @@ const DEFAULTS: SchoolSettings = {
   sepay_account_number: "",
   sepay_api_key: "",
   sepay_prefix: "HP",
+  reconciliation_mode: "manual",
   base_tuition: 1000000,
   schedule_presets: "",
   zalo_bot_token: "",
@@ -63,6 +65,7 @@ export async function getSchoolSettings(schoolId: string): Promise<SchoolSetting
     result.sepay_account_number = String(row.sepay_account_number || "");
     result.sepay_api_key = String(row.sepay_api_key || "");
     result.sepay_prefix = String(row.sepay_prefix || "HP");
+    result.reconciliation_mode = row.reconciliation_mode === "auto" ? "auto" : "manual";
     result.base_tuition = Number(row.base_tuition) || 1000000;
     result.schedule_presets = String(row.schedule_presets || "");
     result.zalo_bot_token = String(row.zalo_bot_token || "");
@@ -127,6 +130,7 @@ export async function syncLegacyDefaultSchoolSettings(schoolId: string): Promise
       ["sepay_account_number", settings.sepay_account_number],
       ["sepay_api_key", settings.sepay_api_key],
       ["sepay_prefix", settings.sepay_prefix],
+      ["reconciliation_mode", settings.reconciliation_mode],
       ["base_tuition", String(settings.base_tuition)],
       ["schedule_presets", settings.schedule_presets],
       ["zalo_bot_token", settings.zalo_bot_token],

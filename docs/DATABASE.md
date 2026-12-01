@@ -60,7 +60,7 @@ Toàn hệ thống: settings (Key-Value toàn cục) · system_feedbacks · syst
 ## 3. Nguồn sự thật Cấu hình & Sổ cái Ví Giờ Học
 
 ### 3.1. `schoolSettings.ts` — Single Source of Truth theo Cơ sở
-- Mọi cấu hình theo trường (`base_tuition`, `duration_mode`, `crowded_threshold_percent`, `schedule_presets`, `default_minutes_per_session`, `sepay_*`, `zalo_*`, 4 cờ `zalo_notify_*`, `app_language`, `month_format`) được đọc/ghi tập trung qua `getSchoolSettings()` và `updateSchoolSettings()` trong [schoolSettings.ts](../src/server/settings/schoolSettings.ts).
+- Mọi cấu hình theo trường (`base_tuition`, `duration_mode`, `crowded_threshold_percent`, `schedule_presets`, `default_minutes_per_session`, `reconciliation_mode`, `sepay_*`, `zalo_*`, 4 cờ `zalo_notify_*`, `app_language`, `month_format`) được đọc/ghi tập trung qua `getSchoolSettings()` và `updateSchoolSettings()` trong [schoolSettings.ts](../src/server/settings/schoolSettings.ts).
 - Bảng `schools` giữ cấu hình riêng của từng `school_id`, ngăn tuyệt đối tình trạng cơ sở B đọc nhầm token/API key của cơ sở A. Giờ mở cửa cơ sở (`time_slots`) và sĩ số từng lớp (`classes.max_students` SSOT + `crowded_threshold_percent`) được tách bạch rõ ràng.
 
 ### 3.2. Nguyên tắc Sổ cái Ví Giờ Học (`hour_ledger`)
@@ -94,3 +94,4 @@ Toàn hệ thống: settings (Key-Value toàn cục) · system_feedbacks · syst
 | 2026-11-20 | v2.13.0 | Tách tầng DB sang `src/server/db/` (6 module) và tập trung cấu hình tại `src/server/settings/schoolSettings.ts` |
 | 2026-11-28 | v2.14.0 | Chuẩn hóa singleton `initDb()` kèm `initPromise` + `PRAGMA busy_timeout = 5000` chống `SQLITE_BUSY` khi khởi chạy song song |
 | 2026-11-30 | v2.15.0 | Tách bạch giờ mở cửa cơ sở (`time_slots`) khỏi sĩ số lớp (`classes.max_students` SSOT + `crowded_threshold_percent`) và đồng bộ cấu hình 4 phân nhóm tại `schoolSettings.ts` |
+| 2026-12-01 | v2.15.1 | Thêm `schools.reconciliation_mode` (cô lập theo cơ sở), `sepay_transactions.match_note` và migration backfill `students.student_code` cho học sinh cũ |

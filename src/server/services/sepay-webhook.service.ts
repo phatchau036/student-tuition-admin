@@ -1,293 +1,505 @@
 /**
- * sepay-webhook.service.ts - Tang nghiep vu & truy cap du lieu cho endpoint tuong ung.
+ * sepay-webhook.service.ts - Tầng nghiệp vụ xử lý Webhook SePay Platform.
  *
- * Toan bo truy van SQL cua endpoint nam tai day. Cac file route handler
- * chi con lop chuyen tiep mong (nhan Request -> goi handler -> tra Response).
- *
- * Tu dong tach tu route handler trong Giai doan 2.
+ * Bao gồm:
+ *  - Xác thực Fail-Closed bằng SePay API Key (timingSafeEqual) & đối chiếu số tài khoản cơ sở
+ *  - Hỗ trợ kiểm thử an toàn (`x-sepay-dry-run: 1`) không ghi dữ liệu rác
+ *  - Chống trùng lặp idempotent khi SePay retry cùng mã giao dịch `id`
+ *  - Bóc tách kỳ đóng chuẩn giờ Việt Nam (không bắt nhầm mã FT12...), khớp HS & kiểm tra số tiền
  */
-import { NextResponse } from "next/server";
 import crypto from "crypto";
+import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { grantHoursForPeriodUtil } from "@/lib/wallet";
-import { computeEndMonth, getTodayDateStr } from "@/lib/tuition";
+import { calculateStudentTuition, computeEndMonth } from "@/lib/tuition";
 import { notifyAdminViaZaloBot } from "@/lib/zaloBot";
 import { createLogger } from "@/lib/logger";
+import {
+  evaluateSepayPaymentAmount,
+  extractSepayAuthToken,
+  isAccountMatchingSchool,
+  matchStudentFromSepayContent,
+  parseSepayTransactionPeriod,
+  type SepayStudentCandidate,
+} from "@/lib/sepayWebhookParser";
+import {
+  collectOverdueUnpaidMonths,
+  insertSepayTransactionRow,
+  recordMatchedSepayPayment,
+  resolveSchoolBaseTuition,
+  type SepayTxBaseParams,
+} from "./sepay-webhook-db";
 
 const log = createLogger("api/sepay/webhook");
 
-function escapeRegExp(val: string): string {
-  return val.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+interface SchoolWebhookConfig {
+  id: string;
+  name: string;
+  sepayApiKey: string;
+  sepayAccountNumber: string;
+  sepayPrefix: string;
+  reconciliationMode: "manual" | "auto";
+  baseTuition: number;
 }
 
-// Xử lý POST Webhook từ SePay Platform
+async function respondUnmatched(params: {
+  base: SepayTxBaseParams;
+  studentId: string | null;
+  studentName: string | null;
+  matchedPeriod: string;
+  matchNote: string;
+  reason?: string;
+  mode?: string;
+  zaloAlert?: string;
+}) {
+  await insertSepayTransactionRow(params.base, {
+    studentId: params.studentId,
+    studentName: params.studentName,
+    matchedPeriod: params.matchedPeriod,
+    status: "unmatched",
+    matchNote: params.matchNote,
+  });
+
+  if (params.zaloAlert) {
+    notifyAdminViaZaloBot(params.zaloAlert, "payment", params.base.schoolId).catch(() => {});
+  }
+
+  return NextResponse.json({
+    success: true,
+    status: "unmatched",
+    ...(params.mode ? { mode: params.mode } : {}),
+    ...(params.reason ? { reason: params.reason } : {}),
+    tx_id: params.base.id,
+    message: params.matchNote,
+  });
+}
+
+/** Xử lý POST Webhook từ SePay Platform. */
 export async function handleSepayWebhookPost(req: Request) {
   try {
     await initDb();
     const db = getDb();
+    const isDryRun = req.headers.get("x-sepay-dry-run") === "1";
 
-    // 1. Kiểm tra xác thực API Key từ SePay header (Authorization: Apikey API_KEY_CUA_BAN)
-    const authHeader = req.headers.get("authorization") || req.headers.get("Authorization") || "";
-    const rawToken = authHeader
-      .trim()
-      .replace(/^(apikey|bearer)\s+/i, "")
-      .trim();
-
-    // Lấy danh sách API Key SePay hợp lệ từ mọi cơ sở (mỗi cơ sở cấu hình riêng).
-    const apiKeyRows = await db.execute(
-      "SELECT id, sepay_api_key FROM schools WHERE sepay_api_key IS NOT NULL AND sepay_api_key <> ''"
+    // 1. Xác thực API Key Fail-Closed theo từng cơ sở
+    const rawToken = extractSepayAuthToken(
+      req.headers.get("authorization") || req.headers.get("Authorization")
     );
-    const validApiEntries = apiKeyRows.rows
-      .map((row) => ({
-        schoolId: String(row.id),
-        key: String(row.sepay_api_key || "").trim(),
-      }))
-      .filter((entry) => Boolean(entry.key));
 
-    let matchedApiSchoolId: string | null = null;
-    if (validApiEntries.length > 0) {
-      if (rawToken) {
-        const providedDigest = crypto.createHash("sha256").update(rawToken).digest();
-        for (const entry of validApiEntries) {
-          const expectedDigest = crypto.createHash("sha256").update(entry.key).digest();
-          if (crypto.timingSafeEqual(providedDigest, expectedDigest)) {
-            matchedApiSchoolId = entry.schoolId;
-            break;
-          }
+    const schoolKeysRes = await db.execute(
+      `SELECT id, name, sepay_api_key, sepay_account_number, sepay_prefix, reconciliation_mode, base_tuition
+       FROM schools
+       WHERE sepay_api_key IS NOT NULL AND TRIM(sepay_api_key) <> ''`
+    );
+
+    const configuredSchools: SchoolWebhookConfig[] = schoolKeysRes.rows.map((r) => ({
+      id: String(r.id),
+      name: String(r.name || ""),
+      sepayApiKey: String(r.sepay_api_key || "").trim(),
+      sepayAccountNumber: String(r.sepay_account_number || "").trim(),
+      sepayPrefix:
+        String(r.sepay_prefix || "HP")
+          .trim()
+          .toUpperCase() || "HP",
+      reconciliationMode: r.reconciliation_mode === "auto" ? "auto" : "manual",
+      baseTuition: Number(r.base_tuition) || 0,
+    }));
+
+    if (configuredSchools.length === 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            "Chưa cấu hình SePay API Key cho cơ sở nào (Fail-Closed). Vui lòng thiết lập API Key trong Cài đặt > Thanh toán & SePay.",
+        },
+        { status: 401 }
+      );
+    }
+
+    const matchedKeySchools: SchoolWebhookConfig[] = [];
+    if (rawToken) {
+      const providedDigest = crypto.createHash("sha256").update(rawToken).digest();
+      for (const sc of configuredSchools) {
+        const expectedDigest = crypto.createHash("sha256").update(sc.sepayApiKey).digest();
+        if (crypto.timingSafeEqual(providedDigest, expectedDigest)) {
+          matchedKeySchools.push(sc);
         }
-      }
-      if (!matchedApiSchoolId) {
-        return NextResponse.json(
-          { success: false, message: "Xác thực API Key SePay không hợp lệ!" },
-          { status: 401 }
-        );
       }
     }
 
-    const body = await req.json();
-    /*
-      Cấu trúc payload từ SePay:
-      {
-        "id": 92704,
-        "gateway": "Vietcombank",
-        "transactionDate": "2024-07-02 11:08:33",
-        "accountNumber": "1017588888",
-        "subAccount": "",
-        "code": "SEVN63DC8E5C",
-        "content": "SEVN63DC8E5C HP HS1234 T10 chuyen tien",
-        "transferType": "in",
-        "description": "...",
-        "transferAmount": 1500000,
-        "accumulated": 105000000,
-        "referenceCode": "FT24012345678"
+    if (matchedKeySchools.length === 0) {
+      return NextResponse.json(
+        { success: false, message: "Xác thực API Key SePay không hợp lệ!" },
+        { status: 401 }
+      );
+    }
+
+    // 2. Parse payload JSON an toàn
+    let body: Record<string, unknown>;
+    try {
+      const parsed = await req.json();
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return NextResponse.json(
+          { success: false, message: "Payload Webhook SePay không hợp lệ!" },
+          { status: 400 }
+        );
       }
-    */
-    const {
-      id: sepayTxId,
+      body = parsed as Record<string, unknown>;
+    } catch {
+      return NextResponse.json(
+        { success: false, message: "Nội dung JSON Webhook SePay không hợp lệ!" },
+        { status: 400 }
+      );
+    }
+
+    const sepayTxId = body.id;
+    const gateway = String(body.gateway || "Ngân hàng").trim() || "Ngân hàng";
+    const accountNumber = String(body.accountNumber || "").trim();
+    const subAccount = String(body.subAccount || "").trim();
+    const code = String(body.code || "").trim();
+    const cleanContent = String(body.content || "").trim();
+    const description = String(body.description || "").trim();
+    const transferType = String(body.transferType || "in")
+      .trim()
+      .toLowerCase();
+    const transferAmount = Math.round(Number(body.transferAmount) || 0);
+    const referenceCode = String(body.referenceCode || "").trim();
+    const rawTxDate = String(body.transactionDate || "").trim();
+
+    // 3. Đối chiếu số tài khoản nhận tiền để cô lập đúng cơ sở
+    const accountMatchedSchools = matchedKeySchools.filter((sc) =>
+      isAccountMatchingSchool(accountNumber, subAccount, sc.sepayAccountNumber)
+    );
+
+    if (accountMatchedSchools.length === 0) {
+      const expectedAcc = matchedKeySchools[0]?.sepayAccountNumber || "";
+      return NextResponse.json({
+        success: true,
+        ignored: !isDryRun,
+        dry_run: isDryRun || undefined,
+        matched: false,
+        message: isDryRun
+          ? `Xác thực API Key hợp lệ nhưng số tài khoản giao dịch (${accountNumber || "trống"}) không khớp STK đã cấu hình (${expectedAcc}).`
+          : "Bỏ qua giao dịch do số tài khoản nhận tiền không khớp cấu hình cơ sở.",
+      });
+    }
+
+    if (accountMatchedSchools.length > 1) {
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            "Có nhiều cơ sở dùng chung SePay API Key và không thể phân tách bằng số tài khoản.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const targetSchool = accountMatchedSchools[0];
+
+    if (transferType !== "in" || transferAmount <= 0) {
+      return NextResponse.json({
+        success: true,
+        ignored: true,
+        message: "Bỏ qua giao dịch không phải tiền vào (transferType != in hoặc số tiền <= 0).",
+      });
+    }
+
+    const hasExplicitId =
+      sepayTxId !== undefined && sepayTxId !== null && String(sepayTxId).trim() !== "";
+    const txIdStr = hasExplicitId
+      ? String(sepayTxId).trim()
+      : referenceCode
+        ? `sepay-ref-${referenceCode}`
+        : `sepay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+    // 4. Chống xử lý trùng lặp (Idempotency) khi SePay retry cùng ID giao dịch
+    if (!isDryRun) {
+      const existingTxRes = await db.execute({
+        sql: "SELECT id, status FROM sepay_transactions WHERE id = ? LIMIT 1",
+        args: [txIdStr],
+      });
+      if (existingTxRes.rows.length > 0) {
+        const ex = existingTxRes.rows[0];
+        return NextResponse.json({
+          success: true,
+          duplicate: true,
+          tx_id: txIdStr,
+          status: String(ex.status || "unmatched"),
+          message: `Giao dịch SePay #${txIdStr} đã được ghi nhận trước đó (${String(ex.status || "unmatched")}).`,
+        });
+      }
+    }
+
+    // 5. Phân tích kỳ, tải học sinh trong cơ sở & khớp nội dung CK
+    const parsedPeriod = parseSepayTransactionPeriod({
+      content: cleanContent,
+      transactionDate: rawTxDate,
+    });
+    const baseTx: SepayTxBaseParams = {
+      id: txIdStr,
+      schoolId: targetSchool.id,
       gateway,
-      transactionDate,
+      transactionDate: rawTxDate || `${parsedPeriod.paidDate} 00:00:00`,
       accountNumber,
       subAccount,
       code,
-      content = "",
-      transferType = "in",
-      transferAmount = 0,
+      content: cleanContent,
+      transferType,
+      transferAmount,
       referenceCode,
-    } = body;
+      rawPayload: JSON.stringify(body),
+    };
 
-    // Chỉ xử lý giao dịch tiền vào (transferType: 'in')
-    if (transferType !== "in" || Number(transferAmount) <= 0) {
-      return NextResponse.json({
-        success: true,
-        message: "Bỏ qua giao dịch không phải tiền vào (transferType != in)",
-      });
-    }
-
-    const txIdStr = String(
-      sepayTxId || `sepay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-    );
-    const cleanContent = String(content || "").trim();
-
-    // 2. Tìm học sinh phù hợp dựa trên nội dung chuyển khoản (khoanh vùng theo cơ sở khớp API Key nếu có)
-    const studentsRes = matchedApiSchoolId
-      ? await db.execute({
-          sql: `
-            SELECT s.*, p.name as package_name, p.amount as package_amount, p.cycle_unit, p.cycle_value
-            FROM students s
-            LEFT JOIN tuition_packages p ON s.tuition_package_id = p.id
-            WHERE s.school_id = ? OR (? = 'school-default' AND (s.school_id IS NULL OR s.school_id = '' OR s.school_id = 'school-default'))
-          `,
-          args: [matchedApiSchoolId, matchedApiSchoolId],
-        })
-      : await db.execute(`
-          SELECT s.*, p.name as package_name, p.amount as package_amount, p.cycle_unit, p.cycle_value
-          FROM students s
-          LEFT JOIN tuition_packages p ON s.tuition_package_id = p.id
-        `);
-
-    let matchedStudent: Record<string, unknown> | null = null;
-    let matchedPeriod: string = new Date().toISOString().slice(0, 7); // Mặc định tháng hiện tại YYYY-MM
-
-    // Trích xuất tháng từ nội dung nếu có (VD: T10, T10/2026, 10/2026, THANG10)
-    const monthRegex = /(?:T|THANG|THÁNG)\s*(\d{1,2})(?:\/(\d{4}))?/i;
-    const monthMatch = cleanContent.match(monthRegex);
-    if (monthMatch) {
-      const m = parseInt(monthMatch[1], 10);
-      const y = monthMatch[2] ? parseInt(monthMatch[2], 10) : new Date().getFullYear();
-      if (m >= 1 && m <= 12) {
-        matchedPeriod = `${y}-${String(m).padStart(2, "0")}`;
-      }
-    }
-
-    const upperContent = cleanContent.toUpperCase();
-
-    // Tìm kiếm học sinh (khớp nguyên mã theo word-boundary hoặc SĐT; loại bỏ fallback 4 ký tự cuối ID)
-    for (const st of studentsRes.rows) {
-      const code = String(st.student_code || "")
-        .trim()
-        .toUpperCase();
-      const phone = String(st.phone || "").replace(/\D/g, "");
-      const cleanPhone = phone.startsWith("0") ? phone.slice(1) : phone;
-
-      // 1. Khớp mã học sinh theo ranh giới ký tự (tránh HS1 khớp nhầm HS10/HS12)
-      if (code) {
-        const codeRegex = new RegExp(`(?<![A-Z0-9])${escapeRegExp(code)}(?![A-Z0-9])`);
-        if (codeRegex.test(upperContent)) {
-          matchedStudent = st;
-          break;
-        }
-      }
-
-      // 2. Khớp số điện thoại
-      if (
-        phone.length >= 9 &&
-        (cleanContent.includes(phone) || cleanContent.includes(cleanPhone))
-      ) {
-        matchedStudent = st;
-        break;
-      }
-    }
-
-    // 3. Ghi nhận giao dịch SePay vào bảng sepay_transactions
-    const txStatus = matchedStudent ? "matched" : "unmatched";
-    const matchedSchoolId = matchedStudent?.school_id
-      ? String(matchedStudent.school_id)
-      : matchedApiSchoolId;
-    await db.execute({
-      sql: `INSERT INTO sepay_transactions (
-              id, school_id, gateway, transaction_date, account_number, sub_account, code,
-              content, transfer_type, transfer_amount, reference_code,
-              student_id, student_name, matched_period, status, raw_payload
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-              school_id = COALESCE(excluded.school_id, sepay_transactions.school_id),
-              status = excluded.status,
-              student_id = excluded.student_id,
-              student_name = excluded.student_name,
-              matched_period = excluded.matched_period`,
-      args: [
-        txIdStr,
-        matchedSchoolId,
-        gateway || "Ngân hàng",
-        transactionDate || new Date().toISOString().slice(0, 19).replace("T", " "),
-        accountNumber || "",
-        subAccount || "",
-        code || "",
-        cleanContent,
-        transferType,
-        Number(transferAmount),
-        referenceCode || "",
-        matchedStudent ? matchedStudent.id : null,
-        matchedStudent ? matchedStudent.name : null,
-        matchedPeriod,
-        txStatus,
-        JSON.stringify(body),
-      ],
+    const studentsRes = await db.execute({
+      sql: `
+        SELECT s.*,
+               p.name as package_name, p.amount as package_amount, p.cycle_unit, p.cycle_value,
+               l.level_name, l.surcharge_amount as level_surcharge, l.surcharge_type as level_surcharge_type
+        FROM students s
+        LEFT JOIN tuition_packages p ON s.tuition_package_id = p.id
+        LEFT JOIN level_surcharges l ON s.level_id = l.id
+        WHERE s.school_id = ? OR (? = 'school-default' AND (s.school_id IS NULL OR s.school_id = '' OR s.school_id = 'school-default'))
+      `,
+      args: [targetSchool.id, targetSchool.id],
     });
 
-    // 4. Nếu tìm thấy học sinh, tự động tạo thanh toán và đánh dấu ĐÃ ĐÓNG (Paid)
-    if (matchedStudent) {
-      let cycleMonths = 1;
-      const packageName = matchedStudent.package_name
-        ? String(matchedStudent.package_name)
-        : "Gói chuẩn cơ sở";
-      const targetPackageId = matchedStudent.tuition_package_id
-        ? String(matchedStudent.tuition_package_id)
-        : null;
-      const matchedStudentId = String(matchedStudent.id);
+    const candidates: SepayStudentCandidate[] = studentsRes.rows.map((r) => ({
+      id: String(r.id),
+      student_code: r.student_code ? String(r.student_code) : null,
+      name: String(r.name || ""),
+      phone: r.phone ? String(r.phone) : null,
+      status: r.status ? String(r.status) : "studying",
+    }));
 
-      if (matchedStudent.cycle_unit === "week") {
-        cycleMonths = Math.max(1, Math.round(Number(matchedStudent.cycle_value || 4) / 4));
-      } else if (matchedStudent.cycle_value) {
-        cycleMonths = Math.max(1, Number(matchedStudent.cycle_value));
-      }
+    const matchRes = matchStudentFromSepayContent({
+      content: cleanContent,
+      code,
+      description,
+      prefix: targetSchool.sepayPrefix,
+      students: candidates,
+    });
 
-      const startPeriod = matchedPeriod;
-      const endPeriod = computeEndMonth(startPeriod, cycleMonths);
-      const todayStr = getTodayDateStr();
-      const paymentId = `pay-sepay-${Date.now()}`;
-
-      // Xóa thanh toán cũ cùng kỳ nếu có để cập nhật
-      await db.execute({
-        sql: "DELETE FROM student_payments WHERE student_id = ? AND start_period = ?",
-        args: [matchedStudentId, startPeriod],
-      });
-
-      // Tạo bản ghi thanh toán hoàn tất
-      await db.execute({
-        sql: `INSERT INTO student_payments (
-                id, student_id, package_id, package_name, amount, paid_date, start_period, end_period, status, note
-              )
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?)`,
-        args: [
-          paymentId,
-          matchedStudentId,
-          targetPackageId,
-          packageName,
-          Number(transferAmount),
-          todayStr,
-          startPeriod,
-          endPeriod,
-          `Tự động đối soát qua SePay (${gateway} - Mã GD: ${referenceCode || code || txIdStr})`,
-        ],
-      });
-
-      // ⭐ VÍ GIỜ HỌC: Cấp giờ vào ví cho toàn bộ chu kỳ đã thanh toán (idempotent, không chặn webhook)
-      await grantHoursForPeriodUtil(matchedStudentId, startPeriod, endPeriod);
-
-      // 🔔 Bắn thông báo tức thì về Zalo của Admin qua Zalo Bot
-      const formattedAmount = Number(transferAmount).toLocaleString("vi-VN");
-      const msgForAdmin = `💰 [HỌC PHÍ VỀ] Nhận thanh toán SePay thành công!
-• Học sinh: ${matchedStudent.name} (SĐT: ${matchedStudent.phone || "—"})
-• Số tiền: ${formattedAmount} đ
-• Kỳ đóng: ${startPeriod} ➔ ${endPeriod}
-• Ngân hàng: ${gateway} (Mã GD: ${referenceCode || code || txIdStr})
-• Trạng thái: Hệ thống đã tự động gạch nợ học phí & cấp giờ học vào ví.`;
-
-      notifyAdminViaZaloBot(msgForAdmin, "payment", matchedSchoolId || undefined).catch(() => {});
-
+    // Dry-Run (từ nút Thử nghiệm Webhook ở Settings): kiểm tra toàn luồng, KHÔNG ghi DB/Zalo
+    if (isDryRun) {
+      const modeLabel = targetSchool.reconciliationMode === "auto" ? "Tự động" : "Thủ công";
+      const matchDesc =
+        matchRes.kind === "matched"
+          ? `Khớp mẫu HS ${matchRes.student.name} (${matchRes.student.student_code || matchRes.matchedBy})`
+          : "Không cần khớp HS thật (giao dịch kiểm thử)";
       return NextResponse.json({
         success: true,
-        message: `Đã đối soát thành công cho học sinh ${matchedStudent.name} (${startPeriod} đến ${endPeriod})!`,
-        matched_student: {
-          id: matchedStudent.id,
-          name: matchedStudent.name,
-          phone: matchedStudent.phone,
-          period: `${startPeriod} - ${endPeriod}`,
-          amount: transferAmount,
+        dry_run: true,
+        tx_id: txIdStr,
+        message: `Kết nối Webhook & xác thực API Key hợp lệ cho cơ sở "${targetSchool.name}" (Chế độ: ${modeLabel}, Kỳ: ${parsedPeriod.period}). ${matchDesc}. Không tạo dữ liệu ảo vào sổ cái.`,
+        diagnostics: {
+          school_id: targetSchool.id,
+          school_name: targetSchool.name,
+          reconciliation_mode: targetSchool.reconciliationMode,
+          parsed_period: parsedPeriod.period,
+          explicit_period: parsedPeriod.explicit,
+          match_kind: matchRes.kind,
         },
       });
     }
 
-    // Trường hợp không tự động khớp được học sinh (lưu lại giao dịch để admin gán thủ công)
+    // 6. Tôn trọng chế độ đối soát Thủ công
+    if (targetSchool.reconciliationMode !== "auto") {
+      const suggested = matchRes.kind === "matched" ? matchRes.student : null;
+      return respondUnmatched({
+        base: baseTx,
+        studentId: suggested ? suggested.id : null,
+        studentName: suggested ? suggested.name : null,
+        matchedPeriod: parsedPeriod.period,
+        mode: "manual",
+        matchNote: suggested
+          ? `Chế độ Thủ công — gợi ý HS ${suggested.name} (${suggested.student_code || "—"}), chờ Admin xác nhận.`
+          : "Chế độ Thủ công — chờ Admin gán học sinh và xác nhận đối soát.",
+      });
+    }
+
+    // 7. Chưa khớp hoặc trùng anh chị em cùng SĐT -> lưu unmatched + báo Admin
+    if (matchRes.kind !== "matched") {
+      return respondUnmatched({
+        base: baseTx,
+        studentId: null,
+        studentName: null,
+        matchedPeriod: parsedPeriod.period,
+        matchNote: matchRes.reason,
+        zaloAlert: `⚠️ [SEPAY CHƯA KHỚP] Nhận ${transferAmount.toLocaleString("vi-VN")}đ qua ${gateway} nhưng chưa gạch nợ tự động:\n• Nội dung CK: ${cleanContent || "—"}\n• Lý do: ${matchRes.reason}\n👉 Vào Báo cáo tháng > Giao dịch SePay để gán thủ công.`,
+      });
+    }
+
+    const stRow = studentsRes.rows.find((r) => String(r.id) === matchRes.student.id)!;
+    const matchedStudentId = String(stRow.id);
+    const matchedStudentName = String(stRow.name);
+
+    // 8. Tính chu kỳ, kiểm tra đóng trùng kỳ & kiểm tra đủ học phí
+    const cycleMonths =
+      stRow.cycle_unit === "week"
+        ? Math.max(1, Math.round(Number(stRow.cycle_value || 4) / 4))
+        : stRow.cycle_value
+          ? Math.max(1, Number(stRow.cycle_value))
+          : 1;
+
+    const baseTuition = await resolveSchoolBaseTuition(targetSchool.id, targetSchool.baseTuition);
+    const pkgAmount = Number(stRow.package_amount || 0);
+    const breakdown = calculateStudentTuition({
+      packageAmount: stRow.tuition_package_id && pkgAmount > 0 ? pkgAmount : null,
+      packageName: stRow.package_name ? String(stRow.package_name) : null,
+      baseTuition,
+      levelSurcharge: Number(stRow.level_surcharge || 0),
+      levelSurchargeType: (stRow.level_surcharge_type as "fixed" | "percent") || "fixed",
+      levelName: stRow.level_name ? String(stRow.level_name) : null,
+      isDiscountEnabled: Number(stRow.is_discount_enabled || 0),
+      discountPercent: Number(stRow.discount_percent || 0),
+    });
+
+    const [curOverrideRes, existingPaidRes] = await Promise.all([
+      db.execute({
+        sql: "SELECT amount FROM student_monthly_tuitions WHERE student_id = ? AND month = ? LIMIT 1",
+        args: [matchedStudentId, parsedPeriod.period],
+      }),
+      db.execute({
+        sql: `SELECT id, start_period, end_period FROM student_payments
+              WHERE student_id = ? AND ? >= start_period AND ? <= end_period AND status = 'paid'
+              LIMIT 1`,
+        args: [matchedStudentId, parsedPeriod.period, parsedPeriod.period],
+      }),
+    ]);
+
+    if (existingPaidRes.rows.length > 0) {
+      const exPay = existingPaidRes.rows[0];
+      return respondUnmatched({
+        base: baseTx,
+        studentId: matchedStudentId,
+        studentName: matchedStudentName,
+        matchedPeriod: parsedPeriod.period,
+        reason: "already_paid",
+        matchNote: `Học sinh đã đóng kỳ ${parsedPeriod.period} (${String(exPay.start_period)}..${String(exPay.end_period)}) trước đó — cần Admin kiểm tra (tránh ghi đè biên lai cũ).`,
+        zaloAlert: `⚠️ [SEPAY TRÙNG KỲ] ${matchedStudentName} chuyển ${transferAmount.toLocaleString("vi-VN")}đ nhưng kỳ ${parsedPeriod.period} đã thu trước đó.\n👉 Vào Báo cáo tháng > Giao dịch SePay để đối soát kỳ khác hoặc bỏ qua.`,
+      });
+    }
+
+    const expectedPeriodAmount =
+      curOverrideRes.rows.length > 0
+        ? Number(curOverrideRes.rows[0].amount)
+        : breakdown.finalTuition;
+
+    const overdueMonths =
+      !parsedPeriod.explicit && cycleMonths === 1
+        ? await collectOverdueUnpaidMonths({
+            studentId: matchedStudentId,
+            targetPeriod: parsedPeriod.period,
+            startDate: stRow.start_date ? String(stRow.start_date) : "",
+            standardTuition: breakdown.finalTuition,
+            currentMonthExpected: expectedPeriodAmount,
+          })
+        : [];
+
+    const amountEval = evaluateSepayPaymentAmount({
+      transferAmount,
+      expectedPeriodAmount,
+      overdueMonths,
+      explicitPeriod: parsedPeriod.explicit,
+      targetPeriod: parsedPeriod.period,
+      cycleMonths,
+    });
+
+    if (amountEval.status === "underpaid") {
+      return respondUnmatched({
+        base: baseTx,
+        studentId: matchedStudentId,
+        studentName: matchedStudentName,
+        matchedPeriod: parsedPeriod.period,
+        reason: "underpaid",
+        matchNote: amountEval.reason,
+        zaloAlert: `⚠️ [SEPAY THIẾU TIỀN] ${matchedStudentName} chuyển ${transferAmount.toLocaleString("vi-VN")}đ cho kỳ ${parsedPeriod.period}, chưa đủ ${amountEval.expectedAmount.toLocaleString("vi-VN")}đ.\n👉 Vào Báo cáo tháng > Giao dịch SePay để xử lý thủ công.`,
+      });
+    }
+
+    const startPeriod = amountEval.startPeriod;
+    const endPeriod =
+      amountEval.status === "ok_multi_month"
+        ? amountEval.endPeriod
+        : computeEndMonth(startPeriod, cycleMonths);
+
+    const overlapRes = await db.execute({
+      sql: `SELECT start_period, end_period FROM student_payments
+            WHERE student_id = ? AND status = 'paid' AND start_period <= ? AND end_period >= ?
+            LIMIT 1`,
+      args: [matchedStudentId, endPeriod, startPeriod],
+    });
+    if (overlapRes.rows.length > 0) {
+      const ov = overlapRes.rows[0];
+      return respondUnmatched({
+        base: baseTx,
+        studentId: matchedStudentId,
+        studentName: matchedStudentName,
+        matchedPeriod: startPeriod,
+        reason: "period_overlap",
+        matchNote: `Chu kỳ ${startPeriod}..${endPeriod} chồng lấn với biên lai đã có (${String(ov.start_period)}..${String(ov.end_period)}) — cần Admin kiểm tra.`,
+      });
+    }
+
+    // 9. Ghi nhận thanh toán chính thức + cấp Ví Giờ Học + báo Zalo Admin
+    const packageName = stRow.package_name ? String(stRow.package_name) : "Gói chuẩn cơ sở";
+    const targetPackageId = stRow.tuition_package_id ? String(stRow.tuition_package_id) : null;
+    const safeIdSuffix = txIdStr.replace(/[^a-zA-Z0-9_-]/g, "") || String(Date.now());
+    const receiptRef = referenceCode || code || txIdStr;
+    const receiptNumber = receiptRef.toUpperCase().startsWith("SEPAY-")
+      ? receiptRef
+      : `SEPAY-${receiptRef}`;
+    const overpayText =
+      amountEval.overpayment > 0 ? ` (Dư ${amountEval.overpayment.toLocaleString("vi-VN")}đ)` : "";
+    const multiText =
+      amountEval.status === "ok_multi_month"
+        ? ` (Gạch nợ gộp ${amountEval.coveredMonths.length} tháng)`
+        : "";
+
+    await recordMatchedSepayPayment({
+      base: baseTx,
+      paymentId: `pay-sepay-${safeIdSuffix}`,
+      studentId: matchedStudentId,
+      studentName: matchedStudentName,
+      packageId: targetPackageId,
+      packageName,
+      paidDate: parsedPeriod.paidDate,
+      startPeriod,
+      endPeriod,
+      paymentNote: `Tự động đối soát SePay (${gateway} - Mã GD: ${receiptRef})${multiText}${overpayText}`,
+      receiptNumber,
+      matchNote: `Khớp tự động theo ${matchRes.matchedBy}${multiText}${overpayText}`,
+    });
+
+    const periodLabel = startPeriod === endPeriod ? startPeriod : `${startPeriod} ➔ ${endPeriod}`;
+    const msgForAdmin = `💰 [HỌC PHÍ VỀ] Nhận thanh toán SePay thành công!
+• Học sinh: ${matchedStudentName} (${stRow.student_code || "—"}${stRow.phone ? ` - SĐT: ${stRow.phone}` : ""})
+• Số tiền: ${transferAmount.toLocaleString("vi-VN")} đ${overpayText}
+• Kỳ đóng: ${periodLabel}
+• Ngân hàng: ${gateway} (Mã GD: ${receiptRef})
+• Biên lai: ${receiptNumber} (Đã tự động gạch nợ & cấp giờ vào ví).`;
+
+    notifyAdminViaZaloBot(msgForAdmin, "payment", targetSchool.id).catch(() => {});
+
     return NextResponse.json({
       success: true,
-      message: "Giao dịch SePay đã được ghi nhận nhưng chưa khớp tự động với học sinh nào.",
+      status: "matched",
       tx_id: txIdStr,
+      message: `Đã đối soát thành công cho học sinh ${matchedStudentName} (${periodLabel})!`,
+      matched_student: {
+        id: matchedStudentId,
+        name: matchedStudentName,
+        student_code: stRow.student_code || null,
+        phone: stRow.phone || null,
+        start_period: startPeriod,
+        end_period: endPeriod,
+        period: `${startPeriod} - ${endPeriod}`,
+        amount: transferAmount,
+        receipt_number: receiptNumber,
+      },
     });
   } catch (error: unknown) {
-    log.error("SePay Webhook Error:", { error: error });
+    log.error("SePay Webhook Error:", { error });
     return NextResponse.json(
       { success: false, message: (error as Error).message || "Internal Server Error" },
       { status: 500 }

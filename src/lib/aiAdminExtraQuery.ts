@@ -234,7 +234,7 @@ export async function getCenterOperationsQuery(
       .trim()
       .toLowerCase();
     const res = await db.execute({
-      sql: `SELECT id, gateway, transaction_date, transfer_amount, content, student_name, matched_period, status, created_at
+      sql: `SELECT id, gateway, transaction_date, transfer_amount, content, student_name, matched_period, status, match_note, created_at
             FROM sepay_transactions
             WHERE ${STRICT_SCHOOL_SCOPE}
             ORDER BY created_at DESC LIMIT 60`,
@@ -269,8 +269,9 @@ export async function getCenterOperationsQuery(
       const stLabel =
         r.status === "matched" ? "Đã khớp" : r.status === "ignored" ? "Bỏ qua" : "Chưa khớp";
       const dateStr = String(r.transaction_date || r.created_at || "").slice(0, 16);
+      const noteText = r.match_note ? ` — ${String(r.match_note)}` : "";
       lines.push(
-        `• ${dateStr} | +${formatVND(Number(r.transfer_amount || 0))} [${stLabel}]${r.student_name ? ` (${r.student_name})` : ""} — "${String(r.content || "").slice(0, 50)}"`
+        `• ${dateStr} | +${formatVND(Number(r.transfer_amount || 0))} [${stLabel}]${r.student_name ? ` (${r.student_name})` : ""} — "${String(r.content || "").slice(0, 50)}"${noteText}`
       );
     }
     return { success: true, message: lines.join("\n"), data: { count: rows.length } };
@@ -385,7 +386,7 @@ export async function getCenterOperationsQuery(
       `⚙️ CÀI ĐẶT CƠ SỞ: ${sc?.name || "Trung tâm"}`,
       `• SĐT: ${sc?.phone || "--"} | Địa chỉ: ${sc?.address || "--"}`,
       `• Học phí chuẩn: ${hasPerm(authCtx, "tuition.view") || hasPerm(authCtx, "settings.manage") ? formatVND(schoolCfg.base_tuition) : "••••••"} | Thời lượng mặc định: ${sMap.default_minutes_per_session || "90"} phút/buổi | Ngưỡng lớp đông: ${sMap.crowded_threshold_percent || "80"}%`,
-      `• Đối soát SePay: ${sMap.reconciliation_mode === "auto" ? "Tự động" : "Thủ công"} | Zalo Bot: ${schoolCfg.zalo_bot_name || "Chưa đặt tên"} (Token: ${maskSepayApiKey(schoolCfg.zalo_bot_token)}, Admin ID: ${schoolCfg.zalo_admin_chat_id || "Chưa có"})`,
+      `• Đối soát SePay: ${schoolCfg.reconciliation_mode === "auto" ? "Tự động" : "Thủ công"} | Zalo Bot: ${schoolCfg.zalo_bot_name || "Chưa đặt tên"} (Token: ${maskSepayApiKey(schoolCfg.zalo_bot_token)}, Admin ID: ${schoolCfg.zalo_admin_chat_id || "Chưa có"})`,
       `• Cảnh báo Zalo Admin: ${notifyFlags}`,
       `• Bảo mật IP /admin: ${Number(sc?.ip_restriction_enabled || 0) === 1 ? `Đang bật (${sc?.allowed_ips || "chưa có IP"})` : "Đang tắt"}`,
       `• Khung giờ mở cửa cơ sở (${slotsRes.rows.length}):\n${slotLines}`,

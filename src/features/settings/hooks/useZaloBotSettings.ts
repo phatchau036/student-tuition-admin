@@ -1,9 +1,8 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { isLocalhostUrl } from "@/lib/zaloBotPayload";
 import { createLogger } from "@/lib/logger";
-import type { RecentZaloChat } from "../components/tabs/ZaloBotTab";
 
 const log = createLogger("settings/useZaloBotSettings");
 
@@ -12,7 +11,6 @@ interface UseZaloBotSettingsParams {
   isZaloTabActive: boolean;
   schoolId?: string;
   zaloBotToken: string;
-  zaloBotName: string;
   zaloAdminChatId: string;
   getRequestHeaders: () => Record<string, string>;
   onBotNameAutoDetected: (name: string) => void;
@@ -30,7 +28,6 @@ export function useZaloBotSettings({
   isZaloTabActive,
   schoolId,
   zaloBotToken,
-  zaloBotName,
   zaloAdminChatId,
   getRequestHeaders,
   onBotNameAutoDetected,
@@ -44,12 +41,6 @@ export function useZaloBotSettings({
   const [isDeletingWebhook, setIsDeletingWebhook] = useState(false);
   const [webhookInfoUrl, setWebhookInfoUrl] = useState<string | null>(null);
   const [webhookConflictHint, setWebhookConflictHint] = useState(false);
-
-  const [isFetchingUpdates, setIsFetchingUpdates] = useState(false);
-  const [listenCountdown, setListenCountdown] = useState(0);
-  const fetchUpdatesAbortRef = useRef<AbortController | null>(null);
-  const [recentChatsList, setRecentChatsList] = useState<RecentZaloChat[]>([]);
-  const [showRecentChatsModal, setShowRecentChatsModal] = useState(false);
 
   const [isSendingAdminTest, setIsSendingAdminTest] = useState(false);
   const [pollerRunning, setPollerRunning] = useState(false);
@@ -68,12 +59,6 @@ export function useZaloBotSettings({
   })();
 
   const isLocalEnv = isLocalhostUrl(currentWebhookUrl);
-
-  useEffect(() => {
-    return () => {
-      fetchUpdatesAbortRef.current?.abort();
-    };
-  }, []);
 
   useEffect(() => {
     if (!isOpen || !isZaloTabActive) return;
@@ -162,7 +147,7 @@ export function useZaloBotSettings({
     }
     if (isLocalhostUrl(currentWebhookUrl)) {
       showToast(
-        "Bạn đang chạy trên Localhost nên không cần kích hoạt Webhook. Hãy nhắn 'Hi' cho Bot rồi bấm 'Lấy Chat ID tự động'!",
+        "Môi trường hiện tại không phải HTTPS công khai nên dùng chế độ Polling: hãy bấm 'Bật Trợ lý Zalo' để lắng nghe và tự gửi Chat ID!",
         "info"
       );
       return;
@@ -263,85 +248,14 @@ export function useZaloBotSettings({
     }
   }, [zaloBotToken, getRequestHeaders, showToast]);
 
-  const handleCancelFetchRecentChats = useCallback(() => {
-    fetchUpdatesAbortRef.current?.abort();
-  }, []);
-
-  const handleFetchRecentChats = useCallback(async () => {
-    const trimmedToken = zaloBotToken.trim();
-    if (!trimmedToken) {
-      showToast("Vui lòng nhập Zalo Bot Token trước!", "error");
-      return;
-    }
-    fetchUpdatesAbortRef.current?.abort();
-    const controller = new AbortController();
-    fetchUpdatesAbortRef.current = controller;
-
-    setIsFetchingUpdates(true);
-    setListenCountdown(25);
-    const countdownTimer = window.setInterval(() => {
-      setListenCountdown((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-
-    try {
-      const res = await fetch("/api/zalo-bot", {
-        method: "POST",
-        headers: getRequestHeaders(),
-        signal: controller.signal,
-        body: JSON.stringify({
-          action: "get_updates",
-          bot_token: trimmedToken,
-          wait_seconds: 25,
-        }),
-      });
-      const data = await res.json();
-
-      if (data.bot_info?.account_name) {
-        setZaloBotAccountName(String(data.bot_info.account_name));
-      }
-      if (data.bot_info?.display_name && !zaloBotName) {
-        onBotNameAutoDetected(String(data.bot_info.display_name));
-      }
-      if (data.webhook_conflict) {
-        setWebhookConflictHint(true);
-      } else if (data.success) {
-        setWebhookConflictHint(false);
-      }
-
-      if (data.success && Array.isArray(data.recent_chats)) {
-        setRecentChatsList(data.recent_chats);
-        if (data.recent_chats.length === 0) {
-          showToast(
-            data.message ||
-              "Hết thời gian chờ nhưng chưa thấy tin nhắn mới. Hãy bấm 'Lấy Chat ID tự động' TRƯỚC rồi nhắn 'Hi' cho Bot ngay lúc đang lắng nghe!",
-            "info"
-          );
-        } else {
-          setShowRecentChatsModal(true);
-        }
-      } else {
-        showToast(data.message || "Không thể lấy tin nhắn từ Bot", "error");
-      }
-    } catch (err: unknown) {
-      if (err instanceof Error && err.name === "AbortError") {
-        showToast("Đã dừng lắng nghe tin nhắn Bot.", "info");
-      } else {
-        showToast("Lỗi kết nối máy chủ Zalo Bot!", "error");
-      }
-    } finally {
-      window.clearInterval(countdownTimer);
-      setListenCountdown(0);
-      fetchUpdatesAbortRef.current = null;
-      setIsFetchingUpdates(false);
-    }
-  }, [zaloBotToken, zaloBotName, getRequestHeaders, onBotNameAutoDetected, showToast]);
-
   const handleTestAdminMessage = useCallback(async () => {
-    if (!zaloAdminChatId.trim()) {
+    const cleanChatId = zaloAdminChatId.trim();
+    const cleanToken = zaloBotToken.trim();
+    if (!cleanChatId) {
       showToast("Vui lòng nhập Zalo Chat ID của Admin trước khi thử!", "error");
       return;
     }
-    if (!zaloBotToken.trim()) {
+    if (!cleanToken) {
       showToast("Vui lòng nhập Zalo Bot Token trước!", "error");
       return;
     }
@@ -352,12 +266,13 @@ export function useZaloBotSettings({
         headers: getRequestHeaders(),
         body: JSON.stringify({
           action: "test_admin_message",
-          bot_token: zaloBotToken.trim(),
-          admin_chat_id: zaloAdminChatId.trim(),
+          bot_token: cleanToken,
+          admin_chat_id: cleanChatId,
         }),
       });
       const data = await res.json();
       if (data.success) {
+        onZaloPersisted({ zaloBotToken: cleanToken, zaloAdminChatId: cleanChatId });
         showToast(data.message, "success");
       } else {
         showToast(data.message || "Gửi thử thất bại!", "error");
@@ -367,18 +282,14 @@ export function useZaloBotSettings({
     } finally {
       setIsSendingAdminTest(false);
     }
-  }, [zaloAdminChatId, zaloBotToken, getRequestHeaders, showToast]);
+  }, [zaloAdminChatId, zaloBotToken, getRequestHeaders, onZaloPersisted, showToast]);
 
   const handleToggleZaloAssistantPoller = useCallback(async () => {
-    if (!pollerRunning) {
-      if (!zaloBotToken.trim()) {
-        showToast("Vui lòng nhập Zalo Bot Token trước!", "error");
-        return;
-      }
-      if (!zaloAdminChatId.trim()) {
-        showToast("Vui lòng lấy hoặc nhập Zalo Chat ID của Admin trước!", "error");
-        return;
-      }
+    const cleanToken = zaloBotToken.trim();
+    const cleanChatId = zaloAdminChatId.trim();
+    if (!pollerRunning && !cleanToken) {
+      showToast("Vui lòng nhập Zalo Bot Token trước!", "error");
+      return;
     }
     try {
       setIsTogglingPoller(true);
@@ -388,8 +299,8 @@ export function useZaloBotSettings({
         headers: getRequestHeaders(),
         body: JSON.stringify({
           action,
-          bot_token: zaloBotToken.trim(),
-          admin_chat_id: zaloAdminChatId.trim(),
+          bot_token: cleanToken,
+          ...(cleanChatId ? { admin_chat_id: cleanChatId } : {}),
         }),
       });
       const data = await res.json();
@@ -410,8 +321,8 @@ export function useZaloBotSettings({
         setWebhookConflictHint(false);
         if (action === "start_assistant_poller") {
           onZaloPersisted({
-            zaloBotToken: zaloBotToken.trim(),
-            zaloAdminChatId: zaloAdminChatId.trim(),
+            zaloBotToken: cleanToken,
+            ...(cleanChatId ? { zaloAdminChatId: cleanChatId } : {}),
           });
         }
       } else {
@@ -432,11 +343,6 @@ export function useZaloBotSettings({
     isDeletingWebhook,
     webhookInfoUrl,
     webhookConflictHint,
-    isFetchingUpdates,
-    listenCountdown,
-    recentChatsList,
-    showRecentChatsModal,
-    setShowRecentChatsModal,
     isSendingAdminTest,
     pollerRunning,
     pollerHandledCount,
@@ -450,8 +356,6 @@ export function useZaloBotSettings({
     handleAutoSetWebhook,
     handleCheckWebhookInfo,
     handleDeleteWebhook,
-    handleFetchRecentChats,
-    handleCancelFetchRecentChats,
     handleTestAdminMessage,
     handleToggleZaloAssistantPoller,
   };

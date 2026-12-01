@@ -203,6 +203,7 @@ export async function ensureDomainSchema(db: Client): Promise<void> {
         student_name TEXT,
         matched_period TEXT,
         status TEXT NOT NULL DEFAULT 'unmatched', -- 'matched' | 'unmatched' | 'ignored'
+        match_note TEXT DEFAULT '',
         raw_payload TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       );

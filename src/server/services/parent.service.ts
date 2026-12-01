@@ -14,6 +14,7 @@ import { getParentFromRequest, resolveSchoolIdByHost } from "@/lib/authHelper";
 import { createParentToken } from "@/lib/sessionToken";
 import { createLogger } from "@/lib/logger";
 import { getSchoolSettings } from "@/server/settings/schoolSettings";
+import { getVietnamNowParts } from "@/lib/sepayWebhookParser";
 
 const log = createLogger("api/parent");
 
@@ -127,15 +128,13 @@ export async function handleParentPost(req: Request) {
         );
       }
 
-      // Cấu hình theo cơ sở (nguồn sự thật: bảng `schools`) + vài khóa toàn hệ thống.
+      // Cấu hình theo cơ sở (nguồn sự thật: bảng `schools`) + định dạng tháng toàn hệ thống.
       const globalRes = await db.execute(
-        "SELECT key, value FROM settings WHERE key IN ('month_format', 'reconciliation_mode')"
+        "SELECT key, value FROM settings WHERE key = 'month_format'"
       );
       let monthFormat = "vietnamese";
-      let reconciliationMode = "manual";
       for (const row of globalRes.rows) {
         if (row.key === "month_format") monthFormat = String(row.value) || "vietnamese";
-        if (row.key === "reconciliation_mode") reconciliationMode = String(row.value || "manual");
       }
 
       // Cơ sở của học sinh đầu tiên trong kết quả (mọi học sinh cùng 1 cơ sở khi truy cập bằng domain).
@@ -148,15 +147,15 @@ export async function handleParentPost(req: Request) {
       const sepayBankName = schoolCfg.sepay_bank_name;
       const sepayAccountNumber = schoolCfg.sepay_account_number;
       const sepayPrefix = schoolCfg.sepay_prefix;
+      const reconciliationMode = schoolCfg.reconciliation_mode;
       const zaloBotName = schoolCfg.zalo_bot_name;
       const isBotConfigured = Boolean(schoolCfg.zalo_bot_token);
 
       // Trung tâm chỉ bật hiển thị QR chuyển khoản khi có đầy đủ cấu hình SePay tự đối soát
       const isSepayConfigured = Boolean(sepayBankName && sepayAccountNumber);
 
-      // Current month
-      const now = new Date();
-      const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+      // Tháng hiện tại theo giờ Việt Nam
+      const currentMonth = getVietnamNowParts().currentMonth;
 
       // ⭐ VÍ GIỜ HỌC: Sổ cái ví giờ của các học sinh đăng nhập lần này
       const allStudentIds = studentsRes.rows.map((r) => String(r.id));

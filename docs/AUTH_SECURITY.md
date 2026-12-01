@@ -45,7 +45,7 @@
 4. **Thực thi RBAC Phía Server (Zero Trust UI):**
    - Toàn bộ endpoint tài chính (`/api/students`, `/api/payments`, `/api/tuition-override`, `/api/reconciliation/summary`, `/api/admin/tuition-reminders`, `/api/ai/chat`, `/api/packages`, `/api/settings`) đều kiểm tra quyền ở server (`hasPerm`) và tự ẩn/zero dữ liệu nhạy cảm nếu thiếu quyền `tuition.view`, `revenue.reports` hoặc `settings.manage`.
 5. **SePay Webhook Fail-Closed:**
-   - Yêu cầu đối soát API Key (`sepay_api_key`) cấu hình cho cơ sở trước khi cho phép gạch nợ.
+   - Từ chối hoàn toàn bằng HTTP `401` nếu chưa cơ sở nào cài `sepay_api_key` (không bao giờ fail-open); so khớp `timingSafeEqual` trên digest SHA-256 của `Authorization: Apikey ...` và đối chiếu `accountNumber`/`subAccount` + `schools.reconciliation_mode` để cô lập tuyệt đối theo cơ sở.
 6. **Phòng chống SQLi, XSS & Lộ log:**
    - 100% truy vấn DB dùng parameterized `args: [...]`, tuyệt đối không nối chuỗi SQL.
    - Không dùng `dangerouslySetInnerHTML` với input người dùng; [logger.ts](../src/lib/logger.ts) tự redact các trường `password`, `token`, `secret`, `api_key`, `authorization`, `cookie`.
@@ -63,3 +63,4 @@
 | 2026-11-20 | Triển khai Localhost Guard (`src/proxy.ts`), auth guard 14 route công khai, `resolveSchoolScopeForAdmin`, ký HMAC token | Đạt |
 | 2026-11-28 | Băm mật khẩu `scrypt`, đồng bộ HMAC Bearer trên Parent/Teacher/System portals, tách `src/lib/localhostGuard.ts` & thêm bộ unit test `tests/unit/security.test.js` (23/23 PASS) | Đạt |
 | 2026-11-30 | Mở rộng parity RBAC lên 25 AI tools (`AI_TOOL_PERMISSION_MAP`), xác nhận 2 bước `aiConfirmGuard.ts`, bảo vệ tách bạch SĐT vs Zalo Chat ID & che API Key SePay | Đạt |
+| 2026-12-01 | Siết SePay Webhook Fail-Closed tuyệt đối (`401` khi thiếu key), đối chiếu STK theo cơ sở, idempotent `sepay_transactions`, cô lập `reconciliation_mode` theo trường & bổ sung `sepay-webhook.test.js` | Đạt |

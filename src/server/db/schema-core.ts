@@ -30,6 +30,7 @@ export async function ensureCoreSchema(db: Client): Promise<void> {
         sepay_account_number TEXT DEFAULT '',
         sepay_api_key TEXT DEFAULT '',
         sepay_prefix TEXT DEFAULT 'HP',
+        reconciliation_mode TEXT DEFAULT 'manual',
         base_tuition INTEGER DEFAULT 1000000,
         schedule_presets TEXT DEFAULT '',
         ip_restriction_enabled INTEGER DEFAULT 0,
@@ -53,13 +54,17 @@ export async function ensureCoreSchema(db: Client): Promise<void> {
   await safeMigration(db, "ALTER TABLE schools ADD COLUMN sepay_account_number TEXT DEFAULT ''");
   await safeMigration(db, "ALTER TABLE schools ADD COLUMN sepay_api_key TEXT DEFAULT ''");
   await safeMigration(db, "ALTER TABLE schools ADD COLUMN sepay_prefix TEXT DEFAULT 'HP'");
+  await safeMigration(
+    db,
+    "ALTER TABLE schools ADD COLUMN reconciliation_mode TEXT DEFAULT 'manual'"
+  );
   await safeMigration(db, "ALTER TABLE schools ADD COLUMN base_tuition INTEGER DEFAULT 1000000");
   await safeMigration(db, "ALTER TABLE schools ADD COLUMN schedule_presets TEXT DEFAULT ''");
 
   // Migrate dữ liệu cài đặt cũ từ bảng settings sang cơ sở mặc định (school-default) nếu cột còn rỗng
   try {
     const defaultSettingsRes = await db.execute(
-      "SELECT key, value FROM settings WHERE key IN ('sepay_bank_name', 'sepay_account_number', 'sepay_api_key', 'sepay_prefix', 'base_tuition', 'schedule_presets', 'zalo_bot_token', 'zalo_bot_name', 'zalo_admin_chat_id')"
+      "SELECT key, value FROM settings WHERE key IN ('sepay_bank_name', 'sepay_account_number', 'sepay_api_key', 'sepay_prefix', 'reconciliation_mode', 'base_tuition', 'schedule_presets', 'zalo_bot_token', 'zalo_bot_name', 'zalo_admin_chat_id')"
     );
     const dMap: Record<string, string> = {};
     for (const r of defaultSettingsRes.rows) {
@@ -73,6 +78,7 @@ export async function ensureCoreSchema(db: Client): Promise<void> {
                     sepay_account_number = CASE WHEN sepay_account_number = '' OR sepay_account_number IS NULL THEN ? ELSE sepay_account_number END,
                     sepay_api_key = CASE WHEN sepay_api_key = '' OR sepay_api_key IS NULL THEN ? ELSE sepay_api_key END,
                     sepay_prefix = CASE WHEN sepay_prefix = '' OR sepay_prefix IS NULL THEN ? ELSE sepay_prefix END,
+                    reconciliation_mode = CASE WHEN reconciliation_mode IS NULL OR reconciliation_mode = '' OR reconciliation_mode = 'manual' THEN COALESCE(NULLIF(?, ''), 'manual') ELSE reconciliation_mode END,
                     base_tuition = CASE WHEN base_tuition IS NULL OR base_tuition = 0 THEN ? ELSE base_tuition END,
                     schedule_presets = CASE WHEN schedule_presets = '' OR schedule_presets IS NULL THEN ? ELSE schedule_presets END,
                     zalo_bot_token = CASE WHEN zalo_bot_token = '' OR zalo_bot_token IS NULL THEN ? ELSE zalo_bot_token END,
@@ -84,6 +90,7 @@ export async function ensureCoreSchema(db: Client): Promise<void> {
           dMap["sepay_account_number"] || "",
           dMap["sepay_api_key"] || "",
           dMap["sepay_prefix"] || "HP",
+          dMap["reconciliation_mode"] === "auto" ? "auto" : "manual",
           Number(dMap["base_tuition"]) || 1000000,
           dMap["schedule_presets"] || "",
           dMap["zalo_bot_token"] || "",

@@ -17,7 +17,7 @@ import { useSettingsState } from "../hooks/useSettingsState";
 import { TrainingScheduleTab } from "./tabs/TrainingScheduleTab";
 import { TuitionSettingsTab } from "./tabs/TuitionSettingsTab";
 import { ReconciliationTab } from "./tabs/ReconciliationTab";
-import { ZaloBotTab, ZaloRecentChatsModal } from "./tabs/ZaloBotTab";
+import { ZaloBotTab } from "./tabs/ZaloBotTab";
 
 export type { SettingsModalProps };
 
@@ -240,6 +240,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
               sepayBankName={s.sepayBankName}
               onSepayBankNameChange={s.setSepayBankName}
               isSimulatingSepay={s.isSimulatingSepay}
+              hasUnsavedChanges={s.hasUnsavedChanges}
               onSimulateSepay={s.handleSimulateSepay}
               onCopyWebhookUrl={s.zaloBot.handleCopyWebhookUrl}
             />
@@ -265,8 +266,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
               isSettingWebhook={s.zaloBot.isSettingWebhook}
               isCheckingWebhook={s.zaloBot.isCheckingWebhook}
               isDeletingWebhook={s.zaloBot.isDeletingWebhook}
-              isFetchingUpdates={s.zaloBot.isFetchingUpdates}
-              listenCountdown={s.zaloBot.listenCountdown}
               isSendingAdminTest={s.zaloBot.isSendingAdminTest}
               webhookUrl={s.zaloBot.currentWebhookUrl}
               isLocalEnv={s.zaloBot.isLocalEnv}
@@ -276,8 +275,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
               onAutoSetWebhook={s.zaloBot.handleAutoSetWebhook}
               onCheckWebhookInfo={s.zaloBot.handleCheckWebhookInfo}
               onDeleteWebhook={s.zaloBot.handleDeleteWebhook}
-              onFetchRecentChats={s.zaloBot.handleFetchRecentChats}
-              onCancelFetchRecentChats={s.zaloBot.handleCancelFetchRecentChats}
               onTestAdminMessage={s.zaloBot.handleTestAdminMessage}
               pollerRunning={s.zaloBot.pollerRunning}
               pollerHandledCount={s.zaloBot.pollerHandledCount}
@@ -333,17 +330,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
           </div>
         )}
       </div>
-
-      <ZaloRecentChatsModal
-        isOpen={s.zaloBot.showRecentChatsModal}
-        recentChatsList={s.zaloBot.recentChatsList}
-        onClose={() => s.zaloBot.setShowRecentChatsModal(false)}
-        onSelectChat={(chatId, fromName) => {
-          s.setZaloAdminChatId(chatId);
-          s.zaloBot.setShowRecentChatsModal(false);
-          s.showToast(`Đã chọn Chat ID của ${fromName}!`, "success");
-        }}
-      />
     </div>
   );
 };

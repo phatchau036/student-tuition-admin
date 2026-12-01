@@ -18,6 +18,7 @@ import { sendZaloBotTextMessage } from "@/lib/zaloBot";
 import {
   formatReplyForZalo,
   ParsedZaloInboundMessage,
+  shouldSendZaloChatIdWelcome,
   splitZaloMessageChunks,
 } from "@/lib/zaloBotPayload";
 import {
@@ -140,30 +141,46 @@ export async function processZaloInboundMessage(params: ProcessZaloInboundParams
   const userText = inbound.text.trim();
   const senderName = inbound.fromName.trim() || "Người dùng";
 
-  const sig = `${schoolId}|${chatId}|${userText}|${inbound.date}`;
+  const sig = `${schoolId}|${chatId}|${userText}|${inbound.eventName || ""}|${inbound.date}`;
   if (isRecentlyProcessed(sig)) {
     return { handled: "duplicate_skipped" };
+  }
+
+  // Kiểm tra đây có phải lần tương tác đầu tiên của Chat ID này với cơ sở hay không
+  let isFirstInteraction = false;
+  try {
+    const prevRes = await db.execute({
+      sql: "SELECT 1 FROM zalo_inbound_messages WHERE school_id = ? AND chat_id = ? LIMIT 1",
+      args: [schoolId, chatId],
+    });
+    isFirstInteraction = prevRes.rows.length === 0;
+  } catch {
+    isFirstInteraction = false;
   }
 
   if (!alreadyStored) {
     try {
       const msgId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const storedText = userText
+        ? userText.slice(0, 500)
+        : inbound.eventName && !inbound.eventName.toLowerCase().includes("unfollow")
+          ? "[Quan tâm Bot]"
+          : "";
       await db.execute({
         sql: `INSERT INTO zalo_inbound_messages (id, school_id, chat_id, from_name, message_text)
               VALUES (?, ?, ?, ?, ?)`,
-        args: [msgId, schoolId, chatId, senderName, userText.slice(0, 500)],
+        args: [msgId, schoolId, chatId, senderName, storedText],
       });
     } catch (err) {
       log.debug("Bỏ qua lỗi lưu zalo_inbound_messages", { error: err });
     }
   }
 
-  if (!userText) {
-    return { handled: "stored_non_text_chat_id" };
-  }
-
   const isAdmin = Boolean(adminChatId && chatId === adminChatId.trim());
   if (isAdmin) {
+    if (!userText) {
+      return { handled: "stored_non_text_chat_id" };
+    }
     const historyKey = `${schoolId}:${chatId}`;
     const sessionKey = `zalo:${schoolId}:${chatId}`;
 
@@ -269,23 +286,26 @@ export async function processZaloInboundMessage(params: ProcessZaloInboundParams
     return { handled: "admin_assistant", mode: "keyword_fallback" };
   }
 
-  // Khách / Phụ huynh / Giáo viên nhắn tin chào Bot
-  const lowerText = userText.toLowerCase();
+  // Khách / Phụ huynh / Giáo viên hoặc Admin chưa gắn Chat ID
   if (
-    lowerText.includes("hi") ||
-    lowerText.includes("hello") ||
-    lowerText.includes("chào") ||
-    lowerText === "id" ||
-    lowerText === "chatid" ||
-    userText.startsWith("/")
+    shouldSendZaloChatIdWelcome({
+      userText,
+      eventName: inbound.eventName,
+      isFirstInteraction,
+    })
   ) {
     const welcomeMsg = `Xin chào ${senderName}!
-Em là ${botName || schoolName} - Trợ lý tự động của trung tâm.
-Chat ID của bạn là: ${chatId}
-(Bạn có thể gửi mã Chat ID này cho trung tâm để nhận thông báo học phí và lịch học tự động qua Zalo).`;
+Em là ${botName || schoolName} - Trợ lý tự động của ${schoolName}.
+
+Mã Zalo Chat ID của bạn là:
+${chatId}
+
+• Nếu bạn là Quản lý/Admin: copy mã trên dán vào Cài đặt > Zalo Bot & Thông báo > Zalo Chat ID của Quản lý.
+• Nếu bạn là Phụ huynh/Giáo viên: gửi mã này cho trung tâm (hoặc nhập trên Cổng Phụ Huynh) để nhận thông báo tự động.`;
 
     await sendZaloReplyChunks(botToken, chatId, welcomeMsg);
+    return { handled: "guest_welcome" };
   }
 
-  return { handled: "guest_welcome" };
+  return { handled: userText ? "guest_ignored" : "stored_non_text_chat_id" };
 }

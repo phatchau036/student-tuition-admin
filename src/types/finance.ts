@@ -19,6 +19,7 @@ export interface StudentPayment {
 
 export interface SePayTransaction {
   id: string; // ID giao dịch SePay
+  school_id?: string;
   gateway?: string; // Vietcombank, MB, ACB...
   transaction_date?: string; // YYYY-MM-DD HH:mm:ss
   account_number?: string;
@@ -32,6 +33,7 @@ export interface SePayTransaction {
   student_name?: string;
   matched_period?: string; // Tháng được đối soát YYYY-MM
   status: "matched" | "unmatched" | "ignored";
+  match_note?: string;
   created_at?: string;
 }
 

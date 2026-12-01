@@ -253,6 +253,25 @@ export function stopZaloBotPoller(schoolId: string): PollerPublicStatus {
   };
 }
 
+/** Đồng bộ tức thì Admin Chat ID / Token / Bot Name mới vào Poller đang chạy mà không cần khởi động lại. */
+export function syncRunningPollerConfig(
+  schoolId: string,
+  patch: { adminChatId?: string; botToken?: string; botName?: string }
+): void {
+  const targetId = schoolId || "school-default";
+  const state = getPollersMap().get(targetId);
+  if (!state || state.stopped) return;
+  if (patch.adminChatId !== undefined) {
+    state.adminChatId = patch.adminChatId.trim();
+  }
+  if (patch.botToken !== undefined && patch.botToken.trim()) {
+    state.botToken = patch.botToken.trim();
+  }
+  if (patch.botName !== undefined && patch.botName.trim()) {
+    state.botName = patch.botName.trim();
+  }
+}
+
 export async function startZaloBotPoller(schoolId: string): Promise<{
   success: boolean;
   webhook_conflict?: boolean;
@@ -265,14 +284,7 @@ export async function startZaloBotPoller(schoolId: string): Promise<{
   if (!cfg.botToken) {
     return {
       success: false,
-      message: "Chưa có Zalo Bot Token! Vui lòng nhập Token và bấm Test Bot trước.",
-      status: getZaloBotPollerStatus(targetId),
-    };
-  }
-  if (!cfg.adminChatId) {
-    return {
-      success: false,
-      message: "Chưa có Zalo Chat ID của Admin! Vui lòng lấy Chat ID của bạn trước.",
+      message: "Chưa có Zalo Bot Token! Vui lòng nhập Token và bấm Kiểm tra & Kết nối trước.",
       status: getZaloBotPollerStatus(targetId),
     };
   }
@@ -321,20 +333,23 @@ export async function startZaloBotPoller(schoolId: string): Promise<{
   getPollersMap().set(targetId, state);
   void runPollerLoop(state);
 
-  // Đợi vòng getUpdates đầu tiên khởi chạy ổn định rồi mới gửi lời chào xác nhận kích hoạt
-  setTimeout(() => {
-    if (state.stopped) return;
-    void sendZaloBotTextMessage(
-      cfg.botToken,
-      cfg.adminChatId,
-      `🤖 Trợ lý Admin (${cfg.schoolName}) đã bật chế độ lắng nghe trực tiếp trên Local!\nGửi /menu để xem danh sách lệnh tra cứu & điều khiển ngay trên Zalo.`
-    ).catch(() => {});
-  }, 250);
+  // Chỉ bắn tin chào kích hoạt khi Admin đã cấu hình sẵn Chat ID; nếu chưa có, Bot sẽ tự trả Chat ID khi Admin bấm Quan tâm / nhắn 'Hi'.
+  if (cfg.adminChatId) {
+    setTimeout(() => {
+      if (state.stopped) return;
+      void sendZaloBotTextMessage(
+        cfg.botToken,
+        cfg.adminChatId,
+        `🤖 Trợ lý Admin (${cfg.schoolName}) đã bật chế độ lắng nghe trực tiếp trên Local!\nGửi /menu để xem danh sách lệnh tra cứu & điều khiển ngay trên Zalo.`
+      ).catch(() => {});
+    }, 250);
+  }
 
   return {
     success: true,
-    message:
-      "Đã bật Trợ lý Admin qua Zalo (Local)! Bạn có thể mở Zalo nhắn /menu hoặc hỏi doanh thu/công nợ ngay.",
+    message: cfg.adminChatId
+      ? "Đã bật Trợ lý Admin qua Zalo (Local)! Bạn có thể mở Zalo nhắn /menu hoặc hỏi doanh thu/công nợ ngay."
+      : "Đã bật Bot lắng nghe 24/7! Hãy mở Zalo bấm Quan tâm hoặc nhắn 'Hi' cho Bot — Bot sẽ tự gửi mã Chat ID về để bạn copy dán vào ô Admin Chat ID.",
     status: getZaloBotPollerStatus(targetId),
   };
 }

@@ -240,6 +240,8 @@ export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
             initialMonth={selectedMonth}
             monthFormat={schoolSettings.monthFormat}
             schoolId={currentSchool?.id}
+            canAuditTuition={hasPerm("tuition.audit")}
+            onPaymentUpdated={onRefreshStudentsSilent}
           />
         )}
 

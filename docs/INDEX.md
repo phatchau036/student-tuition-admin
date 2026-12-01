@@ -18,7 +18,7 @@
 | 7 | [DOMAIN_PLAYBOOK.md](./DOMAIN_PLAYBOOK.md) | `test-writer`, `bug-investigator` | Nghiệp vụ cốt lõi: học phí, pro-rate, Ví Giờ Học, trạng thái HS, SePay, Zalo, AI/Excel |
 | 8 | [FRONTEND_GUIDE.md](./FRONTEND_GUIDE.md) | `ui-builder`, `mobile-specialist`, `svg-designer` | Tailwind v4 tokens, Light/Dark mode, Modal `key`-remount, inline confirm, Mobile-first |
 | 9 | [CODE_STANDARDS.md](./CODE_STANDARDS.md) | `code-reviewer` | Zero-Residue Rule, `logger.ts`, Thin API Wrapper, **File-Size Ratchet**, Scaling Playbook, Git |
-| 10 | [TESTING_AND_HARNESS.md](./TESTING_AND_HARNESS.md) | `test-writer`, `qa-walkthrough` | **6 lớp Harness & 13 bất biến tự động**, `npm run verify`, 70 unit tests (`10 file`, `node:test`) & 5 bộ QA |
+| 10 | [TESTING_AND_HARNESS.md](./TESTING_AND_HARNESS.md) | `test-writer`, `qa-walkthrough` | **6 lớp Harness & 13 bất biến tự động**, `npm run verify`, 82 unit tests (`11 file`, `node:test`) & 5 bộ QA |
 | 11 | [OPERATIONS.md](./OPERATIONS.md) | `security-auditor`, `qa-walkthrough`, `perf-optimizer` | Biến môi trường, triển khai LAN/VPS/NGINX, Zalo Local vs Webhook, backup, auto-upgrade, KI log |
 | 12 | [DECISIONS.md](./DECISIONS.md) | `scope-planner`, `code-reviewer` | **19 Architecture Decision Records** (`ADR-001` → `ADR-019`) đã chốt |
 | 13 | [CHANGELOG.md](./CHANGELOG.md) | `completeness-auditor`, Main Agent | Lịch sử phát hành phiên bản (`v2.3.0` → `v2.15.0`) |
@@ -75,3 +75,5 @@
 | 2026-11-30 | Sửa lỗi ô nhập liệu mất chữ khi focus trong Dark Mode (`StudentFormModal.tsx`, `MonthlyTuitionModal.tsx`) và thêm `color-scheme` trong `globals.css` | Main Agent | Hoàn thành |
 | 2026-11-30 | Tái thiết kế toàn diện không gian Quản lý Lớp học cho quy mô 100–200+ lớp (`ClassFilterBar`, `ClassListViews`, `ClassDetailDrawer`, `ClassFormDrawer`, `classMetrics.ts`, `ClassManagementModal` còn 468 dòng & rút khỏi `LEGACY_LINE_CEILINGS`) | Main Agent | Hoàn thành |
 | 2026-11-30 | Sửa Sơ đồ Lịch học 7 ngày (`WeekGridView.tsx`, `ClassroomScheduleMatrix.tsx`): sửa `Chờ GV` nhận diện đúng GV từ ca lớp, tách màu `giờ lẻ` / `↳ ca trước` / `Chờ GV`, dời `● HH:MM` sang cột `GIỜ` & thêm thanh chú thích | Main Agent | Hoàn thành |
+| 2026-12-01 | Kiểm toán & sửa toàn diện SePay / VietQR (`sepayWebhookParser.ts`, Fail-Closed `401` + đối chiếu STK, idempotent retry, parser kỳ theo giờ VN chống bắt nhầm mã FT, kiểm tra thiếu tiền/trùng kỳ/anh chị em, đối soát thủ công `POST /api/reconciliation/summary` + `SepayTransactionsPanel`, tạo key + Dry-Run trong Settings, `sepay-webhook.test.js`) | Main Agent | Hoàn thành |
+| 2026-12-01 | Tối giản luồng `Admin Chat ID` Zalo Bot (Hướng 1): tự động gửi Chat ID khi Quan tâm (`follow`) / `/start` / nhắn lần đầu, mở khóa Bật Trợ lý Zalo chỉ cần Bot Token kèm đồng bộ live (`syncRunningPollerConfig`), bỏ nút "Lấy Chat ID tự động" ở Settings & bổ sung unit tests | Main Agent | Hoàn thành |

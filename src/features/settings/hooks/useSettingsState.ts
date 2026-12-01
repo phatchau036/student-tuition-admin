@@ -22,6 +22,7 @@ import {
 import { useZaloBotSettings } from "./useZaloBotSettings";
 import { useCatalogResources } from "./useCatalogResources";
 import { useScheduleAndPricingLists } from "./useScheduleAndPricingLists";
+import { buildSepayTransferContent, getVietnamNowParts } from "@/lib/sepayWebhookParser";
 
 /** Hook điều phối state tập trung, dirty-tracking và lưu cấu hình cơ sở. */
 export function useSettingsState(props: SettingsModalProps) {
@@ -197,7 +198,6 @@ export function useSettingsState(props: SettingsModalProps) {
     isZaloTabActive: activeTab === "zalo",
     schoolId,
     zaloBotToken,
-    zaloBotName,
     zaloAdminChatId,
     getRequestHeaders,
     onBotNameAutoDetected: setZaloBotName,
@@ -285,29 +285,52 @@ export function useSettingsState(props: SettingsModalProps) {
   }, [lastSavedConfig, showToast]);
 
   const handleSimulateSepay = async () => {
+    const cleanKey = sepayApiKey.trim();
+    if (!cleanKey) {
+      showToast(
+        "Vui lòng nhập hoặc bấm Tạo key SePay API Key, sau đó bấm Lưu thay đổi trước khi kiểm thử!",
+        "error"
+      );
+      return;
+    }
+    if (hasUnsavedChanges) {
+      showToast(
+        'Bạn có thay đổi chưa lưu — hãy bấm "Lưu thay đổi" để kiểm thử đúng cấu hình mới nhất.',
+        "info"
+      );
+      return;
+    }
     try {
       setIsSimulatingSepay(true);
+      const vnNow = getVietnamNowParts();
+      const testContent = buildSepayTransferContent({
+        prefix: sepayPrefix.trim().toUpperCase() || "HP",
+        studentCodeOrPhone: "HS00",
+        month: vnNow.currentMonth,
+        includeMonth: true,
+      });
       const res = await fetch("/api/sepay/webhook", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: sepayApiKey ? `Apikey ${sepayApiKey}` : "",
+          Authorization: `Apikey ${cleanKey}`,
+          "x-sepay-dry-run": "1",
         },
         body: JSON.stringify({
           id: Math.floor(100000 + Math.random() * 900000),
-          gateway: sepayBankName || "Vietcombank",
-          transactionDate: new Date().toISOString().slice(0, 19).replace("T", " "),
-          accountNumber: sepayAccountNumber || "1017588888",
+          gateway: sepayBankName.trim() || "Vietcombank",
+          transactionDate: `${vnNow.todayIso} 12:00:00`,
+          accountNumber: sepayAccountNumber.replace(/[\s.-]+/g, "").trim() || "TEST_ACC",
           code: "TESTSEPAY",
-          content: `SEVN ${sepayPrefix.trim().toUpperCase() || "HP"} HS ${new Date().toISOString().slice(5, 7)} test chuyen hoc phi`,
+          content: `${testContent} KIEM THU WEBHOOK SEPAY`,
           transferType: "in",
           transferAmount: 1000000,
-          referenceCode: `REF${Date.now().toString().slice(-6)}`,
+          referenceCode: `TESTDRYRUN${Date.now().toString().slice(-6)}`,
         }),
       });
       const data = await res.json();
-      if (data.success) {
-        showToast(`Kiểm thử Webhook SePay thành công: ${data.message}`, "success");
+      if (res.ok && data.success) {
+        showToast(data.message || "Kiểm thử Webhook SePay thành công!", "success");
       } else {
         showToast(data.message || "Kiểm thử Webhook thất bại", "error");
       }

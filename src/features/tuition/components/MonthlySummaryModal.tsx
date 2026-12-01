@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { MonthPicker } from "@/components/ui/MonthPicker";
 import { createLogger } from "@/lib/logger";
+import { SepayTransactionsPanel, type SummaryStudentOption } from "./SepayTransactionsPanel";
 
 const log = createLogger("ui/MonthlySummaryModal");
 
@@ -24,6 +25,8 @@ interface MonthlySummaryModalProps {
   initialMonth: string;
   monthFormat?: MonthFormat;
   schoolId?: string;
+  canAuditTuition?: boolean;
+  onPaymentUpdated?: () => void;
 }
 
 interface SummaryData {
@@ -40,7 +43,9 @@ interface SummaryData {
     total_unpaid_revenue: number;
     sepay_matched_count: number;
     sepay_matched_revenue: number;
+    sepay_unmatched_count?: number;
   };
+  students?: SummaryStudentOption[];
   sepay_transactions: SePayTransaction[];
 }
 
@@ -51,6 +56,8 @@ export const MonthlySummaryModal: React.FC<MonthlySummaryModalProps> = ({
   initialMonth,
   monthFormat = "vietnamese",
   schoolId,
+  canAuditTuition = false,
+  onPaymentUpdated,
 }) => {
   const [selectedMonth, setSelectedMonth] = useState<string>(initialMonth);
   const [data, setData] = useState<SummaryData | null>(null);
@@ -180,7 +187,12 @@ export const MonthlySummaryModal: React.FC<MonthlySummaryModalProps> = ({
               }`}
             >
               <QrCode className="w-4 h-4" />
-              <span>Giao Dịch SePay Tự Động ({data?.sepay_transactions.length || 0})</span>
+              <span>Giao Dịch SePay ({data?.sepay_transactions.length || 0})</span>
+              {(s?.sepay_unmatched_count || 0) > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-500 text-white">
+                  {s?.sepay_unmatched_count} chờ khớp
+                </span>
+              )}
             </button>
           </div>
 
@@ -349,84 +361,16 @@ export const MonthlySummaryModal: React.FC<MonthlySummaryModalProps> = ({
               </div>
             </div>
           ) : (
-            /* TAB 2: Lịch sử giao dịch SePay */
-            <div className="space-y-4">
-              <div className="p-3.5 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/40 text-xs text-indigo-900 dark:text-indigo-300 flex items-center justify-between">
-                <span>
-                  Các giao dịch chuyển khoản tự động được gửi qua Webhook từ cổng SePay và đối soát
-                  vào hệ thống:
-                </span>
-                <button
-                  onClick={() => loadSummary(selectedMonth)}
-                  className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-bold flex items-center gap-1 hover:bg-indigo-700 transition"
-                >
-                  <RefreshCw className="w-3 h-3" /> Làm mới
-                </button>
-              </div>
-
-              <div className="border border-slate-200/80 dark:border-slate-800 rounded-2xl overflow-hidden">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 font-black uppercase text-slate-400">
-                      <th className="py-2.5 px-3">Thời gian</th>
-                      <th className="py-2.5 px-3">Ngân hàng & Số tiền</th>
-                      <th className="py-2.5 px-3">Nội dung chuyển</th>
-                      <th className="py-2.5 px-3">Học sinh khớp</th>
-                      <th className="py-2.5 px-3 text-center">Trạng thái</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {(data?.sepay_transactions || []).length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="text-center py-12 text-slate-400">
-                          Chưa có giao dịch SePay nào được ghi nhận trong tháng này.
-                        </td>
-                      </tr>
-                    ) : (
-                      data?.sepay_transactions.map((tx) => (
-                        <tr key={tx.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                          <td className="py-2.5 px-3 font-mono text-slate-500 whitespace-nowrap">
-                            {tx.transaction_date || tx.created_at}
-                          </td>
-                          <td className="py-2.5 px-3 whitespace-nowrap">
-                            <span className="font-extrabold text-emerald-600 block">
-                              +{formatVND(tx.transfer_amount)}
-                            </span>
-                            <span className="text-[10px] text-slate-400">{tx.gateway}</span>
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-slate-700 dark:text-slate-300 max-w-xs break-all">
-                            {tx.content}
-                          </td>
-                          <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white">
-                            {tx.student_name ? (
-                              <span className="flex items-center gap-1 text-indigo-600">
-                                <span>{tx.student_name}</span>
-                                <span className="text-[10px] font-normal text-slate-400">
-                                  ({tx.matched_period})
-                                </span>
-                              </span>
-                            ) : (
-                              <span className="text-slate-400 italic">Chưa khớp được HS</span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                            {tx.status === "matched" ? (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                                Đã khớp tự động
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-                                Chưa khớp
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            /* TAB 2: Lịch sử & Đối soát giao dịch SePay */
+            <SepayTransactionsPanel
+              transactions={data?.sepay_transactions || []}
+              students={data?.students || []}
+              selectedMonth={selectedMonth}
+              schoolId={schoolId}
+              canAuditTuition={canAuditTuition}
+              onReload={() => loadSummary(selectedMonth)}
+              onPaymentUpdated={onPaymentUpdated}
+            />
           )}
         </div>
 

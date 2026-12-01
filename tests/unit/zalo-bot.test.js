@@ -309,3 +309,79 @@ test("parseZaloAdminSlashCommand phân tích đúng lệnh gạch chéo, từ kh
   );
   assert.equal(zaloBotPayload.parseZaloAdminSlashCommand(""), null);
 });
+
+test("extractZaloInboundMessages trích xuất được sự kiện Quan tâm (follow / follower)", () => {
+  const followPayload = {
+    event_name: "follow",
+    timestamp: 1733010000,
+    follower: {
+      id: "u_follow_1",
+      display_name: "Quản Lý A",
+    },
+  };
+  const parsed = zaloBotPayload.extractZaloInboundMessages(followPayload);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].chatId, "u_follow_1");
+  assert.equal(parsed[0].fromName, "Quản Lý A");
+  assert.equal(parsed[0].text, "");
+  assert.equal(parsed[0].eventName, "follow");
+});
+
+test("shouldSendZaloChatIdWelcome tự gửi Chat ID khi Quan tâm, /start, nhắn lần đầu và bỏ qua unfollow", () => {
+  assert.equal(
+    zaloBotPayload.shouldSendZaloChatIdWelcome({
+      userText: "",
+      eventName: "follow",
+      isFirstInteraction: false,
+    }),
+    true
+  );
+  assert.equal(
+    zaloBotPayload.shouldSendZaloChatIdWelcome({
+      userText: "",
+      eventName: "user_follow",
+      isFirstInteraction: false,
+    }),
+    true
+  );
+  assert.equal(
+    zaloBotPayload.shouldSendZaloChatIdWelcome({
+      userText: "/start",
+      eventName: "message.text.received",
+      isFirstInteraction: false,
+    }),
+    true
+  );
+  assert.equal(
+    zaloBotPayload.shouldSendZaloChatIdWelcome({
+      userText: "Dạ phụ huynh bé An",
+      eventName: "message.text.received",
+      isFirstInteraction: true,
+    }),
+    true
+  );
+  assert.equal(
+    zaloBotPayload.shouldSendZaloChatIdWelcome({
+      userText: "Hi",
+      eventName: "message.text.received",
+      isFirstInteraction: false,
+    }),
+    true
+  );
+  assert.equal(
+    zaloBotPayload.shouldSendZaloChatIdWelcome({
+      userText: "",
+      eventName: "unfollow",
+      isFirstInteraction: true,
+    }),
+    false
+  );
+  assert.equal(
+    zaloBotPayload.shouldSendZaloChatIdWelcome({
+      userText: "Cảm ơn trung tâm ạ",
+      eventName: "message.text.received",
+      isFirstInteraction: false,
+    }),
+    false
+  );
+});

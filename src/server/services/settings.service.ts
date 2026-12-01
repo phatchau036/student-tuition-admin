@@ -15,6 +15,7 @@ import {
 } from "@/lib/authHelper";
 import { SchedulePreset, DbRow } from "@/lib/types";
 import { syncLegacyDefaultSchoolSettings } from "@/server/settings/schoolSettings";
+import { syncRunningPollerConfig } from "@/server/services/zalo-bot-poller.service";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/settings");
@@ -89,7 +90,10 @@ export async function handleSettingsGet(req: Request) {
     const crowdedThresholdPercent = Number(settingsMap["crowded_threshold_percent"] || 80);
     const capacityMode = (settingsMap["capacity_mode"] as "by_slot" | "by_teacher") || "by_slot";
     const reconciliationMode =
-      (settingsMap["reconciliation_mode"] as "manual" | "auto") || "manual";
+      (schoolRow?.reconciliation_mode as "manual" | "auto") ||
+      (isDefaultSchool
+        ? (settingsMap["reconciliation_mode"] as "manual" | "auto") || "manual"
+        : "manual");
     const defaultMinutesPerSession = Number(settingsMap["default_minutes_per_session"] || 90);
     const zaloReminderMode = (settingsMap["zalo_reminder_mode"] as "manual" | "bot") || "manual";
 
@@ -392,7 +396,9 @@ export async function handleSettingsPost(req: Request) {
         crowded_threshold_percent !== undefined ? String(crowded_threshold_percent) : undefined,
       capacity_mode: capacity_mode !== undefined ? String(capacity_mode) : undefined,
       reconciliation_mode:
-        reconciliation_mode !== undefined ? String(reconciliation_mode) : undefined,
+        reconciliation_mode !== undefined && (!schoolId || schoolId === "school-default")
+          ? String(reconciliation_mode)
+          : undefined,
       default_minutes_per_session:
         default_minutes_per_session !== undefined ? String(default_minutes_per_session) : undefined,
       zalo_reminder_mode: zalo_reminder_mode !== undefined ? String(zalo_reminder_mode) : undefined,
@@ -460,6 +466,7 @@ export async function handleSettingsPost(req: Request) {
                     sepay_account_number = COALESCE(?, sepay_account_number),
                     sepay_api_key = COALESCE(?, sepay_api_key),
                     sepay_prefix = COALESCE(?, sepay_prefix),
+                    reconciliation_mode = COALESCE(?, reconciliation_mode),
                     base_tuition = COALESCE(?, base_tuition),
                     schedule_presets = COALESCE(?, schedule_presets),
                     zalo_bot_token = COALESCE(?, zalo_bot_token),
@@ -468,9 +475,18 @@ export async function handleSettingsPost(req: Request) {
                 WHERE id = ?`,
           args: [
             sepay_bank_name !== undefined ? String(sepay_bank_name).trim() : null,
-            sepay_account_number !== undefined ? String(sepay_account_number).trim() : null,
+            sepay_account_number !== undefined
+              ? String(sepay_account_number)
+                  .replace(/[\s.-]+/g, "")
+                  .trim()
+              : null,
             sepay_api_key !== undefined ? String(sepay_api_key).trim() : null,
-            sepay_prefix !== undefined ? String(sepay_prefix).trim().toUpperCase() : null,
+            sepay_prefix !== undefined ? String(sepay_prefix).trim().toUpperCase() || "HP" : null,
+            reconciliation_mode !== undefined
+              ? String(reconciliation_mode) === "auto"
+                ? "auto"
+                : "manual"
+              : null,
             base_tuition !== undefined ? Number(base_tuition) || 0 : null,
             jsonSchedulePresets !== undefined ? jsonSchedulePresets : null,
             zalo_bot_token !== undefined ? String(zalo_bot_token).trim() : null,
@@ -488,6 +504,14 @@ export async function handleSettingsPost(req: Request) {
     // để các module cũ (wallet, báo cáo) vẫn đọc được cùng một giá trị duy nhất.
     if (schoolId) {
       await syncLegacyDefaultSchoolSettings(schoolId);
+      if (zalo_admin_chat_id !== undefined || zalo_bot_token !== undefined) {
+        syncRunningPollerConfig(schoolId, {
+          ...(zalo_admin_chat_id !== undefined
+            ? { adminChatId: String(zalo_admin_chat_id).trim() }
+            : {}),
+          ...(zalo_bot_token !== undefined ? { botToken: String(zalo_bot_token).trim() } : {}),
+        });
+      }
     }
 
     // 2. Save Time Slots (Cô lập tuyệt đối theo school_id)

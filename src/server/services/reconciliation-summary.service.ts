@@ -8,7 +8,9 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { calculateStudentTuition } from "@/lib/tuition";
+import { calculateStudentTuition, computeEndMonth } from "@/lib/tuition";
+import { grantHoursForPeriodUtil } from "@/lib/wallet";
+import { getVietnamNowParts } from "@/lib/sepayWebhookParser";
 import { requireAdminPermission, resolveSchoolScopeForAdmin } from "@/lib/authHelper";
 import { getSchoolSettings } from "@/server/settings/schoolSettings";
 import { createLogger } from "@/lib/logger";
@@ -24,7 +26,7 @@ export async function handleReconciliationSummaryGet(req: Request) {
     }
 
     const url = new URL(req.url);
-    const month = url.searchParams.get("month") || new Date().toISOString().slice(0, 7);
+    const month = url.searchParams.get("month") || getVietnamNowParts().currentMonth;
 
     const db = getDb();
     const schoolId = await resolveSchoolScopeForAdmin(
@@ -170,10 +172,13 @@ export async function handleReconciliationSummaryGet(req: Request) {
 
     let sepayMatchedCount = 0;
     let sepayMatchedRevenue = 0;
+    let sepayUnmatchedCount = 0;
     for (const tx of sepayTxRes.rows) {
       if (tx.status === "matched") {
         sepayMatchedCount++;
         sepayMatchedRevenue += Number(tx.transfer_amount || 0);
+      } else if (tx.status === "unmatched") {
+        sepayUnmatchedCount++;
       }
     }
 
@@ -193,6 +198,7 @@ export async function handleReconciliationSummaryGet(req: Request) {
           total_unpaid_revenue: totalUnpaidRevenue,
           sepay_matched_count: sepayMatchedCount,
           sepay_matched_revenue: sepayMatchedRevenue,
+          sepay_unmatched_count: sepayUnmatchedCount,
         },
         students: detailedStudents,
         sepay_transactions: sepayTxRes.rows,
@@ -203,6 +209,224 @@ export async function handleReconciliationSummaryGet(req: Request) {
       throw error;
     }
     log.error("Reconciliation Summary API Error:", { error: error });
+    return NextResponse.json(
+      { success: false, message: (error as Error).message || "Internal Server Error" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function handleReconciliationSummaryPost(req: Request) {
+  try {
+    await initDb();
+    const authCheck = await requireAdminPermission(req, "tuition.audit");
+    if (!authCheck.authorized) {
+      return authCheck.errorResponse!;
+    }
+
+    const db = getDb();
+    const body = (await req.json()) as Record<string, unknown>;
+    const schoolId = await resolveSchoolScopeForAdmin(
+      req,
+      authCheck.admin!,
+      body.school_id ? String(body.school_id) : null
+    );
+    const action = String(body.action || "").trim();
+    const txId = String(body.transaction_id || "").trim();
+
+    if (!txId) {
+      return NextResponse.json(
+        { success: false, message: "Thiếu mã giao dịch SePay!" },
+        { status: 400 }
+      );
+    }
+
+    const txRes = await db.execute({
+      sql: `SELECT tx.*, s.school_id AS linked_student_school_id
+            FROM sepay_transactions tx
+            LEFT JOIN students s ON tx.student_id = s.id
+            WHERE tx.id = ? LIMIT 1`,
+      args: [txId],
+    });
+    if (txRes.rows.length === 0) {
+      return NextResponse.json(
+        { success: false, message: "Không tìm thấy giao dịch SePay!" },
+        { status: 404 }
+      );
+    }
+
+    const tx = txRes.rows[0];
+    const txScopeSchoolId =
+      String(tx.linked_student_school_id || tx.school_id || "").trim() || "school-default";
+    if (txScopeSchoolId !== schoolId) {
+      return NextResponse.json(
+        { success: false, message: "Giao dịch không thuộc phạm vi cơ sở hiện tại!" },
+        { status: 403 }
+      );
+    }
+
+    if (action === "ignore_transaction") {
+      if (tx.status === "matched") {
+        return NextResponse.json(
+          { success: false, message: "Không thể bỏ qua giao dịch đã đối soát!" },
+          { status: 409 }
+        );
+      }
+      const note = String(body.note || "").trim() || "Admin đánh dấu bỏ qua";
+      await db.execute({
+        sql: "UPDATE sepay_transactions SET status = 'ignored', match_note = ? WHERE id = ?",
+        args: [note, txId],
+      });
+      return NextResponse.json({
+        success: true,
+        message: "Đã đánh dấu bỏ qua giao dịch SePay.",
+      });
+    }
+
+    if (action === "reopen_transaction") {
+      if (tx.status === "matched") {
+        return NextResponse.json(
+          { success: false, message: "Giao dịch đã được đối soát!" },
+          { status: 409 }
+        );
+      }
+      await db.execute({
+        sql: "UPDATE sepay_transactions SET status = 'unmatched', match_note = ? WHERE id = ?",
+        args: ["Admin mở lại để chờ đối soát", txId],
+      });
+      return NextResponse.json({
+        success: true,
+        message: "Đã đưa giao dịch về trạng thái Chờ đối soát.",
+      });
+    }
+
+    if (action === "assign_transaction") {
+      if (tx.status === "matched") {
+        return NextResponse.json(
+          { success: false, message: "Giao dịch này đã được đối soát trước đó!" },
+          { status: 409 }
+        );
+      }
+      const studentId = String(body.student_id || "").trim();
+      const targetMonth = String(body.month || "").trim();
+      const forceOverwrite = Boolean(body.force_overwrite);
+
+      if (!studentId || !/^\d{4}-\d{2}$/.test(targetMonth)) {
+        return NextResponse.json(
+          { success: false, message: "Vui lòng chọn học sinh và kỳ đóng hợp lệ (YYYY-MM)!" },
+          { status: 400 }
+        );
+      }
+
+      const stRes = await db.execute({
+        sql: `SELECT s.*, p.name AS package_name, p.cycle_unit, p.cycle_value
+              FROM students s
+              LEFT JOIN tuition_packages p ON s.tuition_package_id = p.id
+              WHERE s.id = ? LIMIT 1`,
+        args: [studentId],
+      });
+      if (stRes.rows.length === 0) {
+        return NextResponse.json(
+          { success: false, message: "Không tìm thấy học sinh được chọn!" },
+          { status: 404 }
+        );
+      }
+      const st = stRes.rows[0];
+      const studentSchoolId = String(st.school_id || "school-default").trim() || "school-default";
+      if (studentSchoolId !== schoolId) {
+        return NextResponse.json(
+          { success: false, message: "Học sinh không thuộc cơ sở hiện tại!" },
+          { status: 403 }
+        );
+      }
+
+      let cycleMonths = 1;
+      if (st.cycle_unit === "week") {
+        cycleMonths = Math.max(1, Math.round(Number(st.cycle_value || 4) / 4));
+      } else if (st.cycle_value) {
+        cycleMonths = Math.max(1, Number(st.cycle_value));
+      }
+      const endPeriod = computeEndMonth(targetMonth, cycleMonths);
+
+      const existingPaidRes = await db.execute({
+        sql: `SELECT id, start_period, end_period FROM student_payments
+              WHERE student_id = ? AND status = 'paid' AND start_period <= ? AND end_period >= ?
+              LIMIT 1`,
+        args: [studentId, endPeriod, targetMonth],
+      });
+      if (existingPaidRes.rows.length > 0 && !forceOverwrite) {
+        const ex = existingPaidRes.rows[0];
+        return NextResponse.json(
+          {
+            success: false,
+            code: "already_paid",
+            message: `Học sinh ${String(st.name)} đã đóng kỳ ${String(ex.start_period)}..${String(ex.end_period)}. Chọn tháng khác hoặc xác nhận ghi đè.`,
+          },
+          { status: 409 }
+        );
+      }
+
+      if (forceOverwrite && existingPaidRes.rows.length > 0) {
+        await db.execute({
+          sql: "DELETE FROM student_payments WHERE student_id = ? AND status = 'paid' AND start_period <= ? AND end_period >= ?",
+          args: [studentId, endPeriod, targetMonth],
+        });
+      }
+
+      const rawTxDate = String(tx.transaction_date || "").trim();
+      const paidDate = /^\d{4}-\d{2}-\d{2}/.test(rawTxDate)
+        ? rawTxDate.slice(0, 10)
+        : getVietnamNowParts().todayIso;
+      const receiptRef = String(tx.reference_code || tx.code || txId).trim();
+      const receiptNumber = receiptRef.toUpperCase().startsWith("SEPAY-")
+        ? receiptRef
+        : `SEPAY-${receiptRef}`;
+      const paymentId = `pay-sepay-manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const transferAmount = Number(tx.transfer_amount || 0);
+      const gateway = String(tx.gateway || "Ngân hàng");
+      const packageName = st.package_name ? String(st.package_name) : "Gói chuẩn cơ sở";
+
+      await db.execute({
+        sql: `INSERT INTO student_payments (
+                id, student_id, package_id, package_name, amount, paid_date, start_period, end_period, status, note, receipt_number
+              )
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?, ?)`,
+        args: [
+          paymentId,
+          studentId,
+          st.tuition_package_id ? String(st.tuition_package_id) : null,
+          packageName,
+          transferAmount,
+          paidDate,
+          targetMonth,
+          endPeriod,
+          `Đối soát thủ công giao dịch SePay (${gateway} - Mã GD: ${receiptRef})`,
+          receiptNumber,
+        ],
+      });
+
+      const matchNote = `Admin gán thủ công cho ${String(st.name)} (kỳ ${targetMonth}${endPeriod !== targetMonth ? `..${endPeriod}` : ""})`;
+      await db.execute({
+        sql: `UPDATE sepay_transactions
+              SET school_id = ?, student_id = ?, student_name = ?, matched_period = ?, status = 'matched', match_note = ?
+              WHERE id = ?`,
+        args: [schoolId, studentId, String(st.name), targetMonth, matchNote, txId],
+      });
+
+      await grantHoursForPeriodUtil(studentId, targetMonth, endPeriod);
+
+      return NextResponse.json({
+        success: true,
+        message: `Đã gán giao dịch & gạch nợ thành công cho ${String(st.name)} (${targetMonth}${endPeriod !== targetMonth ? `..${endPeriod}` : ""})!`,
+      });
+    }
+
+    return NextResponse.json(
+      { success: false, message: "Hành động đối soát không hợp lệ!" },
+      { status: 400 }
+    );
+  } catch (error: unknown) {
+    log.error("Reconciliation Summary POST Error:", { error });
     return NextResponse.json(
       { success: false, message: (error as Error).message || "Internal Server Error" },
       { status: 500 }

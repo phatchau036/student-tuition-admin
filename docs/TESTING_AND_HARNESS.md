@@ -13,7 +13,7 @@
 | **2. Format & Types** | Prettier + TypeScript (`strict: true`) | `npm run format:check` · `npm run typecheck` | Sai chuẩn định dạng code, lỗi kiểu dữ liệu, thiếu trường / null-safety |
 | **3. Static Lint** | [eslint.config.mjs](../eslint.config.mjs) | `npm run lint` | `no-console`, `no-debugger`, `no-alert`, `no-empty`, unused imports/vars, React 19 hooks rules |
 | **4. 13 Guardrails** | [scripts/check-guardrails.js](../scripts/check-guardrails.js) | `npm run check:guardrails` | 13 bất biến kiến trúc (xem Bảng Mục 2 bên dưới) |
-| **5. Unit Tests** | Node Test Runner (`node --test tests/`) | `npm test` | Toàn bộ **70/70** test cases (10 files) cho nghiệp vụ, bảo mật, AI/Zalo & harness invariants |
+| **5. Unit Tests** | Node Test Runner (`node --test tests/`) | `npm test` | Toàn bộ **82/82** test cases (11 files) cho nghiệp vụ, bảo mật, SePay, AI/Zalo & harness invariants |
 | **6. Build & CI Gate** | Next.js 16 Turbopack + [ci.yml](../.github/workflows/ci.yml) | `npm run build` · Push/PR `main` | Biên dịch đủ 47 routes trên Node 24 LTS trước khi merge |
 
 > **Hai lệnh tổng hợp chuẩn:**
@@ -42,7 +42,7 @@
 
 ---
 
-## 3. Unit Tests (`tests/unit/` — 70 Test Cases trên 10 Files)
+## 3. Unit Tests (`tests/unit/` — 82 Test Cases trên 11 Files)
 
 Dự án dùng **Node.js built-in test runner (`node:test`)**, không phụ thuộc Jest/Vitest (yêu cầu **Node `>= 22.18.0`** dùng native `.ts` type-stripping).
 
@@ -55,7 +55,8 @@ Dự án dùng **Node.js built-in test runner (`node:test`)**, không phụ thu�
 7. **[harness-invariants.test.js](../tests/unit/harness-invariants.test.js) (5 tests):** Khớp 1-1 `AI_ADMIN_TOOLS` ↔ `AI_TOOL_PERMISSION_MAP`, độ thuần client `zaloBotPayload.ts`, 40 Thin API wrappers, đồng bộ 13 docs + `package.json` + CI, cột `NOT NULL` bảng `students`.
 8. **[hour-wallet.test.js](../tests/unit/hour-wallet.test.js) (10 tests):** Kiểm thử `calcCycleGrant` — tháng 30/31/28 ngày, lịch 2-4-6 / 3-5-7 / 2-4, nhập học giữa tháng, trừ ngày nghỉ lễ và nhân thời lượng buổi.
 9. **[security.test.js](../tests/unit/security.test.js) (13 tests):** `passwordHash.ts` (`scrypt$` + fallback constant-time), `sessionToken.ts` (HMAC đa cổng + `SESSION_STRICT=on`), `localhostGuard.ts` (IP spoof + whitelist), `tuition/dates.ts` (`countCoveredMonths`, `proRatePaymentAmount`).
-10. **[zalo-bot.test.js](../tests/unit/zalo-bot.test.js) (12 tests):** `extractZaloInboundMessages` (object đơn/lồng/mảng của `getUpdates`, Webhook `body.message`/`sender`, ảnh/sticker, chuẩn hóa ms), `dedupeRecentZaloChats`, `isLocalhostUrl`, `buildZaloBotApiUrl`, `truncateZaloText`, `computeZaloWebhookSecret`, nhận diện lỗi `408`/`409`, `formatReplyForZalo`, `splitZaloMessageChunks`, `parseZaloAdminSlashCommand`.
+10. **[sepay-webhook.test.js](../tests/unit/sepay-webhook.test.js) (10 tests):** Độ thuần client `sepayWebhookParser.ts`, Fail-Closed `401` + Dry-Run, chuẩn hóa Bank ID VietQR (`MB`, `VCB`, `ICB`...), đồng bộ `buildVietQrImageUrl`, giờ VN, chống bắt nhầm mã tham chiếu `FT12...`/`CT09...`, đối chiếu STK/subAccount, khớp mã HS/SĐT/anh chị em & đánh giá thiếu tiền/gạch nợ gộp.
+11. **[zalo-bot.test.js](../tests/unit/zalo-bot.test.js) (14 tests):** `extractZaloInboundMessages` (object đơn/lồng/mảng của `getUpdates`, Webhook `body.message`/`sender`, sự kiện `follow`, ảnh/sticker, chuẩn hóa ms), `shouldSendZaloChatIdWelcome` (`follow`/`/start`/nhắn lần đầu/bỏ qua `unfollow`), `dedupeRecentZaloChats`, `isLocalhostUrl`, `buildZaloBotApiUrl`, `truncateZaloText`, `computeZaloWebhookSecret`, nhận diện lỗi `408`/`409`, `formatReplyForZalo`, `splitZaloMessageChunks`, `parseZaloAdminSlashCommand`.
 
 ---
 
@@ -78,3 +79,5 @@ Dự án dùng **Node.js built-in test runner (`node:test`)**, không phụ thu�
 | 2026-11-29 | Nâng cấp Harness từ 7 lên **13 invariants** + File-Size Ratchet + Pre-commit guardrails + thêm `zalo-bot.test.js` (12) & `harness-invariants.test.js` (4) | Đạt (39/39 PASS) | Main Agent |
 | 2026-11-30 | Mở rộng bộ test AI/Zalo (`ai-assistant-core`, `ai-catalog-match`, `ai-confirm-guard`, `ai-sepay-settings`, `ai-student-schedule`, `ai-zalo-chat-id`, `harness-invariants`) lên 10 file & rút 4 monolith khỏi `LEGACY_LINE_CEILINGS` (còn 24) | Đạt (70/70 PASS) | Main Agent |
 | 2026-11-30 | Tái thiết kế `ClassManagementModal` thành 6 module gọn (`<= 547` dòng/file), rút khỏi `LEGACY_LINE_CEILINGS` (còn 23) & xác minh toàn bộ `npm run verify` | Đạt (70/70 PASS) | Main Agent |
+| 2026-12-01 | Kiểm toán & sửa triệt để luồng SePay Webhook / VietQR / đối soát thủ công, bổ sung `tests/unit/sepay-webhook.test.js` (10 tests) & xác minh toàn bộ `npm run verify` | Đạt (80/80 PASS) | Main Agent |
+| 2026-12-01 | Tối giản lấy `Admin Chat ID` Zalo Bot (Hướng 1: tự gửi Chat ID khi Quan tâm / lần đầu, mở khóa Poller chỉ cần Bot Token), mở rộng `zalo-bot.test.js` (+2 tests) & xác minh `npm run verify` | Đạt (82/82 PASS) | Main Agent |

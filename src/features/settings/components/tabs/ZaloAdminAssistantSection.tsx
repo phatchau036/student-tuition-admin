@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, ChevronDown, ExternalLink, RefreshCw, Send } from "lucide-react";
+import { AlertTriangle, ChevronDown, ExternalLink, Send } from "lucide-react";
 
 interface ZaloAdminAssistantSectionProps {
   zaloBotToken: string;
@@ -9,8 +9,6 @@ interface ZaloAdminAssistantSectionProps {
   zaloBotAccountName: string;
   zaloAdminChatId: string;
   onZaloAdminChatIdChange: (val: string) => void;
-  isFetchingUpdates: boolean;
-  listenCountdown: number;
   isSendingAdminTest: boolean;
   isLocalEnv: boolean;
   pollerRunning: boolean;
@@ -18,8 +16,6 @@ interface ZaloAdminAssistantSectionProps {
   pollerLastError: string | null;
   aiReadyForZalo: boolean;
   isTogglingPoller: boolean;
-  onFetchRecentChats: () => void;
-  onCancelFetchRecentChats?: () => void;
   onTestAdminMessage: () => void;
   onTogglePoller?: () => void;
 }
@@ -31,8 +27,6 @@ export function ZaloAdminAssistantSection({
   zaloBotAccountName,
   zaloAdminChatId,
   onZaloAdminChatIdChange,
-  isFetchingUpdates,
-  listenCountdown,
   isSendingAdminTest,
   isLocalEnv,
   pollerRunning,
@@ -40,12 +34,11 @@ export function ZaloAdminAssistantSection({
   pollerLastError,
   aiReadyForZalo,
   isTogglingPoller,
-  onFetchRecentChats,
-  onCancelFetchRecentChats,
   onTestAdminMessage,
   onTogglePoller,
 }: ZaloAdminAssistantSectionProps) {
   const [showCommandsHelp, setShowCommandsHelp] = useState(false);
+  const hasAdminChatId = Boolean(zaloAdminChatId.trim());
 
   return (
     <section className="p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
@@ -65,27 +58,14 @@ export function ZaloAdminAssistantSection({
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
           <input
             type="text"
-            placeholder="VD: 123456789 (hoặc bấm Lấy Chat ID tự động)"
+            placeholder="Dán Chat ID Bot gửi về Zalo (VD: 0277a920c77f2e21776e)"
             value={zaloAdminChatId}
             onChange={(e) => onZaloAdminChatIdChange(e.target.value)}
             className="flex-1 px-3.5 py-2.5 text-xs font-mono font-medium rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 min-h-[44px]"
           />
           <button
             type="button"
-            disabled={isFetchingUpdates}
-            onClick={onFetchRecentChats}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shrink-0 transition disabled:opacity-70 cursor-pointer min-h-[44px]"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isFetchingUpdates ? "animate-spin" : ""}`} />
-            <span>
-              {isFetchingUpdates
-                ? `Đang lắng nghe (${listenCountdown}s)...`
-                : "Lấy Chat ID tự động"}
-            </span>
-          </button>
-          <button
-            type="button"
-            disabled={isSendingAdminTest || !zaloAdminChatId.trim()}
+            disabled={isSendingAdminTest || !hasAdminChatId}
             onClick={onTestAdminMessage}
             className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 shrink-0 transition disabled:opacity-50 cursor-pointer min-h-[44px]"
           >
@@ -94,37 +74,25 @@ export function ZaloAdminAssistantSection({
           </button>
         </div>
 
-        {isFetchingUpdates && (
-          <div className="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-xs text-slate-700 dark:text-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <p>
-              Mở Zalo nhắn <strong>&quot;Hi&quot;</strong> cho bot{" "}
-              <strong>{zaloBotName || "của trung tâm"}</strong> trong{" "}
-              <strong>{listenCountdown}s</strong> tới để hệ thống tự bắt Chat ID.
-            </p>
-            <div className="flex items-center gap-2 shrink-0">
-              {zaloBotAccountName && (
-                <a
-                  href={`https://zalo.me/${zaloBotAccountName}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-700 text-indigo-600 dark:text-indigo-400"
-                >
-                  <span>Mở chat Bot</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              )}
-              {onCancelFetchRecentChats && (
-                <button
-                  type="button"
-                  onClick={onCancelFetchRecentChats}
-                  className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 dark:bg-rose-950 dark:text-rose-300 cursor-pointer"
-                >
-                  Hủy chờ
-                </button>
-              )}
-            </div>
-          </div>
-        )}
+        <p className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
+          <span>
+            Bật Trợ lý Zalo (hoặc Webhook HTTPS) rồi mở Zalo bấm <strong>Quan tâm</strong> / nhắn{" "}
+            <strong>&quot;Hi&quot;</strong> cho Bot{" "}
+            {zaloBotName ? <strong>{zaloBotName}</strong> : "của trung tâm"} — Bot sẽ tự gửi mã Chat
+            ID về để bạn copy dán vào đây.
+          </span>
+          {zaloBotAccountName && (
+            <a
+              href={`https://zalo.me/${zaloBotAccountName}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+            >
+              <span>Mở chat Bot</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
+        </p>
       </div>
 
       {/* Trợ lý Admin 24/7 Bar */}
@@ -138,13 +106,17 @@ export function ZaloAdminAssistantSection({
               <span
                 className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
                   !isLocalEnv || pollerRunning
-                    ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                    ? pollerRunning && !hasAdminChatId
+                      ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                      : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
                     : "bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300"
                 }`}
               >
                 {isLocalEnv
                   ? pollerRunning
-                    ? `Đang trực 24/7${pollerHandledCount > 0 ? ` (${pollerHandledCount} tin)` : ""}`
+                    ? !hasAdminChatId
+                      ? "Đang lắng nghe — chờ dán Chat ID Admin"
+                      : `Đang trực 24/7${pollerHandledCount > 0 ? ` (${pollerHandledCount} tin)` : ""}`
                     : "Đang tắt"
                   : "Tự động qua Webhook"}
               </span>
@@ -161,7 +133,7 @@ export function ZaloAdminAssistantSection({
           {isLocalEnv && onTogglePoller && (
             <button
               type="button"
-              disabled={isTogglingPoller || !zaloBotToken.trim() || !zaloAdminChatId.trim()}
+              disabled={isTogglingPoller || !zaloBotToken.trim()}
               onClick={onTogglePoller}
               className={`px-3.5 py-2 text-xs font-semibold rounded-xl shrink-0 transition disabled:opacity-50 cursor-pointer min-h-[40px] ${
                 pollerRunning

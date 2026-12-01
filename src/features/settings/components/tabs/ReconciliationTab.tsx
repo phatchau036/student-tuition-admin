@@ -3,12 +3,19 @@
 import { useState } from "react";
 import type { ReconciliationMode } from "@/lib/types";
 import {
+  buildSepayTransferContent,
+  getVietnamNowParts,
+  resolveVietQrBankId,
+} from "@/lib/sepayWebhookParser";
+import {
+  AlertTriangle,
   CheckCircle2,
   Copy,
   CreditCard,
   ExternalLink,
   Eye,
   EyeOff,
+  KeyRound,
   QrCode,
   RefreshCw,
 } from "lucide-react";
@@ -39,8 +46,19 @@ interface ReconciliationTabProps {
   sepayBankName: string;
   onSepayBankNameChange: (val: string) => void;
   isSimulatingSepay: boolean;
+  hasUnsavedChanges?: boolean;
   onSimulateSepay: () => void;
   onCopyWebhookUrl: (url: string) => void;
+}
+
+function generateSepayApiKey(): string {
+  if (typeof window !== "undefined" && window.crypto?.getRandomValues) {
+    const bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    return `sepay_${hex}`;
+  }
+  return `sepay_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`;
 }
 
 /** Tab 3: Thanh toán & SePay (Tài khoản VietQR & Đối soát tự động SePay Webhook). */
@@ -56,14 +74,26 @@ export function ReconciliationTab({
   sepayBankName,
   onSepayBankNameChange,
   isSimulatingSepay,
+  hasUnsavedChanges = false,
   onSimulateSepay,
   onCopyWebhookUrl,
 }: ReconciliationTabProps) {
   const [showApiKey, setShowApiKey] = useState(false);
 
-  const isBankConfigured = Boolean(sepayBankName.trim() && sepayAccountNumber.trim());
+  const resolvedBankId = resolveVietQrBankId(sepayBankName);
+  const isBankConfigured = Boolean(resolvedBankId && sepayAccountNumber.trim());
   const isAutoMode = reconciliationMode === "auto";
-  const normalizedPrefix = sepayPrefix.trim().toUpperCase() || "HP";
+  const sampleSyntax = buildSepayTransferContent({
+    prefix: sepayPrefix || "HP",
+    studentCodeOrPhone: "HS01",
+    month: getVietnamNowParts().currentMonth,
+    includeMonth: true,
+  });
+
+  const currentOrigin =
+    typeof window !== "undefined" ? window.location.origin : "https://your-domain.com";
+  const isLocalOrigin = currentOrigin.includes("localhost") || currentOrigin.includes("127.0.0.1");
+  const isHttpOrigin = currentOrigin.startsWith("http://");
 
   return (
     <div className="space-y-5 w-full">
@@ -88,7 +118,9 @@ export function ReconciliationTab({
             }`}
           >
             {isBankConfigured && <CheckCircle2 className="w-3.5 h-3.5" />}
-            <span>{isBankConfigured ? "Sẵn sàng VietQR" : "Chưa cấu hình"}</span>
+            <span>
+              {isBankConfigured ? `Sẵn sàng VietQR (${resolvedBankId})` : "Chưa cấu hình"}
+            </span>
           </span>
         </div>
 
@@ -144,7 +176,7 @@ export function ReconciliationTab({
             Nội dung chuyển khoản mẫu trên VietQR:
           </span>
           <code className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono font-semibold text-indigo-600 dark:text-indigo-400">
-            {normalizedPrefix} HS001
+            {sampleSyntax}
           </code>
         </div>
       </section>
@@ -160,7 +192,7 @@ export function ReconciliationTab({
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {isAutoMode
                 ? "Hệ thống tự động khớp mã học sinh hoặc SĐT từ biến động số dư ngân hàng để gạch nợ tức thì."
-                : "Đang bật chế độ Thủ công — Admin tự bấm xác nhận đã đóng tiền trên bảng học viên."}
+                : "Đang bật chế độ Thủ công — Giao dịch Webhook vào sẽ nằm ở mục Chờ khớp để Admin xác nhận."}
             </p>
           </div>
 
@@ -187,7 +219,7 @@ export function ReconciliationTab({
             <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/70 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-slate-700 dark:text-slate-200">
-                  Webhook URL (dán vào SePay Platform)
+                  1. Webhook URL (dán vào SePay Platform)
                 </span>
                 <div className="flex items-center gap-3">
                   <a
@@ -201,13 +233,7 @@ export function ReconciliationTab({
                   </a>
                   <button
                     type="button"
-                    onClick={() => {
-                      const origin =
-                        typeof window !== "undefined"
-                          ? window.location.origin
-                          : "https://your-domain.com";
-                      onCopyWebhookUrl(`${origin}/api/sepay/webhook`);
-                    }}
+                    onClick={() => onCopyWebhookUrl(`${currentOrigin}/api/sepay/webhook`)}
                     className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
                   >
                     <Copy className="w-3.5 h-3.5" />
@@ -216,43 +242,83 @@ export function ReconciliationTab({
                 </div>
               </div>
               <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 font-mono text-xs text-slate-700 dark:text-slate-300 break-all select-all">
-                {typeof window !== "undefined"
-                  ? `${window.location.origin}/api/sepay/webhook`
-                  : "https://your-domain.com/api/sepay/webhook"}
+                {`${currentOrigin}/api/sepay/webhook`}
               </div>
+              {(isLocalOrigin || isHttpOrigin) && (
+                <p className="text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {isLocalOrigin
+                      ? "Đang chạy localhost — SePay Platform trên internet cần domain công khai (HTTPS) mới gọi tới được Webhook này."
+                      : "Server đang dùng HTTP — khuyến nghị gắn tên miền HTTPS (SSL/Cloudflare) để ổn định khi kết nối Webhook SePay."}
+                  </span>
+                </p>
+              )}
             </div>
 
-            <div>
-              <label className="text-xs font-medium text-slate-700 dark:text-slate-300 block mb-1">
-                SePay API Key (Authentication Header)
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-slate-700 dark:text-slate-300 block">
+                2. SePay API Key — Bắt buộc (Fail-Closed, chọn Kiểu chứng thực &quot;API Key&quot;
+                trên SePay)
               </label>
-              <div className="relative max-w-md">
-                <input
-                  type={showApiKey ? "text" : "password"}
-                  value={sepayApiKey}
-                  onChange={(e) => onSepayApiKeyChange(e.target.value)}
-                  placeholder="Nhập nếu bạn bật xác thực API Key trên SePay..."
-                  className="w-full pl-3.5 pr-10 py-2 text-xs font-mono font-medium rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500 min-h-[42px]"
-                />
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[240px] max-w-md">
+                  <input
+                    type={showApiKey ? "text" : "password"}
+                    value={sepayApiKey}
+                    onChange={(e) => onSepayApiKeyChange(e.target.value)}
+                    placeholder="Bắt buộc nhập hoặc bấm Tạo key bảo mật..."
+                    className="w-full pl-3.5 pr-10 py-2 text-xs font-mono font-medium rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500 min-h-[42px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowApiKey((prev) => !prev)}
+                    className="absolute right-2.5 top-2.5 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                    aria-label={showApiKey ? "Ẩn API Key" : "Hiện API Key"}
+                  >
+                    {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => setShowApiKey((prev) => !prev)}
-                  className="absolute right-2.5 top-2.5 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
-                  aria-label={showApiKey ? "Ẩn API Key" : "Hiện API Key"}
+                  onClick={() => {
+                    onSepayApiKeyChange(generateSepayApiKey());
+                    setShowApiKey(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-950/70 transition cursor-pointer min-h-[42px]"
                 >
-                  {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Tạo key</span>
                 </button>
+
+                {sepayApiKey.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => onCopyWebhookUrl(sepayApiKey.trim())}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer min-h-[42px]"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copy Key</span>
+                  </button>
+                )}
               </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Trên SePay Platform: Webhooks ➔ Thêm Webhooks ➔ Sự kiện <strong>Có tiền vào</strong>{" "}
+                ➔ Chứng thực <strong>API Key</strong> ➔ dán đúng khóa này.
+              </p>
             </div>
 
             <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                Gửi một giao dịch mẫu vào endpoint để kiểm tra khả năng nhận Webhook.
+                {hasUnsavedChanges
+                  ? 'Hãy bấm "Lưu thay đổi" ở thanh dưới cùng trước khi chạy kiểm thử Webhook.'
+                  : "Kiểm thử kết nối & xác thực Webhook (Dry-Run, không tạo dữ liệu thu tiền ảo)."}
               </span>
               <button
                 type="button"
                 onClick={onSimulateSepay}
-                disabled={isSimulatingSepay}
+                disabled={isSimulatingSepay || !sepayApiKey.trim() || hasUnsavedChanges}
                 className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/70 transition shrink-0 cursor-pointer disabled:opacity-50 min-h-[40px]"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isSimulatingSepay ? "animate-spin" : ""}`} />
