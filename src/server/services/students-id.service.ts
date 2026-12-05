@@ -9,6 +9,7 @@
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import { assertEntityInAdminScope, requireAdminPermission } from "@/lib/authHelper";
+import { validateStudentCatalogScope } from "@/server/db/migrate-school-catalog";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/students/id");
@@ -77,25 +78,36 @@ export async function handleStudentsIdPut(
     let finalDiscountPercent = Number(discount_percent) || 0;
     let finalDiscountReason = discount_reason ? String(discount_reason).trim() : "";
 
-    if (
-      !canManageTuition ||
-      is_discount_enabled === undefined ||
-      tuition_package_id === undefined
-    ) {
-      const existingRes = await db.execute({
-        sql: "SELECT tuition_package_id, is_discount_enabled, discount_percent, discount_reason FROM students WHERE id = ? LIMIT 1",
-        args: [id],
+    const existingRes = await db.execute({
+      sql: "SELECT school_id, level_id, subject_id, tuition_package_id, is_discount_enabled, discount_percent, discount_reason FROM students WHERE id = ? LIMIT 1",
+      args: [id],
+    });
+    const cur = existingRes.rows[0];
+    if (cur) {
+      if (!canManageTuition || tuition_package_id === undefined) {
+        finalTuitionPkgId = cur.tuition_package_id ? String(cur.tuition_package_id) : null;
+      }
+      if (!canManageTuition || is_discount_enabled === undefined) {
+        finalIsDiscountEnabled = Number(cur.is_discount_enabled || 0);
+        finalDiscountPercent = Number(cur.discount_percent || 0);
+        finalDiscountReason = cur.discount_reason ? String(cur.discount_reason) : "";
+      }
+
+      const studentSchoolId = cur.school_id ? String(cur.school_id) : "school-default";
+      const nextLevelId = level_id ? String(level_id).trim() : "";
+      const prevLevelId = cur.level_id ? String(cur.level_id).trim() : "";
+      const nextSubjectId = subject_id ? String(subject_id).trim() : null;
+      const prevSubjectId = cur.subject_id ? String(cur.subject_id).trim() : null;
+      const nextPkgId = finalTuitionPkgId ? String(finalTuitionPkgId).trim() : null;
+      const prevPkgId = cur.tuition_package_id ? String(cur.tuition_package_id).trim() : null;
+
+      const catalogError = await validateStudentCatalogScope(db, studentSchoolId, {
+        levelId: nextLevelId && nextLevelId !== prevLevelId ? nextLevelId : undefined,
+        subjectId: nextSubjectId && nextSubjectId !== prevSubjectId ? nextSubjectId : undefined,
+        tuitionPackageId: nextPkgId && nextPkgId !== prevPkgId ? nextPkgId : undefined,
       });
-      if (existingRes.rows.length > 0) {
-        const cur = existingRes.rows[0];
-        if (!canManageTuition || tuition_package_id === undefined) {
-          finalTuitionPkgId = cur.tuition_package_id ? String(cur.tuition_package_id) : null;
-        }
-        if (!canManageTuition || is_discount_enabled === undefined) {
-          finalIsDiscountEnabled = Number(cur.is_discount_enabled || 0);
-          finalDiscountPercent = Number(cur.discount_percent || 0);
-          finalDiscountReason = cur.discount_reason ? String(cur.discount_reason) : "";
-        }
+      if (catalogError) {
+        return NextResponse.json({ success: false, message: catalogError }, { status: 400 });
       }
     }
 

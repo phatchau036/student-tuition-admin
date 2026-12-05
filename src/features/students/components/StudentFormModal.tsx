@@ -16,6 +16,7 @@ import {
 } from "@/lib/types";
 import { calculateStudentTuition, formatVND, getTodayDateStr } from "@/lib/tuition";
 import { checkClassCapacityForSchedule } from "@/lib/shiftDetection";
+import { resolveStudentFormCatalogSelection } from "../utils/studentCatalogSelection";
 import { useToast } from "@/components/ui/Toast";
 import {
   ZaloRecentChatsModal,
@@ -200,6 +201,20 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     [classes, initialClassId]
   );
 
+  // Đồng bộ lựa chọn danh mục từ DB với danh mục hiện có của chi nhánh (tránh fallback ngầm làm lệch hiển thị & giá trị lưu)
+  const resolvedCatalog = React.useMemo(
+    () =>
+      studentToEdit
+        ? resolveStudentFormCatalogSelection(studentToEdit, {
+            levels,
+            subjects,
+            tuitionPackages,
+            classes,
+          })
+        : null,
+    [studentToEdit, levels, subjects, tuitionPackages, classes]
+  );
+
   useEffect(() => {
     if (studentToEdit) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo form một lần khi mount (modal remount bằng `key` mỗi lần mở/đổi học sinh), không đồng bộ theo prop.
@@ -207,12 +222,13 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       setPhone(studentToEdit.phone || "");
       setZaloChatId(studentToEdit.zalo_chat_id || "");
       setShowZaloBotSection(Boolean(studentToEdit.zalo_chat_id));
-      setLevelId(studentToEdit.level_id || (levels[0]?.id ?? ""));
-      setSubjectId(studentToEdit.subject_id || "");
-      setClassId(studentToEdit.class_id || "");
+      setLevelId(resolvedCatalog?.levelId || (levels[0]?.id ?? ""));
+      setSubjectId(resolvedCatalog?.subjectId || "");
+      setClassId(resolvedCatalog?.classId || "");
       setTimeSlotId(studentToEdit.time_slot_id || (timeSlots[0]?.id ?? ""));
-      setTeacherId(studentToEdit.class_id ? "" : studentToEdit.teacher_id || "");
-      setTuitionPackageId(studentToEdit.tuition_package_id || "");
+      const effectiveClassId = resolvedCatalog?.classId ?? (studentToEdit.class_id || "");
+      setTeacherId(effectiveClassId ? "" : studentToEdit.teacher_id || "");
+      setTuitionPackageId(resolvedCatalog?.tuitionPackageId || "");
       setStartDate(studentToEdit.start_date || "");
 
       // sessions_per_week = 0: học viên đã được gỡ khỏi toàn bộ ca học -> không tự gợi ý lịch
@@ -384,6 +400,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     }
   }, [
     studentToEdit,
+    resolvedCatalog,
     isOpen,
     levels,
     timeSlots,
@@ -400,16 +417,33 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
 
   // Compute live preview of tuition
   const selectedLevel = levels.find((l) => l.id === levelId);
-  const selectedLevelSurcharge = selectedLevel ? selectedLevel.surcharge_amount : 0;
-  const selectedLevelSurchargeType = selectedLevel?.surcharge_type || "fixed";
+  const activeFallbackLevel =
+    !selectedLevel && resolvedCatalog?.fallbackLevelOption?.id === levelId
+      ? resolvedCatalog.fallbackLevelOption
+      : null;
+  const selectedLevelSurcharge = selectedLevel
+    ? selectedLevel.surcharge_amount
+    : activeFallbackLevel
+      ? activeFallbackLevel.surchargeAmount
+      : 0;
+  const selectedLevelSurchargeType =
+    selectedLevel?.surcharge_type || activeFallbackLevel?.surchargeType || "fixed";
   const selectedPkg = tuitionPackages.find((p) => p.id === tuitionPackageId);
+  const activeFallbackPkg =
+    !selectedPkg && resolvedCatalog?.fallbackPackageOption?.id === tuitionPackageId
+      ? resolvedCatalog.fallbackPackageOption
+      : null;
   const liveBreakdown = calculateStudentTuition({
-    packageAmount: selectedPkg ? selectedPkg.amount : null,
-    packageName: selectedPkg ? selectedPkg.name : null,
+    packageAmount: selectedPkg
+      ? selectedPkg.amount
+      : activeFallbackPkg
+        ? activeFallbackPkg.amount
+        : null,
+    packageName: selectedPkg ? selectedPkg.name : activeFallbackPkg ? activeFallbackPkg.name : null,
     baseTuition,
     levelSurcharge: selectedLevelSurcharge,
     levelSurchargeType: selectedLevelSurchargeType,
-    levelName: selectedLevel?.level_name,
+    levelName: selectedLevel?.level_name || activeFallbackLevel?.levelName,
     isDiscountEnabled,
     discountPercent,
   });
@@ -767,6 +801,11 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                   className="w-full pl-10 pr-4 py-2.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 outline-none hover:border-slate-300 transition"
                 >
                   <option value="">-- Chưa gán lớp --</option>
+                  {resolvedCatalog?.fallbackClassOption && (
+                    <option value={resolvedCatalog.fallbackClassOption.id}>
+                      {resolvedCatalog.fallbackClassOption.label}
+                    </option>
+                  )}
                   {classes.map((cls) => (
                     <option key={cls.id} value={cls.id}>
                       {cls.name} {cls.room ? `(${cls.room})` : ""} - {cls.student_count || 0}/
@@ -789,6 +828,11 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                   className="w-full pl-10 pr-4 py-2.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 outline-none hover:border-slate-300 transition"
                 >
                   <option value="">-- Mặc định / Chưa phân môn --</option>
+                  {resolvedCatalog?.fallbackSubjectOption && (
+                    <option value={resolvedCatalog.fallbackSubjectOption.id}>
+                      {resolvedCatalog.fallbackSubjectOption.label}
+                    </option>
+                  )}
                   {subjects.map((sub) => (
                     <option key={sub.id} value={sub.id}>
                       {sub.name}
@@ -809,19 +853,31 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                   onChange={(e) => setLevelId(e.target.value)}
                   className="w-full pl-10 pr-4 py-2.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 outline-none hover:border-slate-300 transition"
                 >
-                  {levels.length === 0 ? (
+                  {levels.length === 0 && !resolvedCatalog?.fallbackLevelOption ? (
                     <option value="">-- Chưa có Level nào (Vào Cài đặt để thêm) --</option>
                   ) : (
-                    levels.map((lvl) => (
-                      <option key={lvl.id} value={lvl.id}>
-                        {lvl.level_name}
-                        {canViewTuition && lvl.surcharge_amount > 0
-                          ? lvl.surcharge_type === "percent"
-                            ? ` (+${lvl.surcharge_amount}%)`
-                            : ` (+${formatVND(lvl.surcharge_amount)})`
-                          : ""}
-                      </option>
-                    ))
+                    <>
+                      {resolvedCatalog?.fallbackLevelOption && (
+                        <option value={resolvedCatalog.fallbackLevelOption.id}>
+                          {resolvedCatalog.fallbackLevelOption.label}
+                          {canViewTuition && resolvedCatalog.fallbackLevelOption.surchargeAmount > 0
+                            ? resolvedCatalog.fallbackLevelOption.surchargeType === "percent"
+                              ? ` (+${resolvedCatalog.fallbackLevelOption.surchargeAmount}%)`
+                              : ` (+${formatVND(resolvedCatalog.fallbackLevelOption.surchargeAmount)})`
+                            : ""}
+                        </option>
+                      )}
+                      {levels.map((lvl) => (
+                        <option key={lvl.id} value={lvl.id}>
+                          {lvl.level_name}
+                          {canViewTuition && lvl.surcharge_amount > 0
+                            ? lvl.surcharge_type === "percent"
+                              ? ` (+${lvl.surcharge_amount}%)`
+                              : ` (+${formatVND(lvl.surcharge_amount)})`
+                            : ""}
+                        </option>
+                      ))}
+                    </>
                   )}
                 </select>
               </div>
@@ -849,6 +905,14 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                 className="w-full pl-10 pr-4 py-2.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 outline-none hover:border-slate-300 transition disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 <option value="">-- Mặc định (Tính theo giá chuẩn cơ sở) --</option>
+                {resolvedCatalog?.fallbackPackageOption && (
+                  <option value={resolvedCatalog.fallbackPackageOption.id}>
+                    {resolvedCatalog.fallbackPackageOption.label}
+                    {canViewTuition && resolvedCatalog.fallbackPackageOption.amount > 0
+                      ? ` (${formatVND(resolvedCatalog.fallbackPackageOption.amount)})`
+                      : ""}
+                  </option>
+                )}
                 {tuitionPackages.map((pkg) => (
                   <option key={pkg.id} value={pkg.id}>
                     {pkg.name}
@@ -1235,8 +1299,8 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
           <div className="p-4 rounded-2xl bg-gradient-to-tr from-indigo-50 to-purple-50 dark:from-indigo-950/40 dark:to-purple-950/30 border border-indigo-100 dark:border-indigo-900/60 flex items-center justify-between">
             <div className="space-y-0.5">
               <span className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-                {selectedPkg
-                  ? `Học phí dự tính (${selectedPkg.name}):`
+                {selectedPkg || activeFallbackPkg
+                  ? `Học phí dự tính (${selectedPkg?.name || activeFallbackPkg?.name}):`
                   : "Học phí chuẩn tự tính (Mặc định):"}
               </span>
               <span className="text-[11px] text-slate-600 dark:text-slate-400 font-medium block">

@@ -77,6 +77,20 @@ export async function handleStudentsImportPost(req: Request) {
       name: String(r.name),
     }));
 
+    // Chỉ chấp nhận ID mặc định nếu thực sự thuộc danh mục của cơ sở này
+    const safeDefaultLevelId =
+      default_level_id && existingLevels.some((l) => l.id === default_level_id)
+        ? String(default_level_id)
+        : "";
+    const safeDefaultSubjectId =
+      default_subject_id && existingSubjects.some((s) => s.id === default_subject_id)
+        ? String(default_subject_id)
+        : "";
+    const safeDefaultTeacherId =
+      default_teacher_id && existingTeachers.some((t) => t.id === default_teacher_id)
+        ? String(default_teacher_id)
+        : "";
+
     // Lấy ca học mặc định nếu có
     const slotsRes = await db.execute({
       sql: "SELECT id FROM time_slots WHERE school_id = ? AND is_active = 1 LIMIT 1",
@@ -117,7 +131,7 @@ export async function handleStudentsImportPost(req: Request) {
 
     // Helper khớp giáo viên từ tên
     const matchTeacherId = (rawTeacherName: string): string | null => {
-      if (!rawTeacherName) return default_teacher_id || null;
+      if (!rawTeacherName) return safeDefaultTeacherId || null;
       const clean = rawTeacherName.toLowerCase().trim();
       for (const tc of existingTeachers) {
         const tcName = tc.name.toLowerCase().trim();
@@ -127,7 +141,7 @@ export async function handleStudentsImportPost(req: Request) {
         if (tcName.length >= 2 && clean.includes(tcName)) return tc.id;
         if (mainName && mainName.length >= 3 && clean.includes(mainName)) return tc.id;
       }
-      return default_teacher_id || null;
+      return safeDefaultTeacherId || null;
     };
 
     for (const item of rawStudents) {
@@ -145,7 +159,7 @@ export async function handleStudentsImportPost(req: Request) {
       }
 
       // Match or Auto-create Level (Tự động nhận diện & thêm mới vào Setting nếu chưa có)
-      let matchedLevelId = default_level_id || existingLevels[0]?.id || "";
+      let matchedLevelId = safeDefaultLevelId || existingLevels[0]?.id || "";
       const rawLevelName = item.level_name ? String(item.level_name).trim() : "";
 
       if (rawLevelName) {
@@ -174,7 +188,7 @@ export async function handleStudentsImportPost(req: Request) {
       }
 
       // Match or Auto-create Subject (Tự động nhận diện & thêm mới vào Setting nếu chưa có)
-      let matchedSubjectId = default_subject_id || existingSubjects[0]?.id || null;
+      let matchedSubjectId = safeDefaultSubjectId || existingSubjects[0]?.id || null;
       const rawSubjectName = item.subject_name ? String(item.subject_name).trim() : "";
 
       if (rawSubjectName) {

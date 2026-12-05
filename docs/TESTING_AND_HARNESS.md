@@ -13,7 +13,7 @@
 | **2. Format & Types** | Prettier + TypeScript (`strict: true`) | `npm run format:check` · `npm run typecheck` | Sai chuẩn định dạng code, lỗi kiểu dữ liệu, thiếu trường / null-safety |
 | **3. Static Lint** | [eslint.config.mjs](../eslint.config.mjs) | `npm run lint` | `no-console`, `no-debugger`, `no-alert`, `no-empty`, unused imports/vars, React 19 hooks rules |
 | **4. 13 Guardrails** | [scripts/check-guardrails.js](../scripts/check-guardrails.js) | `npm run check:guardrails` | 13 bất biến kiến trúc (xem Bảng Mục 2 bên dưới) |
-| **5. Unit Tests** | Node Test Runner (`node --test tests/`) | `npm test` | Toàn bộ **86/86** test cases (12 files) cho nghiệp vụ, bảo mật, SePay, AI/Zalo, đồng bộ hiển thị & harness invariants |
+| **5. Unit Tests** | Node Test Runner (`node --test tests/`) | `npm test` | Toàn bộ **89/89** test cases (13 files) cho nghiệp vụ, bảo mật, SePay, AI/Zalo, đồng bộ hiển thị & danh mục đa chi nhánh |
 | **6. Build & CI Gate** | Next.js 16 Turbopack + [ci.yml](../.github/workflows/ci.yml) | `npm run build` · Push/PR `main` | Biên dịch đủ 47 routes trên Node 24 LTS trước khi merge |
 
 > **Hai lệnh tổng hợp chuẩn:**
@@ -42,7 +42,7 @@
 
 ---
 
-## 3. Unit Tests (`tests/unit/` — 86 Test Cases trên 12 Files)
+## 3. Unit Tests (`tests/unit/` — 89 Test Cases trên 13 Files)
 
 Dự án dùng **Node.js built-in test runner (`node:test`)**, không phụ thuộc Jest/Vitest (yêu cầu **Node `>= 22.18.0`** dùng native `.ts` type-stripping).
 
@@ -58,6 +58,7 @@ Dự án dùng **Node.js built-in test runner (`node:test`)**, không phụ thu�
 10. **[sepay-webhook.test.js](../tests/unit/sepay-webhook.test.js) (10 tests):** Độ thuần client `sepayWebhookParser.ts`, Fail-Closed `401` + Dry-Run, chuẩn hóa Bank ID VietQR (`MB`, `VCB`, `ICB`...), đồng bộ `buildVietQrImageUrl`, giờ VN, chống bắt nhầm mã tham chiếu `FT12...`/`CT09...`, đối chiếu STK/subAccount, khớp mã HS/SĐT/anh chị em & đánh giá thiếu tiền/gạch nợ gộp.
 11. **[zalo-bot.test.js](../tests/unit/zalo-bot.test.js) (14 tests):** `extractZaloInboundMessages` (object đơn/lồng/mảng của `getUpdates`, Webhook `body.message`/`sender`, sự kiện `follow`, ảnh/sticker, chuẩn hóa ms), `shouldSendZaloChatIdWelcome` (`follow`/`/start`/nhắn lần đầu/bỏ qua `unfollow`), `dedupeRecentZaloChats`, `isLocalhostUrl`, `buildZaloBotApiUrl`, `truncateZaloText`, `computeZaloWebhookSecret`, nhận diện lỗi `408`/`409`, `formatReplyForZalo`, `splitZaloMessageChunks`, `parseZaloAdminSlashCommand`.
 12. **[display-sync.test.js](../tests/unit/display-sync.test.js) (4 tests):** `resolveStudentTeachers` (ưu tiên tên GV mới nhất & lọc đúng theo Thứ), `parseTeacherAssignments` (fallback `cls.teacher_id`), `calculateStudentTuition` (phụ thu `%`), `buildTuitionReminderMessage` (hiển thị `monthly_override.note`).
+13. **[school-catalog-sync.test.js](../tests/unit/school-catalog-sync.test.js) (3 tests):** `healCrossSchoolStudentCatalogs` (chuẩn hóa danh mục chéo chi nhánh & giữ nguyên `tuition_package_id = NULL` trước `seedDefaults`), `validateStudentCatalogScope` (chặn ID ngoài chi nhánh), `resolveStudentFormCatalogSelection` (khớp tên theo chi nhánh & fallback UI nhất quán DB).
 
 ---
 
@@ -83,3 +84,4 @@ Dự án dùng **Node.js built-in test runner (`node:test`)**, không phụ thu�
 | 2026-12-01 | Kiểm toán & sửa triệt để luồng SePay Webhook / VietQR / đối soát thủ công, bổ sung `tests/unit/sepay-webhook.test.js` (10 tests) & xác minh toàn bộ `npm run verify` | Đạt (80/80 PASS) | Main Agent |
 | 2026-12-01 | Tối giản lấy `Admin Chat ID` Zalo Bot (Hướng 1: tự gửi Chat ID khi Quan tâm / lần đầu, mở khóa Poller chỉ cần Bot Token), mở rộng `zalo-bot.test.js` (+2 tests) & xác minh `npm run verify` | Đạt (82/82 PASS) | Main Agent |
 | 2026-12-05 | Bổ sung `tests/unit/display-sync.test.js` (4 tests) kiểm chứng đồng bộ hiển thị GV/lớp/phụ thu `%`/ghi chú học phí & xác minh toàn bộ `npm run verify` | Đạt (86/86 PASS) | Main Agent |
+| 2026-12-05 | Bổ sung `tests/unit/school-catalog-sync.test.js` (3 tests) kiểm chứng chuẩn hóa danh mục đa chi nhánh, kiểm tra phạm vi ID & đồng bộ dropdown `StudentFormModal` | Đạt (89/89 PASS) | Main Agent |

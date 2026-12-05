@@ -219,21 +219,6 @@ export async function seedDefaults(db: Client): Promise<void> {
     log.error("Auto Seed Multi-Tenant Data Error:", { error: err });
   }
 
-  // Tự động gán gói học phí chuẩn (Theo tháng) cho những học sinh chưa có gói học phí
-  try {
-    const pkg1mCheck = await db.execute(
-      "SELECT id FROM tuition_packages WHERE cycle_unit = 'month' AND cycle_value = 1 LIMIT 1"
-    );
-    if (pkg1mCheck.rows.length > 0) {
-      const defaultPkgId = String(pkg1mCheck.rows[0].id);
-      await db.execute({
-        sql: "UPDATE students SET tuition_package_id = ? WHERE tuition_package_id IS NULL OR tuition_package_id = ''",
-        args: [defaultPkgId],
-      });
-    }
-  } catch (err) {
-    log.debug("Tự gán gói học phí mặc định cho học sinh thất bại", { error: err });
-  }
   // Tự động seed một số thành viên mặc định cho TpTeam nếu chưa có
   try {
     const teamCheck = await db.execute("SELECT COUNT(*) as c FROM system_team_members");

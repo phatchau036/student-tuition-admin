@@ -465,6 +465,11 @@ export default function Dashboard() {
 
   const handleSwitchBranch = (school: DashboardSchoolBranch) => {
     if (currentSchool?.id === school.id) return;
+    setSelectedSubjectFilter("all");
+    setSelectedClassFilter("all");
+    setSelectedTeacherFilter("all");
+    setSelectedLevelFilter("all");
+    setSelectedStudentIds([]);
     setCurrentSchool(school);
     if (typeof window !== "undefined") {
       localStorage.setItem("admin_last_school_id", school.id);
@@ -1368,7 +1373,7 @@ export default function Dashboard() {
 
       {/* Student Form Modal (Create / Edit) */}
       <StudentFormModal
-        key={`student-form-${isStudentModalOpen ? "open" : "closed"}-${studentToEdit?.id || "new"}-${slotPrefill.day || ""}-${slotPrefill.time || ""}`}
+        key={`student-form-${isStudentModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}-${studentToEdit?.id || "new"}-${slotPrefill.day || ""}-${slotPrefill.time || ""}`}
         isOpen={isStudentModalOpen}
         onClose={() => {
           setIsStudentModalOpen(false);

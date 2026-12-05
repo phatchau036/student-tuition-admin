@@ -133,6 +133,14 @@ export async function handleSubjectsPost(req: Request) {
       if (!scopeCheck.ok) return scopeCheck.errorResponse;
 
       await db.execute({
+        sql: "UPDATE students SET subject_id = NULL WHERE subject_id = ?",
+        args: [id],
+      });
+      await db.execute({
+        sql: "UPDATE classes SET subject_id = NULL WHERE subject_id = ?",
+        args: [id],
+      });
+      await db.execute({
         sql: "DELETE FROM subjects WHERE id = ?",
         args: [id],
       });

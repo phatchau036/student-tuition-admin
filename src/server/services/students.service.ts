@@ -21,6 +21,7 @@ import {
 } from "@/lib/authHelper";
 import { syncPendingMakeupsToWallet } from "@/lib/wallet";
 import { getSchoolSettings } from "@/server/settings/schoolSettings";
+import { validateStudentCatalogScope } from "@/server/db/migrate-school-catalog";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/students");
@@ -493,6 +494,15 @@ export async function handleStudentsPost(req: Request) {
         { success: false, message: "Vui lòng điền đầy đủ tên học sinh và level!" },
         { status: 400 }
       );
+    }
+
+    const catalogError = await validateStudentCatalogScope(db, targetSchoolId, {
+      levelId: String(level_id),
+      subjectId: subject_id ? String(subject_id) : null,
+      tuitionPackageId: tuition_package_id ? String(tuition_package_id) : null,
+    });
+    if (catalogError) {
+      return NextResponse.json({ success: false, message: catalogError }, { status: 400 });
     }
 
     const id = `stu-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;

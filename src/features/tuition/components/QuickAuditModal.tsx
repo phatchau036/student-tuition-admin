@@ -65,9 +65,10 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
   // Mode: "current_month" (Chọn nhanh Đã đóng/Chưa đóng cho tháng này hoặc khóa) | "multi_months" (Tick chọn từng tháng)
   const [auditMode, setAuditMode] = useState<"quick_choice" | "matrix">("quick_choice");
   // Khởi tạo từ props — modal được remount bằng `key` mỗi lần mở / đổi học sinh.
-  const [selectedPackageId, setSelectedPackageId] = useState<string>(
-    student?.tuition_package_id || ""
-  );
+  const [selectedPackageId, setSelectedPackageId] = useState<string>(() => {
+    const pkgId = student?.tuition_package_id || "";
+    return pkgId && tuitionPackages.some((p) => p.id === pkgId) ? pkgId : "";
+  });
   const [customAmount, setCustomAmount] = useState<number>(student?.current_tuition || 0);
   const [auditNote, setAuditNote] = useState<string>("");
   const [receiptNumber, setReceiptNumber] = useState<string>("");

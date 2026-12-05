@@ -1,7 +1,7 @@
 /**
  * db/client.ts — Kết nối SQLite duy nhất (singleton) và helper migration idempotent.
  */
-import { createClient, Client } from "@libsql/client";
+import { createClient, type Client } from "@libsql/client";
 import path from "path";
 import fs from "fs";
 import { createLogger } from "@/lib/logger";

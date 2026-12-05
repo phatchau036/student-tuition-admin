@@ -186,6 +186,10 @@ export async function handlePackagesPost(req: Request) {
       );
       if (!scopeCheck.ok) return scopeCheck.errorResponse;
       await db.execute({
+        sql: "UPDATE students SET tuition_package_id = NULL WHERE tuition_package_id = ?",
+        args: [id],
+      });
+      await db.execute({
         sql: "DELETE FROM tuition_packages WHERE id = ?",
         args: [id],
       });

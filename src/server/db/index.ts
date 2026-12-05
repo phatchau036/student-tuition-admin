@@ -14,6 +14,7 @@ import { ensureCoreSchema } from "./schema-core";
 import { ensureDomainSchema } from "./schema-domain";
 import { runDataMigrations } from "./schema-migrations";
 import { seedDefaults } from "./seed";
+import { healCrossSchoolStudentCatalogs } from "./migrate-school-catalog";
 
 export { getDb, safeMigration } from "./client";
 
@@ -33,6 +34,7 @@ export async function initDb(): Promise<void> {
     await ensureDomainSchema(db);
     await runDataMigrations(db);
     await seedDefaults(db);
+    await healCrossSchoolStudentCatalogs(db);
   })().catch((err) => {
     initPromise = null;
     throw err;
