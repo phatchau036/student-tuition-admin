@@ -51,6 +51,7 @@ export interface SettingsModalProps {
   initialSubjects?: Subject[];
   initialSchedulePresets?: SchedulePreset[];
   schoolId?: string;
+  syncVersion?: number;
 }
 
 export const DEFAULT_SCHEDULE_PRESETS: SchedulePreset[] = [

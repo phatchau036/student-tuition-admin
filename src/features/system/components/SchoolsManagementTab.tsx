@@ -280,47 +280,62 @@ export function SchoolsManagementTab({
                         </button>
                       </td>
                       <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-sm">
-                            {isRevealed ? (
-                              <span className="text-amber-300 font-bold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
-                                {adm.password}
-                              </span>
-                            ) : (
-                              <span className="text-slate-500 tracking-widest">••••••••••</span>
-                            )}
-                          </span>
+                        {typeof adm.password === "string" && adm.password.startsWith("scrypt$") ? (
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                              Đã mã hóa
+                            </span>
+                            <button
+                              onClick={() => onRequestResetAdminPass(adm)}
+                              className="p-1 rounded text-slate-400 hover:text-amber-400 hover:bg-amber-500/10 transition"
+                              title="Đặt lại mật khẩu mới cho admin này"
+                            >
+                              <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-sm">
+                              {isRevealed ? (
+                                <span className="text-amber-300 font-bold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                                  {adm.password}
+                                </span>
+                              ) : (
+                                <span className="text-slate-500 tracking-widest">••••••••••</span>
+                              )}
+                            </span>
 
-                          <button
-                            onClick={() => togglePasswordVisibility(adm.id)}
-                            className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-700 transition"
-                            title={isRevealed ? "Ẩn mật khẩu" : "Xem mật khẩu của admin này"}
-                          >
-                            {isRevealed ? (
-                              <EyeOff className="w-4 h-4 text-amber-400" />
-                            ) : (
-                              <Eye className="w-4 h-4" />
-                            )}
-                          </button>
+                            <button
+                              onClick={() => togglePasswordVisibility(adm.id)}
+                              className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-700 transition"
+                              title={isRevealed ? "Ẩn mật khẩu" : "Xem mật khẩu của admin này"}
+                            >
+                              {isRevealed ? (
+                                <EyeOff className="w-4 h-4 text-amber-400" />
+                              ) : (
+                                <Eye className="w-4 h-4" />
+                              )}
+                            </button>
 
-                          <button
-                            onClick={() =>
-                              onCopyToClipboard(String(adm.password ?? ""), "mật khẩu")
-                            }
-                            className="p-1 rounded text-slate-400 hover:text-purple-300 hover:bg-slate-700 transition"
-                            title="Sao chép mật khẩu"
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                          </button>
+                            <button
+                              onClick={() =>
+                                onCopyToClipboard(String(adm.password ?? ""), "mật khẩu")
+                              }
+                              className="p-1 rounded text-slate-400 hover:text-purple-300 hover:bg-slate-700 transition"
+                              title="Sao chép mật khẩu"
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </button>
 
-                          <button
-                            onClick={() => onRequestResetAdminPass(adm)}
-                            className="p-1 rounded text-slate-400 hover:text-amber-400 hover:bg-amber-500/10 transition"
-                            title="Đổi mật khẩu cho admin này (Đá văng tất cả máy đang đăng nhập)"
-                          >
-                            <KeyRound className="w-3.5 h-3.5 text-amber-400" />
-                          </button>
-                        </div>
+                            <button
+                              onClick={() => onRequestResetAdminPass(adm)}
+                              className="p-1 rounded text-slate-400 hover:text-amber-400 hover:bg-amber-500/10 transition"
+                              title="Đổi mật khẩu cho admin này (Đá văng tất cả máy đang đăng nhập)"
+                            >
+                              <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+                            </button>
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4">{adm.school_name}</td>
                       <td className="py-3.5 px-4 font-mono text-slate-400">{adm.school_code}</td>

@@ -144,9 +144,13 @@ export function PackageEditorForm({
               step="any"
               required
               value={newPkgAmount === 0 ? "" : newPkgAmount}
-              onChange={(e) =>
-                onNewPkgAmountChange(e.target.value === "" ? 0 : Number(e.target.value))
-              }
+              onChange={(e) => {
+                const val = e.target.value === "" ? 0 : Number(e.target.value);
+                onNewPkgAmountChange(val);
+                if (!showPromoFields) {
+                  onNewPkgOriginalAmountChange(val);
+                }
+              }}
               className="w-full px-3 py-2 text-xs font-bold text-emerald-700 dark:text-emerald-400 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-white dark:bg-slate-900 outline-none focus:ring-2 focus:ring-emerald-500"
             />
             <span className="absolute right-3 top-2 text-[11px] font-medium text-slate-400">
@@ -160,7 +164,16 @@ export function PackageEditorForm({
         <input
           type="checkbox"
           checked={showPromoFields}
-          onChange={(e) => setShowPromoFields(e.target.checked)}
+          onChange={(e) => {
+            const checked = e.target.checked;
+            setShowPromoFields(checked);
+            if (!checked) {
+              onNewPkgOriginalAmountChange(newPkgAmount);
+              onNewPkgDiscountTypeChange("none");
+              onNewPkgDiscountValueChange(0);
+              onNewPkgBenefitsChange("");
+            }
+          }}
           className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
         />
         <span>Thiết lập giá gốc, mức ưu đãi hoặc quà tặng kèm</span>

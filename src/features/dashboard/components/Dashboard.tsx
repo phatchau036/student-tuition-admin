@@ -189,6 +189,9 @@ export default function Dashboard() {
   const [sepayPrefix, setSepayPrefix] = useState<string>("HP");
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [settingsLoadedSchoolId, setSettingsLoadedSchoolId] = useState<string | null>(null);
+  const [settingsSyncVersion, setSettingsSyncVersion] = useState<number>(0);
+  const [workspaceRefreshVersion, setWorkspaceRefreshVersion] = useState<number>(0);
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState("");
@@ -595,15 +598,22 @@ export default function Dashboard() {
         setSepayAccountNumber(json.data.sepay_account_number || "");
         setSepayBankName(json.data.sepay_bank_name || "");
         setSepayPrefix(json.data.sepay_prefix || "HP");
+        if (Array.isArray(json.data.schools) && json.data.schools.length > 0) {
+          setAvailableSchools(json.data.schools);
+        }
         if (
           json.data.current_school &&
           (!currentSchool ||
             currentSchool.id !== json.data.current_school.id ||
+            currentSchool.name !== json.data.current_school.name ||
+            currentSchool.code !== json.data.current_school.code ||
             currentSchool.address !== json.data.current_school.address ||
             currentSchool.phone !== json.data.current_school.phone)
         ) {
           setCurrentSchool(json.data.current_school);
         }
+        setSettingsLoadedSchoolId(json.data.current_school?.id || targetSchoolId || "default");
+        setSettingsSyncVersion((v) => v + 1);
       }
     } catch (err) {
       log.error("Failed to load settings:", { error: err });
@@ -667,7 +677,9 @@ export default function Dashboard() {
       const json = await res.json();
       if (json.success) {
         setStudents(json.data.students);
-        setBaseTuition(json.data.base_tuition);
+        if (Number(json.data.base_tuition) > 0) {
+          setBaseTuition(json.data.base_tuition);
+        }
       } else if (!silent) {
         showToast(json.message || "Không thể tải danh sách học sinh", "error");
       }
@@ -687,6 +699,7 @@ export default function Dashboard() {
       setClasses([]);
       setTeachers([]);
       setParentFeedbackUnreadCount(0);
+      setSettingsLoadedSchoolId(null);
       return;
     }
 
@@ -704,6 +717,7 @@ export default function Dashboard() {
     loadClasses();
     loadParentFeedbackUnreadCount();
     loadStudents(selectedMonth, currentSchool?.id);
+    setWorkspaceRefreshVersion((v) => v + 1);
   };
 
   const confirmDeleteStudent = async () => {
@@ -719,6 +733,7 @@ export default function Dashboard() {
         showToast(data.message, "success");
         setStudentToDelete(null);
         loadStudents(selectedMonth);
+        loadClasses(currentSchool?.id);
       } else {
         showToast(data.message || "Xóa thất bại", "error");
       }
@@ -835,7 +850,7 @@ export default function Dashboard() {
         const isStudying = (s.status || "studying") === "studying";
         if (s.payment_status === "paid") {
           paid += 1;
-          collected += amount;
+          collected += s.monthly_paid_amount ?? amount;
         } else if (isStudying) {
           unpaid += 1;
           outstanding += amount;
@@ -955,6 +970,7 @@ export default function Dashboard() {
         setSelectedStudentIds([]);
         setBulkConfirmModal(null);
         loadStudents(selectedMonth, undefined, true);
+        loadClasses(currentSchool?.id);
       } else {
         showToast(data.message || "Thao tác hàng loạt thất bại!", "error");
       }
@@ -1231,6 +1247,7 @@ export default function Dashboard() {
                     if (json.success) {
                       showToast(json.message || "Đã gỡ học viên khỏi ca học", "success");
                       loadStudents(selectedMonth, currentSchool?.id, true);
+                      loadClasses(currentSchool?.id);
                       return true;
                     }
                     showToast(json.message || "Không thể gỡ học viên khỏi ca học", "error");
@@ -1309,9 +1326,15 @@ export default function Dashboard() {
               subjects,
               schedulePresets,
             }}
+            settingsLoadedSchoolId={settingsLoadedSchoolId}
+            settingsSyncVersion={settingsSyncVersion}
+            workspaceRefreshVersion={workspaceRefreshVersion}
             onExitWorkspace={() => handleSelectSection("students")}
             onRefresh={handleRefresh}
-            onRefreshStudentsSilent={() => loadStudents(selectedMonth, undefined, true)}
+            onRefreshStudentsSilent={() => {
+              loadStudents(selectedMonth, undefined, true);
+              loadClasses(currentSchool?.id);
+            }}
             onOpenQuickAudit={handleOpenQuickAudit}
           />
         </main>
@@ -1405,6 +1428,7 @@ export default function Dashboard() {
         isOpen={isDetailModalOpen}
         onClose={() => setIsDetailModalOpen(false)}
         student={studentForDetail}
+        schoolId={currentSchool?.id}
         selectedMonth={selectedMonth}
         hasPerm={hasPerm}
         onOpenEdit={(st) => {
@@ -1443,7 +1467,10 @@ export default function Dashboard() {
         onClose={() => setIsChangeStatusModalOpen(false)}
         student={studentForStatusChange}
         schoolId={currentSchool?.id}
-        onSaved={() => loadStudents(selectedMonth, undefined, true)}
+        onSaved={() => {
+          loadStudents(selectedMonth, undefined, true);
+          loadClasses(currentSchool?.id);
+        }}
       />
 
       {/* Quick Audit Modal */}

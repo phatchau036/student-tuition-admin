@@ -192,6 +192,8 @@ export async function handleMakeupsGet(req: Request) {
         makeup_minutes: row.makeup_minutes ? Number(row.makeup_minutes) : undefined,
         makeup_slot_id: row.makeup_slot_id ? String(row.makeup_slot_id) : undefined,
         makeup_teacher_id: row.makeup_teacher_id ? String(row.makeup_teacher_id) : undefined,
+        class_id: row.class_id ? String(row.class_id) : undefined,
+        class_name: row.class_name ? String(row.class_name) : undefined,
         lesson_id: row.lesson_id ? String(row.lesson_id) : undefined,
         note: row.note ? String(row.note) : undefined,
         created_at: String(row.created_at || ""),
@@ -305,13 +307,17 @@ export async function handleMakeupsPost(req: Request) {
       }
 
       // Xác định thời lượng ca nghỉ (mặc định tính từ start - end hoặc getStudentSessionMinutes)
-      const sTime = (absence_start_time || body.start_time || "18:00").trim();
-      const eTime = (absence_end_time || "19:30").trim();
+      const rangeParts =
+        typeof body.time_range === "string" && body.time_range.includes("-")
+          ? body.time_range.split("-").map((p: string) => p.trim())
+          : [];
+      const sTime = (absence_start_time || body.start_time || rangeParts[0] || "18:00").trim();
+      let eTime = (absence_end_time || rangeParts[1] || "").trim();
       let absMin = Number(absence_minutes || body.minutes);
 
       if (!absMin || isNaN(absMin) || absMin <= 0) {
         const [sh, sm] = sTime.split(":").map(Number);
-        const [eh, em] = eTime.split(":").map(Number);
+        const [eh, em] = (eTime || "").split(":").map(Number);
         if (!isNaN(sh) && !isNaN(eh) && eh * 60 + (em || 0) > sh * 60 + (sm || 0)) {
           absMin = eh * 60 + (em || 0) - (sh * 60 + (sm || 0));
         } else {
@@ -322,6 +328,18 @@ export async function handleMakeupsPost(req: Request) {
             log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (route)", { error: err });
           }
           absMin = await getStudentSessionMinutes(student_id, dayName);
+        }
+      }
+
+      if (!eTime) {
+        const [sh, sm] = sTime.split(":").map(Number);
+        if (!isNaN(sh) && absMin > 0) {
+          const endTotalMin = sh * 60 + (isNaN(sm) ? 0 : sm) + absMin;
+          const eh = Math.floor(endTotalMin / 60) % 24;
+          const em = endTotalMin % 60;
+          eTime = `${String(eh).padStart(2, "0")}:${String(em).padStart(2, "0")}`;
+        } else {
+          eTime = "19:30";
         }
       }
 
@@ -763,6 +781,13 @@ export async function handleMakeupsPost(req: Request) {
         ],
       });
 
+      const persistedLessonRes = await db.execute({
+        sql: "SELECT id FROM lessons WHERE student_id = ? AND date = ? AND start_time = ? LIMIT 1",
+        args: [targetStudentId, makeup_date, sStart],
+      });
+      const persistedLessonId =
+        persistedLessonRes.rows.length > 0 ? String(persistedLessonRes.rows[0].id) : lessonId;
+
       // Cập nhật bản ghi makeup_classes
       await db.execute({
         sql: `UPDATE makeup_classes 
@@ -779,7 +804,7 @@ export async function handleMakeupsPost(req: Request) {
           targetSlotId || null,
           makeup_teacher_id || null,
           targetClassId || null,
-          lessonId,
+          persistedLessonId,
           note || "",
           makeup_id,
         ],
@@ -872,13 +897,20 @@ export async function handleMakeupsPost(req: Request) {
             sql: "DELETE FROM lessons WHERE id = ?",
             args: [String(mk.lesson_id)],
           });
+        } else if (mk.student_id && mk.makeup_date) {
+          await db.execute({
+            sql: "DELETE FROM lessons WHERE student_id = ? AND date = ? AND kind = 'makeup' AND status = 'scheduled'",
+            args: [String(mk.student_id), String(mk.makeup_date)],
+          });
         }
       }
 
       await db.execute({
         sql: `UPDATE makeup_classes 
               SET makeup_date = NULL, makeup_time = NULL, makeup_start_time = NULL, 
-                  makeup_end_time = NULL, makeup_slot_id = NULL, lesson_id = NULL, status = 'pending' 
+                  makeup_end_time = NULL, makeup_minutes = NULL, makeup_slot_id = NULL,
+                  makeup_teacher_id = NULL, class_id = NULL, lesson_id = NULL, note = '',
+                  status = 'pending' 
               WHERE id = ?`,
         args: [makeup_id],
       });

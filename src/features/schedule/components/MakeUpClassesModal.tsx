@@ -80,6 +80,7 @@ interface MakeUpClassesModalProps {
   students: Student[];
   initialStudentId?: string;
   schoolId?: string;
+  refreshVersion?: number;
   onRefresh: () => void;
 }
 
@@ -90,6 +91,7 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
   students,
   initialStudentId,
   schoolId,
+  refreshVersion = 0,
   onRefresh,
 }) => {
   const { showToast } = useToast();
@@ -210,15 +212,11 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
 
   useEffect(() => {
     if (isOpen || inlineMode) {
-      if (initialStudentId) {
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo/tải dữ liệu một lần khi mount; modal remount bằng `key` mỗi lần mở nên không đồng bộ theo prop.
-        setSelectedStudentFilter(initialStudentId);
-        setReportStudentId(initialStudentId);
-      }
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Tải danh sách học bù mỗi khi mở/lọc/làm mới.
       loadMakeups();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component, chỉ gọi khi mở modal/mount; thêm vào deps sẽ gây gọi lại vô hạn. Sẽ chuyển sang useCallback ở Giai đoạn 2.
-  }, [isOpen, inlineMode, selectedStudentFilter, initialStudentId, schoolId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component.
+  }, [isOpen, inlineMode, selectedStudentFilter, schoolId, refreshVersion]);
 
   // Tự động load lịch sử khi đổi tab hoặc đổi học sinh lọc
   useEffect(() => {
@@ -379,14 +377,17 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
     setMakeupMinutes(initialMin);
     handleUpdateMakeupTimes("18:00", initialMin);
 
-    // Đọc quỹ giờ bù của học sinh
+    // Đọc quỹ giờ bù mới nhất (ưu tiên student_wallet từ API /api/makeups)
     const targetStudent = students.find((s) => s.id === item.student_id);
-    if (targetStudent) {
-      setWalletData({
-        balance_minutes: targetStudent.balance_minutes ?? 0,
-        available_minutes: targetStudent.available_minutes ?? 0,
-      });
-    }
+    setWalletData(
+      item.student_wallet ||
+        (targetStudent
+          ? {
+              balance_minutes: targetStudent.balance_minutes ?? 0,
+              available_minutes: targetStudent.available_minutes ?? 0,
+            }
+          : { balance_minutes: 0, available_minutes: 0 })
+    );
   };
 
   // Submit Báo Nghỉ (Tích Lũy Giờ Bù)
@@ -515,7 +516,7 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
         showToast(json.message, "success");
         await loadMakeups();
         onRefresh();
-      }
+      } else showToast(json.message || "Xác nhận hoàn thành thất bại!", "error");
     } catch {
       showToast("Lỗi kết nối máy chủ!", "error");
     }
@@ -533,7 +534,7 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
         showToast(json.message, "success");
         await loadMakeups();
         onRefresh();
-      }
+      } else showToast(json.message || "Hủy lịch thất bại!", "error");
     } catch {
       showToast("Lỗi kết nối máy chủ!", "error");
     }
@@ -554,7 +555,7 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
         setDeleteConfirmId(null);
         await loadMakeups();
         onRefresh();
-      }
+      } else showToast(json.message || "Xóa bản ghi thất bại!", "error");
     } catch {
       showToast("Lỗi kết nối máy chủ!", "error");
     } finally {

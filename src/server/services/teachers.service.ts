@@ -8,7 +8,11 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { requireAdminPermission, resolveSchoolScopeForAdmin } from "@/lib/authHelper";
+import {
+  requireAdminPermission,
+  requireAnyAdminPermission,
+  resolveSchoolScopeForAdmin,
+} from "@/lib/authHelper";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/teachers");
@@ -16,7 +20,15 @@ const log = createLogger("api/teachers");
 export async function handleTeachersGet(req: Request) {
   try {
     await initDb();
-    const auth = await requireAdminPermission(req, "teachers.manage");
+    const auth = await requireAnyAdminPermission(req, [
+      "teachers.manage",
+      "students.view",
+      "schedule.matrix",
+      "schedule.consult",
+      "classes.manage",
+      "attendance.manage",
+      "staff.manage",
+    ]);
     if (!auth.authorized) return auth.errorResponse!;
     const db = getDb();
     const { searchParams } = new URL(req.url);

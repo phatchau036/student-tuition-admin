@@ -106,6 +106,9 @@ interface DashboardWorkspacesProps {
   classes: ClassRoom[];
   teachers: Teacher[];
   schoolSettings: DashboardSchoolSettingsBundle;
+  settingsLoadedSchoolId?: string | null;
+  settingsSyncVersion?: number;
+  workspaceRefreshVersion?: number;
   onExitWorkspace: () => void;
   onRefresh: () => void;
   onRefreshStudentsSilent: () => void;
@@ -131,6 +134,9 @@ export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
   classes,
   teachers,
   schoolSettings,
+  settingsLoadedSchoolId = null,
+  settingsSyncVersion = 0,
+  workspaceRefreshVersion = 0,
   onExitWorkspace,
   onRefresh,
   onRefreshStudentsSilent,
@@ -176,6 +182,7 @@ export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
             students={students}
             schoolId={currentSchool?.id}
             defaultMinutesPerSession={schoolSettings.defaultMinutesPerSession}
+            refreshVersion={workspaceRefreshVersion}
             onRefresh={onRefresh}
           />
         )}
@@ -188,6 +195,7 @@ export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
             onClose={onExitWorkspace}
             students={students}
             schoolId={currentSchool?.id}
+            refreshVersion={workspaceRefreshVersion}
             onRefresh={onRefresh}
           />
         )}
@@ -201,6 +209,7 @@ export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
             selectedMonth={selectedMonth}
             monthFormat={schoolSettings.monthFormat}
             schoolId={currentSchool?.id}
+            refreshVersion={workspaceRefreshVersion}
             onRefreshData={onRefreshStudentsSilent}
           />
         )}
@@ -240,6 +249,7 @@ export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
             initialMonth={selectedMonth}
             monthFormat={schoolSettings.monthFormat}
             schoolId={currentSchool?.id}
+            refreshVersion={workspaceRefreshVersion}
             canAuditTuition={hasPerm("tuition.audit")}
             onPaymentUpdated={onRefreshStudentsSilent}
           />
@@ -261,6 +271,7 @@ export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
             sepayPrefix={schoolSettings.sepayPrefix}
             currentAdminName={adminUser?.full_name || adminUser?.username || "Lễ tân"}
             canRemind={hasPerm("tuition.remind")}
+            refreshVersion={workspaceRefreshVersion}
             onOpenQuickAudit={onOpenQuickAudit}
           />
         )}
@@ -323,6 +334,7 @@ export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
             schoolName={currentSchool?.name}
             teachers={teachers}
             subjects={schoolSettings.subjects}
+            refreshVersion={workspaceRefreshVersion}
             onRefresh={onRefresh}
             initialTab="teachers"
             hasPerm={hasPerm}
@@ -330,48 +342,54 @@ export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
           />
         )}
 
-        {manageTab === "settings" && (
-          <SettingsModal
-            key={`inline-settings-${currentSchool?.id || "none"}`}
-            isOpen={true}
-            inlineMode
-            onClose={onExitWorkspace}
-            onSaved={onRefresh}
-            initialBaseTuition={schoolSettings.baseTuition}
-            initialDurationMode={schoolSettings.durationMode}
-            initialMonthFormat={schoolSettings.monthFormat}
-            initialDefaultHours={schoolSettings.defaultHours}
-            initialDefaultSessions={schoolSettings.defaultSessions}
-            initialDefaultStudyTime={schoolSettings.defaultStudyTime}
-            initialMaxStudents={schoolSettings.maxStudents}
-            initialCrowdedThreshold={schoolSettings.crowdedThreshold}
-            initialCapacityMode={schoolSettings.capacityMode}
-            initialReconciliationMode={schoolSettings.reconciliationMode}
-            initialSepayApiKey={schoolSettings.sepayApiKey}
-            initialSepayAccountNumber={schoolSettings.sepayAccountNumber}
-            initialSepayBankName={schoolSettings.sepayBankName}
-            initialSepayPrefix={schoolSettings.sepayPrefix}
-            initialDefaultMinutesPerSession={schoolSettings.defaultMinutesPerSession}
-            initialZaloReminderMode={schoolSettings.zaloReminderMode}
-            initialZaloBotToken={schoolSettings.zaloBotToken}
-            initialZaloOaSecretKey={schoolSettings.zaloOaSecretKey}
-            initialZaloAccessToken={schoolSettings.zaloAccessToken}
-            initialZaloTemplateId={schoolSettings.zaloTemplateId}
-            initialZaloBotName={schoolSettings.zaloBotName}
-            initialZaloAdminChatId={schoolSettings.zaloAdminChatId}
-            initialZaloNotifyPayment={schoolSettings.zaloNotifyPayment}
-            initialZaloNotifyStudentAbsence={schoolSettings.zaloNotifyStudentAbsence}
-            initialZaloNotifyTeacherLeave={schoolSettings.zaloNotifyTeacherLeave}
-            initialZaloNotifyParentFeedback={schoolSettings.zaloNotifyParentFeedback}
-            initialTimeSlots={schoolSettings.timeSlots}
-            initialLevelSurcharges={schoolSettings.levels}
-            initialDiscountPresets={schoolSettings.discountPresets}
-            initialTuitionPackages={schoolSettings.tuitionPackages}
-            initialSubjects={schoolSettings.subjects}
-            initialSchedulePresets={schoolSettings.schedulePresets}
-            schoolId={currentSchool?.id}
-          />
-        )}
+        {manageTab === "settings" &&
+          (currentSchool?.id && settingsLoadedSchoolId !== currentSchool.id ? (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-10 text-center text-xs font-medium text-slate-500 dark:text-slate-400">
+              Đang tải cấu hình chi nhánh...
+            </div>
+          ) : (
+            <SettingsModal
+              key={`inline-settings-${currentSchool?.id || "none"}`}
+              isOpen={true}
+              inlineMode
+              syncVersion={settingsSyncVersion}
+              onClose={onExitWorkspace}
+              onSaved={onRefresh}
+              initialBaseTuition={schoolSettings.baseTuition}
+              initialDurationMode={schoolSettings.durationMode}
+              initialMonthFormat={schoolSettings.monthFormat}
+              initialDefaultHours={schoolSettings.defaultHours}
+              initialDefaultSessions={schoolSettings.defaultSessions}
+              initialDefaultStudyTime={schoolSettings.defaultStudyTime}
+              initialMaxStudents={schoolSettings.maxStudents}
+              initialCrowdedThreshold={schoolSettings.crowdedThreshold}
+              initialCapacityMode={schoolSettings.capacityMode}
+              initialReconciliationMode={schoolSettings.reconciliationMode}
+              initialSepayApiKey={schoolSettings.sepayApiKey}
+              initialSepayAccountNumber={schoolSettings.sepayAccountNumber}
+              initialSepayBankName={schoolSettings.sepayBankName}
+              initialSepayPrefix={schoolSettings.sepayPrefix}
+              initialDefaultMinutesPerSession={schoolSettings.defaultMinutesPerSession}
+              initialZaloReminderMode={schoolSettings.zaloReminderMode}
+              initialZaloBotToken={schoolSettings.zaloBotToken}
+              initialZaloOaSecretKey={schoolSettings.zaloOaSecretKey}
+              initialZaloAccessToken={schoolSettings.zaloAccessToken}
+              initialZaloTemplateId={schoolSettings.zaloTemplateId}
+              initialZaloBotName={schoolSettings.zaloBotName}
+              initialZaloAdminChatId={schoolSettings.zaloAdminChatId}
+              initialZaloNotifyPayment={schoolSettings.zaloNotifyPayment}
+              initialZaloNotifyStudentAbsence={schoolSettings.zaloNotifyStudentAbsence}
+              initialZaloNotifyTeacherLeave={schoolSettings.zaloNotifyTeacherLeave}
+              initialZaloNotifyParentFeedback={schoolSettings.zaloNotifyParentFeedback}
+              initialTimeSlots={schoolSettings.timeSlots}
+              initialLevelSurcharges={schoolSettings.levels}
+              initialDiscountPresets={schoolSettings.discountPresets}
+              initialTuitionPackages={schoolSettings.tuitionPackages}
+              initialSubjects={schoolSettings.subjects}
+              initialSchedulePresets={schoolSettings.schedulePresets}
+              schoolId={currentSchool?.id}
+            />
+          ))}
       </div>
     );
   }

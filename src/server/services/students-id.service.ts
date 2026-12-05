@@ -53,12 +53,51 @@ export async function handleStudentsIdPut(
       discount_reason,
     } = body;
 
+    const admin = authCheck.admin!;
+    const canManageTuition =
+      admin.is_owner === 1 ||
+      admin.permissions.includes("*") ||
+      admin.permissions.includes("tuition.view") ||
+      admin.permissions.includes("tuition.override");
+
+    const cleanPhoneDigits = phone ? String(phone).replace(/\D/g, "") : "";
     const formattedZalo =
       zalo_link && zalo_link.trim() !== ""
         ? zalo_link.startsWith("http")
           ? zalo_link
-          : `https://zalo.me/${phone.replace(/\D/g, "")}`
-        : `https://zalo.me/${phone?.replace(/\D/g, "")}`;
+          : cleanPhoneDigits
+            ? `https://zalo.me/${cleanPhoneDigits}`
+            : ""
+        : cleanPhoneDigits
+          ? `https://zalo.me/${cleanPhoneDigits}`
+          : "";
+
+    let finalTuitionPkgId = tuition_package_id || null;
+    let finalIsDiscountEnabled = is_discount_enabled ? 1 : 0;
+    let finalDiscountPercent = Number(discount_percent) || 0;
+    let finalDiscountReason = discount_reason ? String(discount_reason).trim() : "";
+
+    if (
+      !canManageTuition ||
+      is_discount_enabled === undefined ||
+      tuition_package_id === undefined
+    ) {
+      const existingRes = await db.execute({
+        sql: "SELECT tuition_package_id, is_discount_enabled, discount_percent, discount_reason FROM students WHERE id = ? LIMIT 1",
+        args: [id],
+      });
+      if (existingRes.rows.length > 0) {
+        const cur = existingRes.rows[0];
+        if (!canManageTuition || tuition_package_id === undefined) {
+          finalTuitionPkgId = cur.tuition_package_id ? String(cur.tuition_package_id) : null;
+        }
+        if (!canManageTuition || is_discount_enabled === undefined) {
+          finalIsDiscountEnabled = Number(cur.is_discount_enabled || 0);
+          finalDiscountPercent = Number(cur.discount_percent || 0);
+          finalDiscountReason = cur.discount_reason ? String(cur.discount_reason) : "";
+        }
+      }
+    }
 
     await db.execute({
       sql: `UPDATE students 
@@ -68,7 +107,7 @@ export async function handleStudentsIdPut(
             WHERE id = ?`,
       args: [
         name.trim(),
-        phone.trim(),
+        phone ? phone.trim() : "",
         formattedZalo,
         zalo_chat_id ? String(zalo_chat_id).trim() : null,
         level_id,
@@ -76,7 +115,7 @@ export async function handleStudentsIdPut(
         class_id || null,
         time_slot_id || "",
         teacher_id || null,
-        tuition_package_id || null,
+        finalTuitionPkgId,
         start_date ? String(start_date).trim() : null,
         duration_mode || "by_hours",
         Number(sessions_per_week) || 3,
@@ -85,9 +124,9 @@ export async function handleStudentsIdPut(
         study_time_detail || "",
         schedule_details_json || "[]",
         schedule_preset_name !== undefined ? String(schedule_preset_name).trim() : "",
-        is_discount_enabled ? 1 : 0,
-        Number(discount_percent) || 0,
-        discount_reason ? String(discount_reason).trim() : "",
+        finalIsDiscountEnabled,
+        finalDiscountPercent,
+        finalDiscountReason,
         id,
       ],
     });
@@ -312,14 +351,15 @@ export async function handleStudentsIdPatch(
       }
     }
 
-    // Không còn ca học nào => gỡ học viên khỏi lớp để không còn tính vào sĩ số lớp
+    // Không còn ca học nào => gỡ học viên khỏi lớp và xóa kiểu lịch để không tự gợi ý lại
     const nextClassId =
       remaining.length > 0 && studentRow.class_id ? String(studentRow.class_id) : null;
 
     await db.execute({
       sql: `UPDATE students
             SET schedule_details_json = ?, registered_days = ?, study_time_detail = ?,
-                sessions_per_week = ?, hours_per_week = ?, class_id = ?
+                sessions_per_week = ?, hours_per_week = ?, class_id = ?,
+                schedule_preset_name = CASE WHEN ? = 0 THEN '' ELSE schedule_preset_name END
             WHERE id = ?`,
       args: [
         JSON.stringify(remaining),
@@ -328,6 +368,7 @@ export async function handleStudentsIdPatch(
         remaining.length,
         totalHours,
         nextClassId,
+        remaining.length,
         id,
       ],
     });

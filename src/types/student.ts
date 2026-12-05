@@ -29,6 +29,10 @@ export interface MakeUpClass {
   lesson_id?: string;
   note?: string;
   created_at?: string;
+  student_wallet?: {
+    balance_minutes: number;
+    available_minutes: number;
+  };
 }
 
 export interface StudentStatusLog {
@@ -59,6 +63,8 @@ export interface Student {
   level_id: string;
   level_name?: string;
   level_surcharge?: number;
+  level_surcharge_raw?: number;
+  level_surcharge_type?: "fixed" | "percent";
   level_sort_order?: number;
   subject_id?: string;
   subject_name?: string;
@@ -112,6 +118,8 @@ export interface Student {
   payment_status?: "paid" | "unpaid"; // 'paid' = Đã đóng, 'unpaid' = Cần đóng tiền
   payment_period_desc?: string; // Ví dụ: "Đã đóng tới tháng 12/2026" hoặc "Đã đóng tháng 10/2026"
   payment_id?: string; // ID của bản ghi payment nếu đã đóng
+  paid_amount?: number; // Tổng số tiền thực thu của kỳ đã đóng
+  monthly_paid_amount?: number; // Tiền thực thu quy đổi bình quân cho tháng đang xét
 
   // Công nợ nợ cũ cộng dồn & cảnh báo nợ quá 1 tháng
   unpaid_months_count?: number; // Số tháng nợ liên tiếp (>= 1, 2, 3...)

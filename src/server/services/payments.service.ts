@@ -182,6 +182,7 @@ export async function handlePaymentsGet(req: Request) {
       end_period: String(row.end_period),
       status: String(row.status) as "paid" | "unpaid",
       note: String(row.note || ""),
+      receipt_number: row.receipt_number ? String(row.receipt_number) : "",
       created_at: String(row.created_at || ""),
     }));
 

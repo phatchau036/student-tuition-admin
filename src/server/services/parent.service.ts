@@ -8,7 +8,11 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { calculateStudentTuition, getPreviousMonthStr } from "@/lib/tuition";
+import {
+  calculateStudentTuition,
+  getPreviousMonthStr,
+  resolveStudentTeachers,
+} from "@/lib/tuition";
 import { syncPendingMakeupsToWallet } from "@/lib/wallet";
 import { getParentFromRequest, resolveSchoolIdByHost } from "@/lib/authHelper";
 import { createParentToken } from "@/lib/sessionToken";
@@ -69,12 +73,14 @@ export async function handleParentPost(req: Request) {
                  COALESCE(sc.phone, (SELECT phone FROM schools LIMIT 1), '') as school_phone,
                  l.level_name, l.surcharge_amount as level_surcharge, l.surcharge_type as level_surcharge_type,
                  tc.name as teacher_name, tc.phone as teacher_phone, tc.color as teacher_color,
+                 c.name as class_name, c.room as class_room, c.teacher_assignments_json as class_teacher_assignments_json,
                  sub.name as subject_name,
                  pkg.name as tuition_package_name, pkg.amount as tuition_package_amount
           FROM students s
           LEFT JOIN schools sc ON s.school_id = sc.id
           LEFT JOIN level_surcharges l ON s.level_id = l.id
           LEFT JOIN teachers tc ON s.teacher_id = tc.id
+          LEFT JOIN classes c ON s.class_id = c.id
           LEFT JOIN subjects sub ON s.subject_id = sub.id
           LEFT JOIN tuition_packages pkg ON s.tuition_package_id = pkg.id
           WHERE (UPPER(s.student_code) = UPPER(?) OR s.id = ?)
@@ -93,12 +99,14 @@ export async function handleParentPost(req: Request) {
                  COALESCE(sc.phone, (SELECT phone FROM schools LIMIT 1), '') as school_phone,
                  l.level_name, l.surcharge_amount as level_surcharge, l.surcharge_type as level_surcharge_type,
                  tc.name as teacher_name, tc.phone as teacher_phone, tc.color as teacher_color,
+                 c.name as class_name, c.room as class_room, c.teacher_assignments_json as class_teacher_assignments_json,
                  sub.name as subject_name,
                  pkg.name as tuition_package_name, pkg.amount as tuition_package_amount
           FROM students s
           LEFT JOIN schools sc ON s.school_id = sc.id
           LEFT JOIN level_surcharges l ON s.level_id = l.id
           LEFT JOIN teachers tc ON s.teacher_id = tc.id
+          LEFT JOIN classes c ON s.class_id = c.id
           LEFT JOIN subjects sub ON s.subject_id = sub.id
           LEFT JOIN tuition_packages pkg ON s.tuition_package_id = pkg.id
           WHERE ((replace(replace(replace(s.phone, ' ', ''), '.', ''), '-', '') LIKE ? AND ? != '')
@@ -204,10 +212,49 @@ export async function handleParentPost(req: Request) {
         }
       }
 
+      const distinctSchoolIds = Array.from(
+        new Set(studentsRes.rows.map((r) => String(r.school_id || resolvedSchoolId)))
+      );
+      const teachersBySchoolMap = new Map<string, Array<{ id: string; name: string }>>();
+      if (distinctSchoolIds.length > 0) {
+        const scPlaceholders = distinctSchoolIds.map(() => "?").join(",");
+        const tcRes = await db.execute({
+          sql: `SELECT id, name, school_id FROM teachers WHERE is_active = 1 AND school_id IN (${scPlaceholders})`,
+          args: distinctSchoolIds,
+        });
+        for (const t of tcRes.rows) {
+          const sid = String(t.school_id || resolvedSchoolId);
+          const list = teachersBySchoolMap.get(sid) || [];
+          list.push({ id: String(t.id), name: String(t.name) });
+          teachersBySchoolMap.set(sid, list);
+        }
+      }
+
       const studentsData = [];
 
       for (const st of studentsRes.rows) {
         const studentId = String(st.id);
+        const stSchoolId = String(st.school_id || resolvedSchoolId);
+        const teacherResolved = resolveStudentTeachers(
+          {
+            teacher_id: st.teacher_id ? String(st.teacher_id) : undefined,
+            teacher_name: st.teacher_name ? String(st.teacher_name) : undefined,
+            class_id: st.class_id ? String(st.class_id) : undefined,
+            class_teacher_assignments_json: st.class_teacher_assignments_json
+              ? String(st.class_teacher_assignments_json)
+              : undefined,
+            study_time_detail: String(st.study_time_detail || ""),
+            schedule_details_json: String(st.schedule_details_json || "[]"),
+            registered_days: String(st.registered_days || ""),
+          },
+          teachersBySchoolMap.get(stSchoolId) || []
+        );
+        const resolvedTeacherName =
+          teacherResolved.teacherDisplay && teacherResolved.teacherDisplay !== "Chưa gán GV"
+            ? teacherResolved.teacherDisplay
+            : st.teacher_name
+              ? String(st.teacher_name)
+              : "Chưa phân công";
 
         // Fetch makeups for this student
         const makeupsRes = await db.execute({
@@ -308,7 +355,7 @@ export async function handleParentPost(req: Request) {
           school_phone: String(st.school_phone || ""),
           subject_name: st.subject_name ? String(st.subject_name) : "",
           level_name: String(st.level_name || "Chưa phân loại"),
-          teacher_name: st.teacher_name ? String(st.teacher_name) : "Chưa phân công",
+          teacher_name: resolvedTeacherName,
           teacher_phone: st.teacher_phone ? String(st.teacher_phone) : "",
           teacher_color: String(st.teacher_color || "indigo"),
           duration_mode: String(st.duration_mode || "by_hours"),
@@ -316,7 +363,10 @@ export async function handleParentPost(req: Request) {
             st.sessions_per_week === null || st.sessions_per_week === undefined
               ? 3
               : Number(st.sessions_per_week),
-          hours_per_week: Number(st.hours_per_week || 3),
+          hours_per_week:
+            st.hours_per_week === null || st.hours_per_week === undefined
+              ? 3
+              : Number(st.hours_per_week),
           registered_days: String(st.registered_days || ""),
           study_time_detail: String(st.study_time_detail || ""),
           schedule_details_json: String(st.schedule_details_json || "[]"),
@@ -355,6 +405,8 @@ export async function handleParentPost(req: Request) {
             id: String(m.id),
             absence_date: String(m.absence_date),
             absence_reason: String(m.absence_reason || ""),
+            absence_minutes: m.absence_minutes ? Number(m.absence_minutes) : undefined,
+            makeup_minutes: m.makeup_minutes ? Number(m.makeup_minutes) : undefined,
             status: String(m.status),
             makeup_date: m.makeup_date ? String(m.makeup_date) : undefined,
             makeup_time: m.makeup_time ? String(m.makeup_time) : undefined,

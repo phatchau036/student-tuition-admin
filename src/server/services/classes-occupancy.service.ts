@@ -232,7 +232,7 @@ export async function handleClassesOccupancyGet(req: Request) {
 
         return {
           teacher_id: sh.teacher_id,
-          teacher_name: sh.teacher_name || teacherNameMap[sh.teacher_id] || "Giáo viên",
+          teacher_name: teacherNameMap[sh.teacher_id] || sh.teacher_name || "Giáo viên",
           start_time: shStart,
           end_time: shEnd,
           role: sh.role || "",

@@ -140,30 +140,60 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
           ) : null}
 
           {(() => {
+            let items: DbRow[] = [];
             try {
-              const items = JSON.parse(activeStudent.override_items_json || "[]");
-              if (Array.isArray(items) && items.length > 0) {
-                return items.map((it: DbRow, idx: number) => (
-                  <div
-                    key={it.id || idx}
-                    className={`flex items-center justify-between text-xs font-medium pl-2 border-l-2 ${
-                      it.type === "add"
-                        ? "border-amber-400 text-amber-700 dark:text-amber-400"
-                        : "border-indigo-400 text-indigo-700 dark:text-indigo-400"
-                    }`}
-                  >
-                    <span>
-                      {it.type === "add" ? "+" : "-"} {it.name}:
-                    </span>
-                    <span className="tabular-nums">
-                      {it.type === "add" ? "+" : "-"}
-                      {formatVND(it.amount)}
-                    </span>
-                  </div>
-                ));
-              }
+              const parsed = JSON.parse(activeStudent.override_items_json || "[]");
+              if (Array.isArray(parsed)) items = parsed;
             } catch (err) {
               log.debug("Bỏ qua lỗi đọc JSON điều chỉnh học phí", { error: err });
+            }
+            const ovNote = activeStudent.override_note?.trim() || "";
+            if (items.length > 0) {
+              return (
+                <>
+                  {items.map((it: DbRow, idx: number) => (
+                    <div
+                      key={it.id || idx}
+                      className={`flex items-center justify-between text-xs font-medium pl-2 border-l-2 ${
+                        it.type === "add"
+                          ? "border-amber-400 text-amber-700 dark:text-amber-400"
+                          : "border-indigo-400 text-indigo-700 dark:text-indigo-400"
+                      }`}
+                    >
+                      <span>
+                        {it.type === "add" ? "+" : "-"} {it.name}:
+                      </span>
+                      <span className="tabular-nums">
+                        {it.type === "add" ? "+" : "-"}
+                        {formatVND(it.amount)}
+                      </span>
+                    </div>
+                  ))}
+                  {ovNote && (
+                    <div className="text-[11px] italic text-amber-700 dark:text-amber-400 pl-2">
+                      Ghi chú: {ovNote}
+                    </div>
+                  )}
+                </>
+              );
+            }
+            if (activeStudent.is_override) {
+              const diff = activeStudent.current_tuition - activeStudent.standard_tuition;
+              return (
+                <div
+                  className={`flex items-center justify-between text-xs font-medium pl-2 border-l-2 ${
+                    diff >= 0
+                      ? "border-amber-400 text-amber-700 dark:text-amber-400"
+                      : "border-indigo-400 text-indigo-700 dark:text-indigo-400"
+                  }`}
+                >
+                  <span>Điều chỉnh tháng ({ovNote || "Tùy chỉnh riêng"}):</span>
+                  <span className="tabular-nums">
+                    {diff >= 0 ? "+" : "-"}
+                    {formatVND(Math.abs(diff))}
+                  </span>
+                </div>
+              );
             }
             return null;
           })()}

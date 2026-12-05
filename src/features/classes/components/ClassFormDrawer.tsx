@@ -49,8 +49,8 @@ export const ClassFormDrawer: React.FC<ClassFormDrawerProps> = ({
 
   const [name, setName] = useState(() => editingClass?.name || "");
   const [code, setCode] = useState(() => editingClass?.code || "");
-  const [subjectId, setSubjectId] = useState(
-    () => editingClass?.subject_id || subjects[0]?.id || ""
+  const [subjectId, setSubjectId] = useState(() =>
+    editingClass ? editingClass.subject_id || "" : subjects[0]?.id || ""
   );
   const [maxStudents, setMaxStudents] = useState<number>(() => editingClass?.max_students || 15);
   const [room, setRoom] = useState(() => (editingClass ? editingClass.room || "" : "Phòng 101"));

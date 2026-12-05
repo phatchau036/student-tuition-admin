@@ -167,7 +167,7 @@ export async function handleClassesPost(req: Request) {
       await db.execute({
         sql: `UPDATE classes 
               SET name = ?, code = ?, subject_id = ?, teacher_id = ?, max_students = ?, 
-                  room = ?, schedule_json = ?, teacher_assignments_json = ?, color = ?, note = ?, status = ?
+                  room = ?, schedule_json = ?, teacher_assignments_json = ?, color = ?, note = COALESCE(?, note), status = ?
               WHERE id = ?`,
         args: [
           name.trim(),
@@ -179,7 +179,7 @@ export async function handleClassesPost(req: Request) {
           scheduleStr,
           teacherAssignmentsStr,
           color || "indigo",
-          note ? note.trim() : "",
+          note !== undefined ? String(note).trim() : null,
           status || "active",
           id,
         ],

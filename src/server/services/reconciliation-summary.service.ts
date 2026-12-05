@@ -138,7 +138,10 @@ export async function handleReconciliationSummaryGet(req: Request) {
       if (isPaid) {
         paidCount++;
         const payRecord = paidRecordsMap[studentId];
-        const actualPaid = payRecord?.amount ? Number(payRecord.amount) : studentFee;
+        const actualPaid =
+          payRecord && payRecord.amount !== undefined && payRecord.amount !== null
+            ? Number(payRecord.amount)
+            : studentFee;
         totalActualRevenue += actualPaid;
       } else {
         if (status === "studying") {

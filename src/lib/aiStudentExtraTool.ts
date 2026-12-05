@@ -108,7 +108,7 @@ export async function manageTuitionOverrideAction(
     sql: `INSERT INTO student_monthly_tuitions (id, student_id, month, amount, note, items_json, updated_at)
           VALUES (?, ?, ?, ?, ?, '[]', CURRENT_TIMESTAMP)
           ON CONFLICT(student_id, month) DO UPDATE SET
-            amount = excluded.amount, note = excluded.note, updated_at = CURRENT_TIMESTAMP`,
+            amount = excluded.amount, note = excluded.note, items_json = excluded.items_json, updated_at = CURRENT_TIMESTAMP`,
     args: [id, st.id, month, finalAmount, note],
   });
 

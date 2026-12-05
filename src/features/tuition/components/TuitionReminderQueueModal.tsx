@@ -38,6 +38,7 @@ interface TuitionReminderQueueModalProps {
   sepayPrefix?: string;
   currentAdminName?: string;
   canRemind?: boolean;
+  refreshVersion?: number;
   onOpenQuickAudit?: (student: Student) => void;
 }
 
@@ -64,6 +65,7 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
   sepayPrefix = "HP",
   currentAdminName = "Lễ tân",
   canRemind = true,
+  refreshVersion = 0,
   onOpenQuickAudit,
 }) => {
   const { showToast } = useToast();
@@ -124,8 +126,8 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo/tải dữ liệu một lần khi mount; modal remount bằng `key` mỗi lần mở nên không đồng bộ theo prop.
       fetchReminders(selectedMonth);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component, chỉ gọi khi mở modal/mount; thêm vào deps sẽ gây gọi lại vô hạn. Sẽ chuyển sang useCallback ở Giai đoạn 2.
-  }, [isOpen, selectedMonth]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component, chỉ gọi khi mở modal/mount hoặc khi Dashboard làm mới dữ liệu.
+  }, [isOpen, inlineMode, selectedMonth, refreshVersion]);
 
   // Lọc danh sách học sinh cần đóng học phí (chưa đóng hoặc nợ dồn)
   const unpaidStudents = useMemo(() => {

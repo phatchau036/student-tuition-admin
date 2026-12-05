@@ -43,7 +43,9 @@ export async function handleAdminAttendanceGet(req: Request) {
         JOIN students st ON l.student_id = st.id
         LEFT JOIN classes c ON l.class_id = c.id
         LEFT JOIN teachers tc ON l.teacher_id = tc.id
-        WHERE l.date = ? AND (st.school_id = ? OR (? = 'school-default' AND (st.school_id IS NULL OR st.school_id = '' OR st.school_id = 'school-default')))
+        WHERE l.date = ?
+          AND l.status IN ('attended', 'absent_excused', 'absent_unexcused')
+          AND (st.school_id = ? OR (? = 'school-default' AND (st.school_id IS NULL OR st.school_id = '' OR st.school_id = 'school-default')))
       `,
       args: [date, schoolId, schoolId],
     });
@@ -143,7 +145,13 @@ export async function handleAdminAttendancePost(req: Request) {
         homework,
         rating,
       } = rec;
-      if (!student_id || !start_time || !status) continue;
+      if (
+        !student_id ||
+        !start_time ||
+        !["attended", "absent_excused", "absent_unexcused"].includes(String(status))
+      ) {
+        continue;
+      }
 
       const pMinutes = Number(planned_minutes) || 90;
       const actualMin = status === "attended" ? pMinutes : 0;
@@ -165,7 +173,8 @@ export async function handleAdminAttendancePost(req: Request) {
             teacher_id = COALESCE(excluded.teacher_id, lessons.teacher_id),
             teacher_notes = excluded.teacher_notes,
             homework = excluded.homework,
-            rating = excluded.rating
+            rating = excluded.rating,
+            created_by = 'admin'
         `,
         args: [
           lessonId,
@@ -186,7 +195,7 @@ export async function handleAdminAttendancePost(req: Request) {
       // Nếu là buổi học bù và có mặt -> đánh dấu completed trong makeup_classes
       if (status === "attended") {
         const mkCheck = await db.execute({
-          sql: `SELECT id, makeup_minutes, absence_minutes FROM makeup_classes
+          sql: `SELECT id, lesson_id, makeup_minutes, absence_minutes FROM makeup_classes
                 WHERE student_id = ? AND makeup_date = ? AND status = 'scheduled' LIMIT 1`,
           args: [student_id, date],
         });
@@ -197,6 +206,12 @@ export async function handleAdminAttendancePost(req: Request) {
             sql: `UPDATE makeup_classes SET status = 'completed' WHERE id = ?`,
             args: [mk.id],
           });
+          if (mk.lesson_id) {
+            await db.execute({
+              sql: `UPDATE lessons SET status = 'attended', actual_minutes = ? WHERE id = ? AND status = 'scheduled'`,
+              args: [usedMin, String(mk.lesson_id)],
+            });
+          }
           await appendLedger({
             studentId: student_id,
             type: "CONSUME",

@@ -98,7 +98,7 @@ export async function executeAiCoreActionTool(
 
       if (status === "attended") {
         const mkCheck = await db.execute({
-          sql: `SELECT id, makeup_minutes, absence_minutes FROM makeup_classes
+          sql: `SELECT id, lesson_id, makeup_minutes, absence_minutes FROM makeup_classes
                 WHERE student_id = ? AND makeup_date = ? AND status = 'scheduled' LIMIT 1`,
           args: [st.id, targetDate],
         });
@@ -109,6 +109,12 @@ export async function executeAiCoreActionTool(
             sql: "UPDATE makeup_classes SET status = 'completed' WHERE id = ?",
             args: [mk.id],
           });
+          if (mk.lesson_id) {
+            await db.execute({
+              sql: "UPDATE lessons SET status = 'attended', actual_minutes = ? WHERE id = ? AND status = 'scheduled'",
+              args: [usedMin, String(mk.lesson_id)],
+            });
+          }
           await appendLedger({
             studentId: st.id,
             type: "CONSUME",

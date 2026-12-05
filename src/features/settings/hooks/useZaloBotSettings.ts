@@ -168,6 +168,7 @@ export function useZaloBotSettings({
         showToast("Đã kích hoạt Webhook thành công với Zalo Bot!", "success");
         setWebhookInfoUrl(currentWebhookUrl);
         setWebhookConflictHint(false);
+        onZaloPersisted({ zaloBotToken: trimmedToken });
       } else {
         showToast(data.message || "Không thể kích hoạt Webhook!", "error");
       }
@@ -176,7 +177,7 @@ export function useZaloBotSettings({
     } finally {
       setIsSettingWebhook(false);
     }
-  }, [zaloBotToken, currentWebhookUrl, getRequestHeaders, showToast]);
+  }, [zaloBotToken, currentWebhookUrl, getRequestHeaders, onZaloPersisted, showToast]);
 
   const handleCheckWebhookInfo = useCallback(async () => {
     const trimmedToken = zaloBotToken.trim();

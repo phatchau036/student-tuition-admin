@@ -343,6 +343,10 @@ export default function TeacherPortal() {
         { headers: getTeacherHeaders(false) }
       );
       const json = await res.json();
+      if (json.success && json.data) {
+        if (Array.isArray(json.data.students)) setStudents(json.data.students);
+        if (Array.isArray(json.data.makeups)) setMakeups(json.data.makeups);
+      }
       if (json.success && json.data?.lessons_on_date) {
         const recordsMap: Record<string, AttendanceRecordState> = {};
         const keys = new Set<string>();

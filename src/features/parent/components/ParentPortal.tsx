@@ -148,7 +148,11 @@ export default function ParentPortal() {
     return headers;
   };
 
-  async function handleLoginWithPhone(phoneToAuth: string, isAutoRestore = false) {
+  async function handleLoginWithPhone(
+    phoneToAuth: string,
+    isAutoRestore = false,
+    preserveStudentId?: string
+  ) {
     if (!phoneToAuth || !phoneToAuth.trim()) {
       showToast("Vui lòng nhập số điện thoại hoặc mã học viên!", "error");
       return;
@@ -167,8 +171,12 @@ export default function ParentPortal() {
           localStorage.setItem("parent_token", data.token);
         }
         localStorage.setItem("parent_phone", phoneToAuth.trim());
-        setStudents(data.data.students || []);
-        setActiveStudentIndex(0);
+        const nextStudents: StudentData[] = data.data.students || [];
+        setStudents(nextStudents);
+        const preservedIdx = preserveStudentId
+          ? nextStudents.findIndex((s) => s.id === preserveStudentId)
+          : -1;
+        setActiveStudentIndex(preservedIdx >= 0 ? preservedIdx : 0);
         if (data.data.month_format) setMonthFormat(data.data.month_format);
         if (data.data.bank_info) setBankInfo(data.data.bank_info);
         if (data.data.zalo_bot) setZaloBotInfo(data.data.zalo_bot);
@@ -251,7 +259,7 @@ export default function ParentPortal() {
 
   const refreshStudentData = async () => {
     if (phoneNumber) {
-      await handleLoginWithPhone(phoneNumber);
+      await handleLoginWithPhone(phoneNumber, false, activeStudent?.id);
     }
   };
 
@@ -310,12 +318,18 @@ export default function ParentPortal() {
     try {
       setIsSubmittingAbsence(true);
       let sessionMin = 90;
+      let startStr = "18:00";
+      let endStr = "19:30";
       if (chosenLesson.timeRange && chosenLesson.timeRange.includes("-")) {
         const [start, end] = chosenLesson.timeRange.split("-").map((s) => s.trim());
+        if (start) startStr = start;
+        if (end) endStr = end;
         const [sh, sm] = start.split(":").map(Number);
         const [eh, em] = end.split(":").map(Number);
         const diff = eh * 60 + (em || 0) - (sh * 60 + (sm || 0));
         if (diff > 0) sessionMin = diff;
+      } else if (chosenLesson.timeRange) {
+        startStr = chosenLesson.timeRange.trim() || "18:00";
       }
 
       const res = await fetch("/api/makeups", {
@@ -328,7 +342,9 @@ export default function ParentPortal() {
           absence_reason: absenceReason.trim(),
           minutes: sessionMin,
           time_range: chosenLesson.timeRange,
-          start_time: chosenLesson.timeRange?.split("-")[0]?.trim() || "18:00",
+          start_time: startStr,
+          absence_start_time: startStr,
+          absence_end_time: endStr,
         }),
       });
       const data = await res.json();
@@ -460,7 +476,7 @@ export default function ParentPortal() {
         setMakeupDate("");
         setSelectedSlotId("");
         setMakeupNote("");
-        refreshStudentData();
+        await refreshStudentData();
       } else {
         showToast(data.message || "Xếp lịch học bù thất bại", "error");
       }

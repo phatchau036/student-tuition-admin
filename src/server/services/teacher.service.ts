@@ -455,7 +455,8 @@ export async function handleTeacherGet(req: Request) {
     const lessonsRes = await db.execute({
       sql: `SELECT l.* FROM lessons l
             JOIN students st ON l.student_id = st.id
-            WHERE l.date = ? AND st.school_id = ?`,
+            WHERE l.date = ? AND st.school_id = ?
+              AND l.status IN ('attended', 'absent_excused', 'absent_unexcused')`,
       args: [targetDate, teacherSchoolId],
     });
     const lessonsMap: DbRow = {};
@@ -909,7 +910,7 @@ export async function handleTeacherPost(req: Request) {
 
         if (status === "attended") {
           const mkCheck = await db.execute({
-            sql: `SELECT id, makeup_minutes, absence_minutes FROM makeup_classes
+            sql: `SELECT id, lesson_id, makeup_minutes, absence_minutes FROM makeup_classes
                   WHERE student_id = ? AND makeup_date = ? AND status = 'scheduled' LIMIT 1`,
             args: [recStudentId, date],
           });
@@ -920,6 +921,12 @@ export async function handleTeacherPost(req: Request) {
               sql: `UPDATE makeup_classes SET status = 'completed' WHERE id = ?`,
               args: [mk.id],
             });
+            if (mk.lesson_id) {
+              await db.execute({
+                sql: `UPDATE lessons SET status = 'attended', actual_minutes = ? WHERE id = ? AND status = 'scheduled'`,
+                args: [usedMin, String(mk.lesson_id)],
+              });
+            }
             await appendLedger({
               studentId: String(recStudentId),
               type: "CONSUME",

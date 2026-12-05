@@ -16,6 +16,7 @@ interface StatusLogModalProps {
   selectedMonth: string;
   monthFormat?: MonthFormat;
   schoolId?: string;
+  refreshVersion?: number;
   onRefreshData?: () => void;
 }
 
@@ -26,6 +27,7 @@ export const StatusLogModal: React.FC<StatusLogModalProps> = ({
   selectedMonth,
   monthFormat = "vietnamese",
   schoolId,
+  refreshVersion = 0,
   onRefreshData,
 }) => {
   const { showToast } = useToast();
@@ -96,9 +98,9 @@ export const StatusLogModal: React.FC<StatusLogModalProps> = ({
   useEffect(() => {
     // `filterMonth` đã khởi tạo từ prop khi mount (modal remount bằng `key`), effect chỉ tải dữ liệu.
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Đây là tải dữ liệu bất đồng bộ khi mở modal, không đồng bộ state từ props.
-    if (isOpen || inlineMode) loadLogs(selectedMonth);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Chỉ chạy khi mở modal/đổi tháng; loader là hàm trong component.
-  }, [isOpen, inlineMode, selectedMonth, schoolId]);
+    if (isOpen || inlineMode) loadLogs(filterMonth || selectedMonth);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Chỉ chạy khi mở modal/đổi tháng hoặc khi Dashboard làm mới dữ liệu; loader là hàm trong component.
+  }, [isOpen, inlineMode, selectedMonth, schoolId, refreshVersion]);
 
   // Cho học sinh học lại ngay từ modal
   const handleResumeStudent = async (studentId: string, studentName: string) => {

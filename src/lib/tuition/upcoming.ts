@@ -227,35 +227,70 @@ export function resolveStudentTeachers(
     try {
       const assignments = JSON.parse(student.class_teacher_assignments_json);
       if (Array.isArray(assignments) && assignments.length > 0) {
-        // Tách giờ bắt đầu/kết thúc học sinh đang học
-        let stStartH = 18;
+        // Trích xuất giờ bắt đầu mặc định nếu chưa có trong schedule_details_json
+        let fallbackStartH = 18;
+        if (student.study_time_detail) {
+          const match = student.study_time_detail.match(/(\d{1,2})(?::(\d{2})|h)/);
+          if (match) fallbackStartH = parseInt(match[1], 10);
+        }
+
+        // Xây dựng danh sách slot (Thứ + Giờ bắt đầu) thực tế của học viên
+        const studentSlots: Array<{ day: string; startHour: number }> = [];
         if (student.schedule_details_json) {
           try {
             const items = JSON.parse(student.schedule_details_json);
-            if (Array.isArray(items) && items.length > 0 && items[0].start_time) {
-              stStartH = parseInt(items[0].start_time.split(":")[0], 10);
+            if (Array.isArray(items)) {
+              for (const item of items as DbRow[]) {
+                const day = String(item.day || "").trim();
+                const parsedH = item.start_time
+                  ? parseInt(String(item.start_time).split(":")[0], 10)
+                  : NaN;
+                const startHour = Number.isFinite(parsedH) ? parsedH : fallbackStartH;
+                if (day || item.start_time) {
+                  studentSlots.push({ day, startHour });
+                }
+              }
             }
           } catch {
             /* Bỏ qua có chủ đích: lỗi không ảnh hưởng luồng chính. */
           }
-        } else if (student.study_time_detail) {
-          const match = student.study_time_detail.match(/(\d{1,2})(?::(\d{2})|h)/);
-          if (match) stStartH = parseInt(match[1], 10);
         }
 
-        // Lọc các giáo viên đứng ca trùng với giờ của học sinh
-        const matched = assignments.filter((a: DbRow) => {
-          if (!a.start_time || !a.end_time) return true;
-          const [sh] = a.start_time.split(":").map(Number);
-          const [eh] = a.end_time.split(":").map(Number);
-          return stStartH >= sh && stStartH < eh;
-        });
+        if (studentSlots.length === 0 && student.registered_days) {
+          const days = student.registered_days
+            .split(",")
+            .map((d) => d.trim())
+            .filter(Boolean);
+          for (const day of days) {
+            studentSlots.push({ day, startHour: fallbackStartH });
+          }
+        }
+
+        if (studentSlots.length === 0) {
+          studentSlots.push({ day: "", startHour: fallbackStartH });
+        }
+
+        // Lọc các giáo viên đứng ca trùng đồng thời cả Thứ và Khung giờ của học sinh
+        const matched = assignments.filter((a: DbRow) =>
+          studentSlots.some((slot) => {
+            const matchDay =
+              !a.day ||
+              a.day === "Tất cả các ngày" ||
+              !slot.day ||
+              String(a.day).includes(slot.day);
+            if (!matchDay) return false;
+            if (!a.start_time || !a.end_time) return true;
+            const [sh] = String(a.start_time).split(":").map(Number);
+            const [eh] = String(a.end_time).split(":").map(Number);
+            return slot.startHour >= sh && slot.startHour < eh;
+          })
+        );
 
         const targetList = matched.length > 0 ? matched : assignments;
         const names = Array.from(
           new Set(
             targetList
-              .map((a: DbRow) => a.teacher_name || teacherMap.get(a.teacher_id))
+              .map((a: DbRow) => teacherMap.get(a.teacher_id) || a.teacher_name)
               .filter(Boolean)
           )
         ) as string[];

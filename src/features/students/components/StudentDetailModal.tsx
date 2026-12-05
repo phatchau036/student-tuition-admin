@@ -30,6 +30,7 @@ interface StudentDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   student: Student | null;
+  schoolId?: string;
   selectedMonth: string;
   onOpenStatusChange: (student: Student) => void;
   onOpenZaloReminder: (student: Student) => void;
@@ -44,6 +45,7 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
   isOpen,
   onClose,
   student,
+  schoolId,
   selectedMonth,
   onOpenStatusChange,
   onOpenZaloReminder,
@@ -66,7 +68,8 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
     const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
     const headers: Record<string, string> = {};
     if (token) headers["Authorization"] = `Bearer ${token}`;
-    if (student?.school_id) headers["x-school-id"] = student.school_id;
+    const sid = schoolId || student?.school_id;
+    if (sid) headers["x-school-id"] = sid;
     return headers;
   };
 
@@ -383,7 +386,12 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                         <div className="flex items-center justify-between py-0.5 text-emerald-600 dark:text-emerald-400">
                           <span className="flex items-center gap-1 font-semibold">
                             <Plus className="w-3 h-3 stroke-[2.5]" /> Phụ thu level (
-                            {student.level_name || "Trình độ"}):
+                            {student.level_name || "Trình độ"}
+                            {student.level_surcharge_type === "percent" &&
+                            student.level_surcharge_raw
+                              ? ` · +${student.level_surcharge_raw}%`
+                              : ""}
+                            ):
                           </span>
                           <span className="font-mono font-black">
                             +{formatVND(student.level_surcharge)}
@@ -416,40 +424,75 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                       {/* 4. Điều chỉnh riêng tháng này (nếu có override) */}
                       {student.monthly_override &&
                         (() => {
+                          let items: DbRow[] = [];
                           try {
-                            const items = JSON.parse(student.monthly_override.items_json || "[]");
-                            if (Array.isArray(items) && items.length > 0) {
-                              return items.map((it: DbRow) => (
-                                <div
-                                  key={it.id}
-                                  className={`flex items-center justify-between py-0.5 ${
-                                    it.type === "add"
-                                      ? "text-indigo-600 dark:text-indigo-400"
-                                      : "text-rose-600 dark:text-rose-400"
-                                  }`}
-                                >
-                                  <span className="flex items-center gap-1 font-semibold">
-                                    {it.type === "add" ? (
-                                      <Plus className="w-3 h-3" />
-                                    ) : (
-                                      <Minus className="w-3 h-3" />
-                                    )}
-                                    Điều chỉnh tháng ({it.name}):
-                                  </span>
-                                  <span className="font-mono font-black">
-                                    {it.type === "add" ? "+" : "-"}
-                                    {formatVND(it.amount)}
-                                  </span>
-                                </div>
-                              ));
-                            }
+                            const parsed = JSON.parse(student.monthly_override.items_json || "[]");
+                            if (Array.isArray(parsed)) items = parsed;
                           } catch (err) {
                             log.debug(
                               "Bỏ qua lỗi không ảnh hưởng luồng chính (StudentDetailModal)",
                               { error: err }
                             );
                           }
-                          return null;
+                          const ovNote = student.monthly_override.note?.trim() || "";
+                          if (items.length > 0) {
+                            return (
+                              <>
+                                {items.map((it: DbRow) => (
+                                  <div
+                                    key={it.id}
+                                    className={`flex items-center justify-between py-0.5 ${
+                                      it.type === "add"
+                                        ? "text-indigo-600 dark:text-indigo-400"
+                                        : "text-rose-600 dark:text-rose-400"
+                                    }`}
+                                  >
+                                    <span className="flex items-center gap-1 font-semibold">
+                                      {it.type === "add" ? (
+                                        <Plus className="w-3 h-3" />
+                                      ) : (
+                                        <Minus className="w-3 h-3" />
+                                      )}
+                                      Điều chỉnh tháng ({it.name}):
+                                    </span>
+                                    <span className="font-mono font-black">
+                                      {it.type === "add" ? "+" : "-"}
+                                      {formatVND(it.amount)}
+                                    </span>
+                                  </div>
+                                ))}
+                                {ovNote && (
+                                  <div className="text-[11px] italic text-amber-600 dark:text-amber-400 pl-4">
+                                    Ghi chú: {ovNote}
+                                  </div>
+                                )}
+                              </>
+                            );
+                          }
+                          const diff =
+                            student.monthly_override.amount - (student.standard_tuition ?? 0);
+                          return (
+                            <div
+                              className={`flex items-center justify-between py-0.5 ${
+                                diff >= 0
+                                  ? "text-indigo-600 dark:text-indigo-400"
+                                  : "text-rose-600 dark:text-rose-400"
+                              }`}
+                            >
+                              <span className="flex items-center gap-1 font-semibold">
+                                {diff >= 0 ? (
+                                  <Plus className="w-3 h-3" />
+                                ) : (
+                                  <Minus className="w-3 h-3" />
+                                )}
+                                Điều chỉnh tháng ({ovNote || "Tùy chỉnh riêng"}):
+                              </span>
+                              <span className="font-mono font-black">
+                                {diff >= 0 ? "+" : "-"}
+                                {formatVND(Math.abs(diff))}
+                              </span>
+                            </div>
+                          );
                         })()}
 
                       {/* 5. Nợ cũ cộng dồn (nếu có) */}
@@ -598,7 +641,7 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                 <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
                   <span className="text-slate-400 font-medium">Thời lượng hàng tuần:</span>
                   <span className="font-bold text-slate-800 dark:text-slate-200">
-                    {student.hours_per_week || 3} tiếng / tuần ({student.sessions_per_week || 3}{" "}
+                    {student.hours_per_week ?? 0} tiếng / tuần ({student.sessions_per_week ?? 0}{" "}
                     buổi)
                   </span>
                 </div>

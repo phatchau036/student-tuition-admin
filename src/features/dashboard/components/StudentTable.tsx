@@ -556,7 +556,10 @@ export const StudentTable: React.FC<StudentTableProps> = ({
                       <div className="text-slate-500 dark:text-slate-400">
                         {student.level_name}
                         {student.level_surcharge && student.level_surcharge > 0
-                          ? ` (+${formatVND(student.level_surcharge)})`
+                          ? student.level_surcharge_type === "percent" &&
+                            student.level_surcharge_raw
+                            ? ` (+${student.level_surcharge_raw}% · ${formatVND(student.level_surcharge)})`
+                            : ` (+${formatVND(student.level_surcharge)})`
                           : ""}
                       </div>
                     </td>
@@ -570,7 +573,7 @@ export const StudentTable: React.FC<StudentTableProps> = ({
                         <Clock className="w-3 h-3 text-slate-400 shrink-0" />
                         <span className="font-mono truncate">
                           {student.study_time_detail || t.flexible_hours_slot} ·{" "}
-                          {student.hours_per_week || 3}h/tuần
+                          {student.hours_per_week ?? 0}h/tuần
                         </span>
                       </div>
                     </td>
@@ -599,11 +602,15 @@ export const StudentTable: React.FC<StudentTableProps> = ({
                             <div className="text-[11px] text-amber-600 dark:text-amber-400">
                               Giảm {student.discount_percent}%
                             </div>
-                          ) : isCustom ? (
-                            <div className="text-[11px] text-amber-600 dark:text-amber-400">
-                              Điều chỉnh tháng
-                            </div>
                           ) : null}
+                          {isCustom && (
+                            <div
+                              className="text-[11px] text-amber-600 dark:text-amber-400 truncate max-w-[150px]"
+                              title={student.monthly_override?.note || "Điều chỉnh tháng"}
+                            >
+                              {student.monthly_override?.note || "Điều chỉnh tháng"}
+                            </div>
+                          )}
                         </div>
                       )}
                     </td>

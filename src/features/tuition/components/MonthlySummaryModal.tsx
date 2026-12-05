@@ -25,6 +25,7 @@ interface MonthlySummaryModalProps {
   initialMonth: string;
   monthFormat?: MonthFormat;
   schoolId?: string;
+  refreshVersion?: number;
   canAuditTuition?: boolean;
   onPaymentUpdated?: () => void;
 }
@@ -56,6 +57,7 @@ export const MonthlySummaryModal: React.FC<MonthlySummaryModalProps> = ({
   initialMonth,
   monthFormat = "vietnamese",
   schoolId,
+  refreshVersion = 0,
   canAuditTuition = false,
   onPaymentUpdated,
 }) => {
@@ -94,7 +96,7 @@ export const MonthlySummaryModal: React.FC<MonthlySummaryModalProps> = ({
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo/tải dữ liệu một lần khi mount; modal remount bằng `key` mỗi lần mở nên không đồng bộ theo prop.
       loadSummary(selectedMonth);
     }
-  }, [isOpen, inlineMode, selectedMonth, loadSummary]);
+  }, [isOpen, inlineMode, selectedMonth, refreshVersion, loadSummary]);
 
   if (!isOpen && !inlineMode) return null;
 

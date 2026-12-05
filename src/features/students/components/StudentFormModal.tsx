@@ -77,6 +77,26 @@ function calculateDurationHours(start: string, end: string): number {
   return Math.max(0.5, Math.round((diffMinutes / 60) * 10) / 10);
 }
 
+function parseSessionDurationHours(timeStr: string): number | null {
+  const clean = String(timeStr || "").replace(
+    /(?:Thứ\s*[2-7]|Chủ\s*Nhật|CN|T[2-7]|S7|C7)\b/gi,
+    " "
+  );
+  const match = clean.match(
+    /(\d{1,2})(?:\s*h\s*(\d{2})?|\s*:\s*(\d{2}))?\s*[-–to~]\s*(\d{1,2})(?:\s*h\s*(\d{2})?|\s*:\s*(\d{2}))?/i
+  );
+  if (!match) return null;
+  const sH = parseInt(match[1], 10);
+  const sM = parseInt(match[2] || match[3] || "0", 10);
+  let eH = parseInt(match[4], 10);
+  const eM = parseInt(match[5] || match[6] || "0", 10);
+  if (isNaN(sH) || isNaN(eH) || sH < 0 || sH > 23) return null;
+  if (eH < sH && eH <= 5) eH += 12;
+  const diff = eH * 60 + (isNaN(eM) ? 0 : eM) - (sH * 60 + (isNaN(sM) ? 0 : sM));
+  if (diff <= 0 || diff > 480) return null;
+  return Math.round((diff / 60) * 10) / 10;
+}
+
 export const StudentFormModal: React.FC<StudentFormModalProps> = ({
   isOpen,
   onClose,
@@ -188,7 +208,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       setZaloChatId(studentToEdit.zalo_chat_id || "");
       setShowZaloBotSection(Boolean(studentToEdit.zalo_chat_id));
       setLevelId(studentToEdit.level_id || (levels[0]?.id ?? ""));
-      setSubjectId(studentToEdit.subject_id || (subjects[0]?.id ?? ""));
+      setSubjectId(studentToEdit.subject_id || "");
       setClassId(studentToEdit.class_id || "");
       setTimeSlotId(studentToEdit.time_slot_id || (timeSlots[0]?.id ?? ""));
       setTeacherId(studentToEdit.class_id ? "" : studentToEdit.teacher_id || "");
@@ -451,10 +471,11 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       return;
     }
 
-    const finalSessions = selectedDays.length;
-    const finalHours = Math.round(selectedDays.length * sessionHours * 10) / 10;
-    const finalRegisteredDays = selectedDays.join(", ");
     const finalStudyTimeDetail = fixedSessionTime.trim() || "18:00 - 19:00";
+    const effectiveSessionHours = parseSessionDurationHours(finalStudyTimeDetail) ?? sessionHours;
+    const finalSessions = selectedDays.length;
+    const finalHours = Math.round(selectedDays.length * effectiveSessionHours * 10) / 10;
+    const finalRegisteredDays = selectedDays.join(", ");
 
     // Tự động đồng bộ schedule_details_json để ma trận xếp lớp nhận diện chính xác
     // Chuẩn hóa tách giờ thông minh: tránh trường hợp chuỗi chứa dải ngày như "T2, T4 (17h - 18h30)" làm hỏng start_time
@@ -496,7 +517,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       day: d,
       start_time: startPart,
       end_time: endPart,
-      hours: sessionHours,
+      hours: effectiveSessionHours,
     }));
 
     try {
@@ -510,35 +531,37 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       if (token) headers["Authorization"] = `Bearer ${token}`;
       if (schoolId) headers["x-school-id"] = schoolId;
 
+      const payload: Record<string, unknown> = {
+        school_id: schoolId || undefined,
+        name: name.trim(),
+        phone: phone.trim(),
+        zalo_chat_id: zaloChatId.trim(),
+        level_id: levelId,
+        subject_id: subjectId || null,
+        class_id: classId || null,
+        time_slot_id: timeSlotId || timeSlots[0]?.id || "",
+        teacher_id: classId ? null : teacherId || null,
+        start_date: startDate.trim() || null,
+        duration_mode: "by_sessions",
+        sessions_per_week: finalSessions,
+        hours_per_week: finalHours,
+        registered_days: finalRegisteredDays,
+        study_time_detail: finalStudyTimeDetail,
+        schedule_details_json: JSON.stringify(autoItems),
+        schedule_preset_name:
+          selectedPresetName || schedulePresets.find((p) => p.id === selectedPresetId)?.name || "",
+      };
+      if (!isEdit || canManageTuition) {
+        payload.tuition_package_id = tuitionPackageId || null;
+        payload.is_discount_enabled = isDiscountEnabled ? 1 : 0;
+        payload.discount_percent = isDiscountEnabled ? Number(discountPercent) || 0 : 0;
+        payload.discount_reason = isDiscountEnabled ? discountReason.trim() : "";
+      }
+
       const res = await fetch(url, {
         method,
         headers,
-        body: JSON.stringify({
-          school_id: schoolId || undefined,
-          name: name.trim(),
-          phone: phone.trim(),
-          zalo_chat_id: zaloChatId.trim(),
-          level_id: levelId,
-          subject_id: subjectId || null,
-          class_id: classId || null,
-          time_slot_id: timeSlotId || timeSlots[0]?.id || "",
-          teacher_id: classId ? null : teacherId || null,
-          tuition_package_id: tuitionPackageId || null,
-          start_date: startDate.trim() || null,
-          duration_mode: "by_sessions",
-          sessions_per_week: finalSessions,
-          hours_per_week: finalHours,
-          registered_days: finalRegisteredDays,
-          study_time_detail: finalStudyTimeDetail,
-          schedule_details_json: JSON.stringify(autoItems),
-          schedule_preset_name:
-            selectedPresetName ||
-            schedulePresets.find((p) => p.id === selectedPresetId)?.name ||
-            "",
-          is_discount_enabled: isDiscountEnabled ? 1 : 0,
-          discount_percent: isDiscountEnabled ? Number(discountPercent) || 0 : 0,
-          discount_reason: isDiscountEnabled ? discountReason.trim() : "",
-        }),
+        body: JSON.stringify(payload),
       });
 
       const data = await res.json();
@@ -792,7 +815,11 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                     levels.map((lvl) => (
                       <option key={lvl.id} value={lvl.id}>
                         {lvl.level_name}
-                        {canViewTuition ? ` (+${formatVND(lvl.surcharge_amount)})` : ""}
+                        {canViewTuition && lvl.surcharge_amount > 0
+                          ? lvl.surcharge_type === "percent"
+                            ? ` (+${lvl.surcharge_amount}%)`
+                            : ` (+${formatVND(lvl.surcharge_amount)})`
+                          : ""}
                       </option>
                     ))
                   )}
@@ -952,7 +979,12 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                 <input
                   type="text"
                   value={fixedSessionTime}
-                  onChange={(e) => setFixedSessionTime(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFixedSessionTime(val);
+                    const parsedH = parseSessionDurationHours(val);
+                    if (parsedH !== null) setSessionHours(parsedH);
+                  }}
                   placeholder="18:00 - 19:30"
                   className="w-full px-3 py-2 text-xs font-bold font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
                 />

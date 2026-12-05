@@ -38,16 +38,26 @@ export async function handleTeachersIdPut(
       working_shifts_json,
       is_active,
     } = body;
-    const slotJson = JSON.stringify(Array.isArray(assigned_slot_ids) ? assigned_slot_ids : []);
-    const shiftJson =
-      typeof working_shifts_json === "string"
-        ? working_shifts_json
-        : JSON.stringify(working_shifts_json || []);
+    const maxStudentsVal = max_students !== undefined ? Number(max_students) || 10 : null;
+    const slotJsonVal =
+      assigned_slot_ids !== undefined
+        ? JSON.stringify(Array.isArray(assigned_slot_ids) ? assigned_slot_ids : [])
+        : null;
+    const shiftJsonVal =
+      working_shifts_json !== undefined
+        ? typeof working_shifts_json === "string"
+          ? working_shifts_json
+          : JSON.stringify(working_shifts_json || [])
+        : null;
 
     try {
       await db.execute({
         sql: `UPDATE teachers 
-              SET name = ?, phone = ?, email = ?, specialty = ?, color = ?, max_students = ?, assigned_slot_ids = ?, working_shifts_json = ?, is_active = ?
+              SET name = ?, phone = ?, email = ?, specialty = ?, color = ?,
+                  max_students = COALESCE(?, max_students),
+                  assigned_slot_ids = COALESCE(?, assigned_slot_ids),
+                  working_shifts_json = COALESCE(?, working_shifts_json),
+                  is_active = ?
               WHERE id = ?`,
         args: [
           name.trim(),
@@ -55,9 +65,9 @@ export async function handleTeachersIdPut(
           email?.trim() || "",
           specialty?.trim() || "",
           color || "indigo",
-          Number(max_students) || 10,
-          slotJson,
-          shiftJson,
+          maxStudentsVal,
+          slotJsonVal,
+          shiftJsonVal,
           is_active ? 1 : 0,
           id,
         ],

@@ -34,6 +34,7 @@ interface StaffManagementModalProps {
   schoolName?: string;
   teachers?: Teacher[];
   subjects?: Subject[];
+  refreshVersion?: number;
   onRefresh?: () => void;
   initialTab?: "teachers" | "staff" | "roles";
   hasPerm?: (permKey: string) => boolean;
@@ -95,6 +96,7 @@ export const StaffManagementModal: React.FC<StaffManagementModalProps> = ({
   schoolName = "Trung tâm",
   teachers = [],
   subjects = [],
+  refreshVersion = 0,
   onRefresh,
   initialTab = "teachers",
   hasPerm,
@@ -102,7 +104,14 @@ export const StaffManagementModal: React.FC<StaffManagementModalProps> = ({
 }) => {
   const { showToast } = useToast();
   const canManageStaff = Boolean(isOwner || (hasPerm ? hasPerm("staff.manage") : false));
-  const [activeTab, setActiveTab] = useState<"teachers" | "staff" | "roles">(initialTab);
+  const canManageTeachers = Boolean(isOwner || !hasPerm || hasPerm("teachers.manage"));
+  const resolvedInitialTab =
+    !canManageTeachers && canManageStaff
+      ? initialTab === "roles"
+        ? "roles"
+        : "staff"
+      : initialTab;
+  const [activeTab, setActiveTab] = useState<"teachers" | "staff" | "roles">(resolvedInitialTab);
   const subjectChoices = useMemo(
     () => (subjects.length > 0 ? subjects.map((s) => s.name) : QUICK_SUBJECTS),
     [subjects]
@@ -119,11 +128,13 @@ export const StaffManagementModal: React.FC<StaffManagementModalProps> = ({
       if (!canManageStaff && (initialTab === "staff" || initialTab === "roles")) {
         // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo tab hợp lệ khi mở workspace.
         setActiveTab("teachers");
+      } else if (!canManageTeachers && canManageStaff && initialTab === "teachers") {
+        setActiveTab("staff");
       } else {
         setActiveTab(initialTab);
       }
     }
-  }, [isOpen, inlineMode, initialTab, canManageStaff]);
+  }, [isOpen, inlineMode, initialTab, canManageStaff, canManageTeachers]);
 
   // Sync teachers from props
   useEffect(() => {
@@ -216,7 +227,7 @@ export const StaffManagementModal: React.FC<StaffManagementModalProps> = ({
       loadData();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component.
-  }, [isOpen, inlineMode, schoolId]);
+  }, [isOpen, inlineMode, schoolId, canManageStaff, refreshVersion]);
 
   const resetTeacherForm = () => {
     setEditingTeacherId(null);
@@ -234,7 +245,7 @@ export const StaffManagementModal: React.FC<StaffManagementModalProps> = ({
     setTeacherName(tc.name);
     setTeacherPhone(tc.phone);
     setTeacherEmail(tc.email || "");
-    setTeacherSpecialty(tc.specialty || subjectChoices[0] || "Piano");
+    setTeacherSpecialty(tc.specialty || "");
     setTeacherColor(tc.color || "indigo");
     setTeacherIsActive(tc.is_active ?? 1);
     setIsTeacherFormOpen(true);
@@ -780,17 +791,19 @@ Thầy/Cô vui lòng truy cập để theo dõi ca dạy nhé!`;
                     giá và xin nghỉ — ẩn hoàn toàn học phí và doanh thu.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetTeacherForm();
-                    setIsTeacherFormOpen(true);
-                  }}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-md shadow-amber-600/20 shrink-0 transition cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Thêm Giáo Viên Mới</span>
-                </button>
+                {canManageTeachers && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetTeacherForm();
+                      setIsTeacherFormOpen(true);
+                    }}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-md shadow-amber-600/20 shrink-0 transition cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Thêm Giáo Viên Mới</span>
+                  </button>
+                )}
               </div>
 
               {/* Form Thêm / Sửa Giáo Viên */}
@@ -1003,7 +1016,7 @@ Thầy/Cô vui lòng truy cập để theo dõi ca dạy nhé!`;
 
                           <td className="py-3.5 px-4">
                             <span className="font-semibold text-slate-700 dark:text-slate-300">
-                              {tc.specialty || "Piano"}
+                              {tc.specialty || "Chưa phân môn"}
                             </span>
                           </td>
 

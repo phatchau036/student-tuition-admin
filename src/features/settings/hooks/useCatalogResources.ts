@@ -7,6 +7,7 @@ import type { Subject, TuitionPackage } from "@/lib/types";
 interface UseCatalogResourcesParams {
   initialSubjects: Subject[];
   initialPackages: TuitionPackage[];
+  syncVersion?: number;
   baseTuition: number;
   schoolId?: string;
   getRequestHeaders: () => Record<string, string>;
@@ -18,6 +19,7 @@ interface UseCatalogResourcesParams {
 export function useCatalogResources({
   initialSubjects,
   initialPackages,
+  syncVersion = 0,
   baseTuition,
   schoolId,
   getRequestHeaders,
@@ -36,6 +38,14 @@ export function useCatalogResources({
   const [isPackageFormOpen, setIsPackageFormOpen] = useState(false);
   const [isSavingPackage, setIsSavingPackage] = useState(false);
   const [isEditingPkgId, setIsEditingPkgId] = useState<string | null>(null);
+  const [editingPkgIsActive, setEditingPkgIsActive] = useState<number>(1);
+
+  const [prevSyncVersion, setPrevSyncVersion] = useState(syncVersion);
+  if (syncVersion !== prevSyncVersion) {
+    setPrevSyncVersion(syncVersion);
+    setSubjects(initialSubjects);
+    setPackages(initialPackages);
+  }
   const [newPkgName, setNewPkgName] = useState("");
   const [newPkgAmount, setNewPkgAmount] = useState<number>(defaultBase);
   const [newPkgOriginalAmount, setNewPkgOriginalAmount] = useState<number>(defaultBase);
@@ -114,6 +124,7 @@ export function useCatalogResources({
   const resetPackageForm = useCallback(() => {
     const base = baseTuition > 0 ? baseTuition : 1000000;
     setIsEditingPkgId(null);
+    setEditingPkgIsActive(1);
     setNewPkgName("");
     setNewPkgAmount(base);
     setNewPkgOriginalAmount(base);
@@ -131,6 +142,7 @@ export function useCatalogResources({
 
   const handleStartEditPackage = (pkg: TuitionPackage) => {
     setIsEditingPkgId(pkg.id);
+    setEditingPkgIsActive(pkg.is_active ?? 1);
     setNewPkgName(pkg.name);
     setNewPkgAmount(pkg.amount);
     setNewPkgOriginalAmount(pkg.original_amount || pkg.amount);
@@ -171,7 +183,7 @@ export function useCatalogResources({
           discount_type: newPkgDiscountType,
           discount_value: Number(newPkgDiscountValue) || 0,
           benefits: newPkgBenefits.trim(),
-          is_active: 1,
+          is_active: isEdit ? editingPkgIsActive : 1,
         }),
       });
       const data = await res.json();

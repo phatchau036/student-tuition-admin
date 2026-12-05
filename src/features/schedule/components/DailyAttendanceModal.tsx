@@ -27,6 +27,7 @@ interface DailyAttendanceModalProps {
   students: Student[];
   schoolId?: string;
   defaultMinutesPerSession?: number;
+  refreshVersion?: number;
   onRefresh?: () => void;
 }
 
@@ -39,6 +40,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
   students = [],
   schoolId,
   defaultMinutesPerSession = 90,
+  refreshVersion = 0,
   onRefresh,
 }) => {
   const { showToast } = useToast();
@@ -119,8 +121,8 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo/tải dữ liệu một lần khi mount; modal remount bằng `key` mỗi lần mở nên không đồng bộ theo prop.
       loadAttendance(selectedDate);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component, chỉ gọi khi mở modal/mount; thêm vào deps sẽ gây gọi lại vô hạn. Sẽ chuyển sang useCallback ở Giai đoạn 2.
-  }, [isOpen, inlineMode, selectedDate, schoolId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component, chỉ gọi khi mở modal/đổi ngày hoặc Dashboard làm mới.
+  }, [isOpen, inlineMode, selectedDate, schoolId, refreshVersion]);
 
   if (!isOpen && !inlineMode) return null;
 

@@ -10,6 +10,7 @@ import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import {
   calculateStudentTuition,
+  countCoveredMonths,
   getPreviousMonthStr,
   resolveStudentTeachers,
 } from "@/lib/tuition";
@@ -60,6 +61,7 @@ export async function handleStudentsGet(req: Request) {
     // Phân quyền dữ liệu tài chính: không có quyền thì server không trả số tiền/công nợ
     const canViewTuition = isOwnerOrWildcard || admin.permissions.includes("tuition.view");
     const canViewRevenue = isOwnerOrWildcard || admin.permissions.includes("revenue.reports");
+    const canViewBaseTuition = canViewTuition || admin.permissions.includes("settings.manage");
 
     // Doanh thu theo khoảng ngày (chỉ tính cho tài khoản có quyền xem doanh thu)
     const isValidPeriod =
@@ -330,9 +332,13 @@ export async function handleStudentsGet(req: Request) {
       // Đánh dấu đỏ nợ quá 1 tháng (nghĩa là nợ từ 2 tháng trở lên hoặc tháng này chưa đóng và tháng trước cũng chưa đóng)
       const isOverdue = unpaidMonthsCount > 1;
       const totalTuitionDue = paymentStatus === "paid" ? 0 : currentTuition + previousDebtAmount;
+      const coveredMonths = paymentInfo
+        ? Math.max(1, countCoveredMonths(paymentInfo.start_period, paymentInfo.end_period))
+        : 1;
 
       return {
         id: String(row.id),
+        school_id: row.school_id ? String(row.school_id) : finalSchoolId,
         student_code: row.student_code
           ? String(row.student_code)
           : `HS${String(row.id).slice(-4).toUpperCase()}`,
@@ -342,7 +348,9 @@ export async function handleStudentsGet(req: Request) {
         zalo_chat_id: row.zalo_chat_id ? String(row.zalo_chat_id) : undefined,
         level_id: String(row.level_id),
         level_name: row.level_name ? String(row.level_name) : "Chưa phân loại",
-        level_surcharge: canViewTuition ? Number(row.level_surcharge || 0) : 0,
+        level_surcharge: canViewTuition ? breakdown.levelSurcharge : 0,
+        level_surcharge_raw: canViewTuition ? Number(row.level_surcharge || 0) : 0,
+        level_surcharge_type: (row.level_surcharge_type as "fixed" | "percent") || "fixed",
         level_sort_order: Number(row.level_sort_order || 999),
         subject_id: row.subject_id ? String(row.subject_id) : undefined,
         subject_name: row.subject_name ? String(row.subject_name) : undefined,
@@ -384,14 +392,25 @@ export async function handleStudentsGet(req: Request) {
         payment_status: canViewTuition ? paymentStatus : undefined,
         payment_period_desc: canViewTuition ? paymentPeriodDesc : "",
         payment_id: canViewTuition && paymentInfo ? paymentInfo.id : undefined,
+        paid_amount: canViewTuition && paymentInfo ? paymentInfo.amount : undefined,
+        monthly_paid_amount:
+          canViewTuition && paymentInfo
+            ? Math.round(paymentInfo.amount / coveredMonths)
+            : undefined,
         unpaid_months_count: canViewTuition ? unpaidMonthsCount : 0,
         is_overdue: canViewTuition ? isOverdue : false,
         previous_debt_amount: canViewTuition ? previousDebtAmount : 0,
         total_tuition_due: canViewTuition ? totalTuitionDue : 0,
 
         duration_mode: (row.duration_mode as "by_hours" | "by_sessions") || "by_hours",
-        sessions_per_week: Number(row.sessions_per_week || 3),
-        hours_per_week: Number(row.hours_per_week || 3),
+        sessions_per_week:
+          row.sessions_per_week === null || row.sessions_per_week === undefined
+            ? 3
+            : Number(row.sessions_per_week),
+        hours_per_week:
+          row.hours_per_week === null || row.hours_per_week === undefined
+            ? 3
+            : Number(row.hours_per_week),
         registered_days: String(row.registered_days || ""),
         study_time_detail: String(row.study_time_detail || ""),
         schedule_details_json: String(row.schedule_details_json || "[]"),
@@ -417,7 +436,7 @@ export async function handleStudentsGet(req: Request) {
       success: true,
       data: {
         students,
-        base_tuition: canViewTuition ? baseTuition : 0,
+        base_tuition: canViewBaseTuition ? baseTuition : 0,
         period_revenue: periodRevenue,
       },
     });

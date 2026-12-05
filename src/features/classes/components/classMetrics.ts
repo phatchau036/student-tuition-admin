@@ -1,12 +1,12 @@
 import { formatScheduleCompact } from "@/lib/shiftDetection";
 import {
-  ClassRoom,
-  ClassScheduleItem,
-  ClassTeacherAssignment,
   DAYS_OF_WEEK,
-  DbRow,
-  Student,
-  Teacher,
+  type ClassRoom,
+  type ClassScheduleItem,
+  type ClassTeacherAssignment,
+  type DbRow,
+  type Student,
+  type Teacher,
 } from "@/lib/types";
 
 export const COLOR_PRESETS = [
@@ -41,7 +41,7 @@ export function parseTeacherAssignments(cls: ClassRoom): ClassTeacherAssignment[
   if (cls.teacher_assignments_json) {
     try {
       const parsed = JSON.parse(cls.teacher_assignments_json);
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     } catch {
       /* Bỏ qua JSON lỗi để fallback sang teacher_id đơn lẻ nếu có. */
     }
@@ -330,7 +330,7 @@ export function buildClassMetrics(
       }
     });
 
-    const studentCount = cls.student_count ?? classStudents.length;
+    const studentCount = classStudents.length;
     if (assignments.length === 0 && studentCount > peakCount) {
       peakCount = studentCount;
     }

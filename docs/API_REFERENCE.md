@@ -53,7 +53,7 @@
 | Endpoint | Methods | Xác thực & Quyền tối thiểu | Mô tả |
 |---|---|---|---|
 | `/api/payments` | `GET`, `POST` | `GET`: `tuition.view`; `POST`: `tuition.audit` | Xem & đối soát học phí (gói chu kỳ, `receipt_number`, tự động cấp giờ ví) |
-| `/api/tuition-override` | `POST` | `tuition.override` | Ghi đè số tiền học phí riêng theo tháng cho học viên |
+| `/api/tuition-override` | `GET`, `POST` | `GET`: `tuition.view`; `POST`: `tuition.override` | Đọc và ghi đè số tiền học phí riêng theo tháng cho học viên |
 | `/api/reconciliation/summary` | `GET`, `POST` | `GET`: `revenue.reports` / `POST`: `tuition.audit` | Tổng kết doanh thu tháng, lịch sử SePay (`GET`) & gán/bỏ qua/khôi phục giao dịch SePay thủ công (`POST`) |
 | `/api/sepay/webhook` | `POST` | SePay `Apikey` + STK cơ sở (Fail-Closed `401`) | Webhook nhận biến động ngân hàng (chống retry trùng, giờ VN, `reconciliation_mode`, `x-sepay-dry-run: 1`), tự gạch nợ + cấp giờ ví + báo Zalo |
 | `/api/packages` | `GET`, `POST` | `settings.manage` | Danh mục gói học phí (tháng/tuần) theo cơ sở |
@@ -114,3 +114,4 @@
 | 2026-11-29 | Bổ sung bảng 11 action + quyền RBAC chi tiết cho `/api/zalo-bot` và đồng bộ Anti-Drift Parity trong `check-guardrails.js` | Main Agent |
 | 2026-11-30 | Cập nhật mô tả `/api/classes/occupancy` (SSOT `classes.max_students`), `/api/ai/chat` (25 tools, xác nhận 2 bước, `action: "reset"`, `mutated`) & `/api/zalo-bot/webhook` | Main Agent |
 | 2026-12-01 | Bổ sung `POST /api/reconciliation/summary` (gán thủ công/bỏ qua/khôi phục giao dịch SePay) & cập nhật hợp đồng Fail-Closed / Dry-Run cho `/api/sepay/webhook` | Main Agent |
+| 2026-12-05 | Bổ sung `GET /api/tuition-override`, mở quyền đọc `GET /api/teachers` cho các vai trò tác nghiệp (`/admin`), trả đủ `receipt_number`, `school_id`, `class_name` (makeups) & bảo toàn trường ẩn khi cập nhật | Main Agent |

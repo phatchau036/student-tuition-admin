@@ -5,10 +5,8 @@ import {
   TimeSlot,
   LevelSurcharge,
   DiscountOption,
-  MonthFormat,
   ReconciliationMode,
   ZaloReminderMode,
-  CapacityMode,
   SchedulePreset,
 } from "@/lib/types";
 import { useToast } from "@/components/ui/Toast";
@@ -63,21 +61,22 @@ export function useSettingsState(props: SettingsModalProps) {
     initialSubjects = [],
     initialSchedulePresets,
     schoolId,
+    syncVersion = 0,
   } = props;
 
   const { showToast } = useToast();
   const [activeTab, setActiveTab] = useState<SettingsTabId>("training");
   const [isSaving, setIsSaving] = useState(false);
 
-  // Passthrough legacy fields preserved safely across saves
-  const [durationMode] = useState<"by_hours" | "by_sessions">(initialDurationMode);
-  const [monthFormat] = useState<MonthFormat>(initialMonthFormat);
-  const [defaultStudyTime] = useState<string>(initialDefaultStudyTime);
-  const [maxStudents] = useState<number>(initialMaxStudents);
-  const [capacityMode] = useState<CapacityMode>(initialCapacityMode);
-  const [zaloOaSecretKey] = useState<string>(initialZaloOaSecretKey);
-  const [zaloAccessToken] = useState<string>(initialZaloAccessToken);
-  const [zaloTemplateId] = useState<string>(initialZaloTemplateId);
+  // Passthrough legacy fields đọc trực tiếp từ props để không bị giữ bản chụp cũ khi tải lại
+  const durationMode = initialDurationMode;
+  const monthFormat = initialMonthFormat;
+  const defaultStudyTime = initialDefaultStudyTime;
+  const maxStudents = initialMaxStudents;
+  const capacityMode = initialCapacityMode;
+  const zaloOaSecretKey = initialZaloOaSecretKey;
+  const zaloAccessToken = initialZaloAccessToken;
+  const zaloTemplateId = initialZaloTemplateId;
 
   const initialConfig: SavedSettingsConfig = {
     baseTuition: initialBaseTuition,
@@ -148,6 +147,67 @@ export function useSettingsState(props: SettingsModalProps) {
     initialConfig.schedulePresets
   );
 
+  // Đồng bộ cấu hình mới từ server khi đổi chi nhánh hoặc Trợ lý AI vừa cập nhật (không đè bản nháp đang sửa dở)
+  const [prevSyncVersion, setPrevSyncVersion] = useState(syncVersion);
+  if (syncVersion !== prevSyncVersion) {
+    setPrevSyncVersion(syncVersion);
+    const isClean =
+      serializeSettingsConfig({
+        baseTuition,
+        defaultHours,
+        defaultSessions,
+        crowdedThreshold,
+        defaultMinutesPerSession,
+        reconciliationMode,
+        sepayApiKey,
+        sepayAccountNumber,
+        sepayBankName,
+        sepayPrefix,
+        zaloBotToken,
+        zaloBotName,
+        zaloAdminChatId,
+        zaloNotifyPayment,
+        zaloNotifyStudentAbsence,
+        zaloNotifyTeacherLeave,
+        zaloNotifyParentFeedback,
+        timeSlots,
+        levels,
+        discounts,
+        schedulePresets,
+      }) === serializeSettingsConfig(lastSavedConfig);
+    setLastSavedConfig(initialConfig);
+    if (isClean) {
+      setBaseTuition(initialConfig.baseTuition);
+      setDefaultHours(initialConfig.defaultHours);
+      setDefaultSessions(initialConfig.defaultSessions);
+      setCrowdedThreshold(initialConfig.crowdedThreshold);
+      setDefaultMinutesPerSession(initialConfig.defaultMinutesPerSession);
+      setReconciliationMode(initialConfig.reconciliationMode);
+      setSepayApiKey(initialConfig.sepayApiKey);
+      setSepayAccountNumber(initialConfig.sepayAccountNumber);
+      setSepayBankName(initialConfig.sepayBankName);
+      setSepayPrefix(initialConfig.sepayPrefix);
+      setZaloBotToken(initialConfig.zaloBotToken);
+      setZaloBotName(initialConfig.zaloBotName);
+      setZaloAdminChatId(initialConfig.zaloAdminChatId);
+      setZaloNotifyPayment(initialConfig.zaloNotifyPayment);
+      setZaloNotifyStudentAbsence(initialConfig.zaloNotifyStudentAbsence);
+      setZaloNotifyTeacherLeave(initialConfig.zaloNotifyTeacherLeave);
+      setZaloNotifyParentFeedback(initialConfig.zaloNotifyParentFeedback);
+      setTimeSlots(initialConfig.timeSlots);
+      setLevels(initialConfig.levels);
+      setDiscounts(initialConfig.discounts);
+      setSchedulePresets(initialConfig.schedulePresets);
+    }
+  }
+
+  const handleZaloBotTokenChange = useCallback((val: string) => {
+    setZaloBotToken(val);
+    if (!val.trim()) {
+      setZaloBotName("");
+    }
+  }, []);
+
   const getRequestHeaders = useCallback((): Record<string, string> => {
     const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
     const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -159,6 +219,7 @@ export function useSettingsState(props: SettingsModalProps) {
   const catalog = useCatalogResources({
     initialSubjects,
     initialPackages: initialTuitionPackages,
+    syncVersion,
     baseTuition,
     schoolId,
     getRequestHeaders,
@@ -344,7 +405,14 @@ export function useSettingsState(props: SettingsModalProps) {
   const handleSave = async () => {
     try {
       setIsSaving(true);
-      const derivedZaloMode: ZaloReminderMode = zaloBotToken.trim() ? "bot" : "manual";
+      const cleanToken = zaloBotToken.trim();
+      const cleanBotName = cleanToken ? zaloBotName.trim() : "";
+      const cleanChatId = zaloAdminChatId.trim();
+      const cleanApiKey = sepayApiKey.trim();
+      const cleanAccount = sepayAccountNumber.replace(/[\s.-]+/g, "").trim();
+      const cleanBank = sepayBankName.trim();
+      const cleanPrefix = sepayPrefix.trim().toUpperCase() || "HP";
+      const derivedZaloMode: ZaloReminderMode = cleanToken ? "bot" : "manual";
       const res = await fetch("/api/settings", {
         method: "POST",
         headers: getRequestHeaders(),
@@ -361,14 +429,14 @@ export function useSettingsState(props: SettingsModalProps) {
           capacity_mode: capacityMode,
           reconciliation_mode: reconciliationMode,
           default_minutes_per_session: Number(defaultMinutesPerSession) || 90,
-          sepay_api_key: sepayApiKey.trim(),
-          sepay_account_number: sepayAccountNumber.trim(),
-          sepay_bank_name: sepayBankName.trim(),
-          sepay_prefix: sepayPrefix.trim().toUpperCase() || "HP",
+          sepay_api_key: cleanApiKey,
+          sepay_account_number: cleanAccount,
+          sepay_bank_name: cleanBank,
+          sepay_prefix: cleanPrefix,
           zalo_reminder_mode: derivedZaloMode,
-          zalo_bot_token: zaloBotToken.trim(),
-          zalo_bot_name: zaloBotName.trim(),
-          zalo_admin_chat_id: zaloAdminChatId.trim(),
+          zalo_bot_token: cleanToken,
+          zalo_bot_name: cleanBotName,
+          zalo_admin_chat_id: cleanChatId,
           zalo_notify_payment: zaloNotifyPayment ? 1 : 0,
           zalo_notify_student_absence: zaloNotifyStudentAbsence ? 1 : 0,
           zalo_notify_teacher_leave: zaloNotifyTeacherLeave ? 1 : 0,
@@ -384,15 +452,22 @@ export function useSettingsState(props: SettingsModalProps) {
       });
       const data = await res.json();
       if (data.success) {
+        setSepayApiKey(cleanApiKey);
+        setSepayAccountNumber(cleanAccount);
+        setSepayBankName(cleanBank);
+        setSepayPrefix(cleanPrefix);
+        setZaloBotToken(cleanToken);
+        setZaloBotName(cleanBotName);
+        setZaloAdminChatId(cleanChatId);
         setLastSavedConfig({
           ...currentConfig,
-          sepayApiKey: sepayApiKey.trim(),
-          sepayAccountNumber: sepayAccountNumber.trim(),
-          sepayBankName: sepayBankName.trim(),
-          sepayPrefix: sepayPrefix.trim().toUpperCase() || "HP",
-          zaloBotToken: zaloBotToken.trim(),
-          zaloBotName: zaloBotName.trim(),
-          zaloAdminChatId: zaloAdminChatId.trim(),
+          sepayApiKey: cleanApiKey,
+          sepayAccountNumber: cleanAccount,
+          sepayBankName: cleanBank,
+          sepayPrefix: cleanPrefix,
+          zaloBotToken: cleanToken,
+          zaloBotName: cleanBotName,
+          zaloAdminChatId: cleanChatId,
         });
         showToast("Đã lưu toàn bộ cấu hình cơ sở!", "success");
         onSaved();
@@ -439,7 +514,7 @@ export function useSettingsState(props: SettingsModalProps) {
     isSimulatingSepay,
     handleSimulateSepay,
     zaloBotToken,
-    setZaloBotToken,
+    setZaloBotToken: handleZaloBotTokenChange,
     zaloBotName,
     zaloAdminChatId,
     setZaloAdminChatId,

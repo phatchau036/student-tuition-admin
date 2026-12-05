@@ -99,10 +99,12 @@ export function buildTuitionReminderMessage(ctx: TuitionReminderContext): {
   if (student.is_discount_enabled && student.discount_percent > 0) {
     breakdownParts.push(`  • Chiết khấu ưu đãi: -${student.discount_percent}%`);
   }
+  let addedOverrideItem = false;
   try {
     const items = JSON.parse(student.monthly_override?.items_json || "[]");
-    if (Array.isArray(items)) {
+    if (Array.isArray(items) && items.length > 0) {
       items.forEach((it: DbRow) => {
+        addedOverrideItem = true;
         breakdownParts.push(
           `  • ${it.name}: ${it.type === "add" ? "+" : "-"}${formatVND(Number(it.amount) || 0)}`
         );
@@ -110,6 +112,9 @@ export function buildTuitionReminderMessage(ctx: TuitionReminderContext): {
     }
   } catch {
     /* Bỏ qua JSON lỗi để không gián đoạn mẫu tin nhắn */
+  }
+  if (student.monthly_override && !addedOverrideItem && student.monthly_override.note?.trim()) {
+    breakdownParts.push(`  • Điều chỉnh tháng: ${student.monthly_override.note.trim()}`);
   }
   const breakdownBlock =
     breakdownParts.length > 0 ? `\n- Chi tiết cấu thành:\n${breakdownParts.join("\n")}` : "";

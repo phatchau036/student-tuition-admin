@@ -483,7 +483,11 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
                               const calc = calculateStudentTuition({
                                 packageAmount: found.amount,
                                 packageName: found.name,
-                                levelSurcharge: student.level_surcharge || 0,
+                                levelSurcharge:
+                                  student.level_surcharge_type === "percent"
+                                    ? (student.level_surcharge_raw ?? 0)
+                                    : student.level_surcharge || 0,
+                                levelSurchargeType: student.level_surcharge_type || "fixed",
                                 levelName: student.level_name,
                                 isDiscountEnabled: student.is_discount_enabled,
                                 discountPercent: student.discount_percent,
