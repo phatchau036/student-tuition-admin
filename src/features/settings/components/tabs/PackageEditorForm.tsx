@@ -240,6 +240,9 @@ export function PackageEditorForm({
             <input
               type="number"
               min="0"
+              max={newPkgDiscountType === "percent" ? 100 : undefined}
+              step="any"
+              inputMode="decimal"
               disabled={newPkgDiscountType === "none"}
               value={newPkgDiscountValue}
               onChange={(e) => {

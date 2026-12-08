@@ -285,9 +285,11 @@ export function TuitionSettingsTab(props: TuitionSettingsTabProps) {
                     type="number"
                     min="0"
                     max="100"
+                    step="any"
+                    inputMode="decimal"
                     value={disc.percentage}
                     onChange={(e) => onUpdateDiscount(index, "percentage", e.target.value)}
-                    className="w-14 px-2 py-1.5 text-xs font-bold text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-20 px-2 py-1.5 text-xs font-bold text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                   <span className="text-xs font-bold text-slate-500">%</span>
                 </div>

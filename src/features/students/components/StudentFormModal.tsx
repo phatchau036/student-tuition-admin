@@ -145,7 +145,11 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
 
   // Discount
   const [isDiscountEnabled, setIsDiscountEnabled] = useState(false);
-  const [discountPercent, setDiscountPercent] = useState<number>(0);
+  const [discountPercentInput, setDiscountPercentInput] = useState<string>("");
+  const discountPercent = Math.min(
+    100,
+    Math.max(0, Number(discountPercentInput.replace(",", ".")) || 0)
+  );
   const [discountReason, setDiscountReason] = useState<string>("");
   const [isSaving, setIsSaving] = useState(false);
   const [isFetchingZaloChats, setIsFetchingZaloChats] = useState(false);
@@ -259,7 +263,9 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
 
       setFixedSessionTime(studentToEdit.study_time_detail || "18:00 - 19:00");
       setIsDiscountEnabled(Boolean(studentToEdit.is_discount_enabled));
-      setDiscountPercent(studentToEdit.discount_percent || 0);
+      setDiscountPercentInput(
+        studentToEdit.discount_percent ? String(studentToEdit.discount_percent) : ""
+      );
       setDiscountReason(studentToEdit.discount_reason || "");
     } else {
       setName("");
@@ -395,7 +401,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
         setSessionHours(hours);
       }
       setIsDiscountEnabled(false);
-      setDiscountPercent(0);
+      setDiscountPercentInput("");
       setDiscountReason("");
     }
   }, [
@@ -1247,7 +1253,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                       key={preset.id}
                       disabled={!canManageTuition}
                       onClick={() => {
-                        setDiscountPercent(preset.percentage);
+                        setDiscountPercentInput(String(preset.percentage));
                         if (preset.label && !preset.label.startsWith("Giảm ") && !discountReason) {
                           setDiscountReason(preset.label);
                         }
@@ -1269,11 +1275,13 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                     type="number"
                     min="0"
                     max="100"
+                    step="any"
+                    inputMode="decimal"
                     disabled={!canManageTuition}
-                    value={discountPercent || ""}
-                    onChange={(e) => setDiscountPercent(Number(e.target.value) || 0)}
+                    value={discountPercentInput}
+                    onChange={(e) => setDiscountPercentInput(e.target.value)}
                     placeholder="0"
-                    className="w-16 px-2.5 py-1 text-xs font-black rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-center outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="w-20 px-2.5 py-1 text-xs font-black rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-center outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                   <span className="text-xs font-bold text-slate-500">%</span>
                 </div>

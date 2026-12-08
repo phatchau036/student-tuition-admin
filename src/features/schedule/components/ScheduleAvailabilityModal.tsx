@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { Student, Teacher, TimeSlot, Subject, ClassRoom, DAYS_OF_WEEK, DbRow } from "@/lib/types";
-import { timeToMinutes } from "@/lib/shiftDetection";
+import { Student, Teacher, TimeSlot, Subject, ClassRoom, DAYS_OF_WEEK } from "@/lib/types";
+import { timeToMinutes, studentOverlapsShiftOnDay } from "@/lib/shiftDetection";
 import { useToast } from "@/components/ui/Toast";
 import {
   Clock,
@@ -60,14 +60,6 @@ export interface SlotVacancy {
   capacity: number;
   remaining: number;
   students: string[];
-}
-
-function isTimeOverlap(s1: string, e1: string, s2: string, e2: string): boolean {
-  const start1 = timeToMinutes(s1);
-  const end1 = timeToMinutes(e1);
-  const start2 = timeToMinutes(s2);
-  const end2 = timeToMinutes(e2);
-  return Math.max(start1, start2) < Math.min(end1, end2);
 }
 
 export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps> = ({
@@ -178,43 +170,11 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
               const matchedStudents: string[] = [];
 
               for (const st of activeStudents) {
-                if (st.class_id === cls.id) {
-                  let match = false;
-                  if (st.schedule_details_json) {
-                    try {
-                      const items = JSON.parse(st.schedule_details_json);
-                      const dayItem = items.find((it: DbRow) => it.day === day);
-                      if (dayItem && dayItem.start_time) {
-                        const sEnd = dayItem.end_time || dayItem.start_time;
-                        if (isTimeOverlap(dayItem.start_time, sEnd, ass.start_time, ass.end_time)) {
-                          match = true;
-                        }
-                      }
-                    } catch {
-                      /* Bỏ qua có chủ đích: lỗi không ảnh hưởng luồng chính. */
-                    }
-                  }
-
-                  if (!match && st.registered_days && st.registered_days.includes(day)) {
-                    if (st.study_time_detail) {
-                      const range = st.study_time_detail.match(
-                        /(\d{1,2}):(\d{2})\s*[-–to~]\s*(\d{1,2}):(\d{2})/
-                      );
-                      if (range) {
-                        const sStart = `${range[1]}:${range[2]}`;
-                        const sEnd = `${range[3]}:${range[4]}`;
-                        if (isTimeOverlap(sStart, sEnd, ass.start_time, ass.end_time)) {
-                          match = true;
-                        }
-                      }
-                    } else {
-                      match = true;
-                    }
-                  }
-
-                  if (match) {
-                    matchedStudents.push(st.name);
-                  }
+                if (
+                  st.class_id === cls.id &&
+                  studentOverlapsShiftOnDay(st, day, ass.start_time, ass.end_time)
+                ) {
+                  matchedStudents.push(st.name);
                 }
               }
 
@@ -267,28 +227,11 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
               const matchedStudents: string[] = [];
 
               for (const st of activeStudents) {
-                if (st.class_id === cls.id) {
-                  let match = false;
-                  if (st.schedule_details_json) {
-                    try {
-                      const items = JSON.parse(st.schedule_details_json);
-                      const dayItem = items.find((it: DbRow) => it.day === day);
-                      if (dayItem && dayItem.start_time) {
-                        const sEnd = dayItem.end_time || dayItem.start_time;
-                        if (isTimeOverlap(dayItem.start_time, sEnd, s.start_time, s.end_time)) {
-                          match = true;
-                        }
-                      }
-                    } catch {
-                      /* Bỏ qua có chủ đích: lỗi không ảnh hưởng luồng chính. */
-                    }
-                  }
-
-                  if (!match && st.registered_days && st.registered_days.includes(day)) {
-                    match = true;
-                  }
-
-                  if (match) matchedStudents.push(st.name);
+                if (
+                  st.class_id === cls.id &&
+                  studentOverlapsShiftOnDay(st, day, s.start_time, s.end_time)
+                ) {
+                  matchedStudents.push(st.name);
                 }
               }
 
@@ -349,7 +292,7 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
 
             const matchedStudents: string[] = [];
             for (const st of activeStudents) {
-              if (st.teacher_id === tc.id && st.registered_days && st.registered_days.includes(d)) {
+              if (st.teacher_id === tc.id && studentOverlapsShiftOnDay(st, d, sStart, sEnd)) {
                 matchedStudents.push(st.name);
               }
             }

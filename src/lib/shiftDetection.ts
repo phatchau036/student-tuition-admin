@@ -247,60 +247,64 @@ function normalizeDayOfWeek(d?: string): string {
 }
 
 /**
- * Trích xuất khoảng thời gian (phút & chuỗi hiển thị) từ chuỗi văn bản bất kỳ
- * Hỗ trợ các định dạng: "18:00 - 19:30", "T3, T5, T7 (17h30-18h30)", "18h-19h30", "18h", "18:00"
+ * Trích xuất khoảng thời gian tường minh từ chuỗi văn bản.
+ * Hỗ trợ các định dạng: "18:00 - 19:30", "T3, T5, T7 (17h30-18h30)", "18h-19h30", "17h-18h", "18h", "18:00".
+ * Trả về `null` nếu chuỗi không chứa mốc giờ cụ thể.
  */
-function extractTimeRangeMinutes(str?: string): {
+export function parseExplicitTimeRangeMinutes(str?: string): {
   startMin: number;
   endMin: number;
   startTime: string;
   endTime: string;
   display: string;
-} {
-  let sH = 18;
+} | null {
+  if (!str) return null;
+  const clean = str
+    .replace(/T[2-7](?:\s*[-_,]\s*T?[2-7])+\b/gi, " ")
+    .replace(/(?:Thứ\s*[2-7]|Chủ\s*Nhật|CN|T[2-7]|S7|C7)\b/gi, " ");
+  let sH: number | null = null;
   let sM = 0;
-  let eH = 19;
-  let eM = 30;
+  let eH = 0;
+  let eM = 0;
 
-  if (str) {
-    const clean = str.replace(/(?:Thứ\s*[2-7]|Chủ\s*Nhật|CN|T[2-7]|S7|C7)\b/gi, " ");
-    const rangeMatch = clean.match(
-      /(\d{1,2})(?:\s*h\s*(\d{2})?|\s*:\s*(\d{2}))?\s*[-–to~]\s*(\d{1,2})(?:\s*h\s*(\d{2})?|\s*:\s*(\d{2}))?/i
-    );
+  const rangeMatch = clean.match(
+    /(\d{1,2})(?:\s*h\s*(\d{2})?|\s*:\s*(\d{2}))?\s*[-–to~]\s*(\d{1,2})(?:\s*h\s*(\d{2})?|\s*:\s*(\d{2}))?/i
+  );
 
-    if (rangeMatch) {
-      const parsedSH = parseInt(rangeMatch[1], 10);
-      const parsedSM = parseInt(rangeMatch[2] || rangeMatch[3] || "0", 10);
-      let parsedEH = parseInt(rangeMatch[4], 10);
-      const parsedEM = parseInt(rangeMatch[5] || rangeMatch[6] || "0", 10);
+  if (rangeMatch) {
+    const parsedSH = parseInt(rangeMatch[1], 10);
+    const parsedSM = parseInt(rangeMatch[2] || rangeMatch[3] || "0", 10);
+    let parsedEH = parseInt(rangeMatch[4], 10);
+    const parsedEM = parseInt(rangeMatch[5] || rangeMatch[6] || "0", 10);
+    if (!isNaN(parsedSH) && parsedSH >= 0 && parsedSH <= 23) {
+      if (!isNaN(parsedEH) && parsedEH < parsedSH && parsedEH <= 5) parsedEH += 12;
+      const validEH = !isNaN(parsedEH) ? parsedEH : parsedSH + 1;
+      sH = parsedSH;
+      sM = parsedSM;
+      eH = validEH;
+      eM = parsedEM;
+    }
+  } else {
+    const singleMatch = clean.match(/(\d{1,2})(?:\s*h\s*(\d{2})?|\s*:\s*(\d{2}))/i);
+    if (singleMatch) {
+      const parsedSH = parseInt(singleMatch[1], 10);
+      const parsedSM = parseInt(singleMatch[2] || singleMatch[3] || "0", 10);
       if (!isNaN(parsedSH) && parsedSH >= 0 && parsedSH <= 23) {
-        if (!isNaN(parsedEH) && parsedEH < parsedSH && parsedEH <= 5) parsedEH += 12;
-        const validEH = !isNaN(parsedEH) ? parsedEH : parsedSH + 1;
         sH = parsedSH;
         sM = parsedSM;
-        eH = validEH;
-        eM = parsedEM;
-      }
-    } else {
-      const singleMatch = clean.match(/(\d{1,2})(?:\s*h\s*(\d{2})?|\s*:\s*(\d{2}))/i);
-      if (singleMatch) {
-        const parsedSH = parseInt(singleMatch[1], 10);
-        const parsedSM = parseInt(singleMatch[2] || singleMatch[3] || "0", 10);
-        if (!isNaN(parsedSH) && parsedSH >= 0 && parsedSH <= 23) {
-          sH = parsedSH;
-          sM = parsedSM;
-          eH = parsedSH + 1;
-          eM = parsedSM;
-        }
+        eH = parsedSH + 1;
+        eM = parsedSM;
       }
     }
   }
+
+  if (sH === null) return null;
 
   const startMin = sH * 60 + sM;
   let endMin = eH * 60 + eM;
   if (endMin <= startMin) endMin = startMin + 60;
   const startTime = `${String(sH).padStart(2, "0")}:${String(sM).padStart(2, "0")}`;
-  const endTime = `${String(eH).padStart(2, "0")}:${String(eM).padStart(2, "0")}`;
+  const endTime = `${String(Math.floor(endMin / 60)).padStart(2, "0")}:${String(endMin % 60).padStart(2, "0")}`;
 
   return {
     startMin,
@@ -309,6 +313,203 @@ function extractTimeRangeMinutes(str?: string): {
     endTime,
     display: `${startTime} - ${endTime}`,
   };
+}
+
+function extractTimeRangeMinutes(str?: string): {
+  startMin: number;
+  endMin: number;
+  startTime: string;
+  endTime: string;
+  display: string;
+} {
+  return (
+    parseExplicitTimeRangeMinutes(str) || {
+      startMin: 18 * 60,
+      endMin: 19 * 60 + 30,
+      startTime: "18:00",
+      endTime: "19:30",
+      display: "18:00 - 19:30",
+    }
+  );
+}
+
+export interface StudentShiftMatchResult {
+  matched: boolean;
+  timeDetail: string;
+  hasExplicitSchedule: boolean;
+}
+
+/**
+ * Kiểm tra xem học viên có lịch học giao thoa với khung giờ `[shiftStartMin, shiftEndMin]` vào `day` không.
+ * - Khi học viên đã có lịch tường minh (`schedule_details_json` hoặc `study_time_detail`), tuyệt đối không
+ *   rơi về fallback `registered_days` (tránh gán nhầm học viên `17h-18h` sang ca mặc định `18:00-19:30`).
+ */
+export function matchStudentShiftOnDay(
+  student: {
+    registered_days?: string;
+    study_time_detail?: string;
+    schedule_details_json?: string;
+  },
+  day: string,
+  shiftStartMin: number,
+  shiftEndMin: number,
+  options?: { fallbackToDefaultShift?: boolean }
+): StudentShiftMatchResult {
+  const normalizedDay = normalizeDayOfWeek(day);
+
+  // 1. Ưu tiên schedule_details_json (nguồn dữ liệu có cấu trúc chính xác nhất)
+  if (student.schedule_details_json) {
+    try {
+      const items = JSON.parse(student.schedule_details_json);
+      if (Array.isArray(items) && items.length > 0) {
+        const dayItems = items.filter(
+          (it: DbRow) => it && normalizeDayOfWeek(String(it.day || "")) === normalizedDay
+        );
+        for (const dayItem of dayItems) {
+          if (!dayItem.start_time) continue;
+          const itemRange = parseExplicitTimeRangeMinutes(
+            `${dayItem.start_time}${dayItem.end_time ? ` - ${dayItem.end_time}` : ""}`
+          );
+          if (
+            itemRange &&
+            Math.max(shiftStartMin, itemRange.startMin) < Math.min(shiftEndMin, itemRange.endMin)
+          ) {
+            return { matched: true, timeDetail: itemRange.display, hasExplicitSchedule: true };
+          }
+        }
+        return { matched: false, timeDetail: "", hasExplicitSchedule: true };
+      }
+    } catch {
+      /* Bỏ qua JSON lỗi để fallback sang study_time_detail. */
+    }
+  }
+
+  // 2. Kiểm tra study_time_detail (hỗ trợ cả 17h-18h, 18:00-19:30 và nhiều mệnh đề)
+  if (student.study_time_detail) {
+    const raw = student.study_time_detail.trim();
+    if (raw && !raw.toLowerCase().includes("linh hoạt")) {
+      let clauses: string[] = [raw];
+      if (/[|;]/.test(raw)) {
+        clauses = raw
+          .split(/[|;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+      } else if (/\)\s*,\s*(?=[A-Za-zÀ-ỹ0-9])/.test(raw)) {
+        clauses = raw
+          .split(/\)\s*,\s*(?=[A-Za-zÀ-ỹ0-9])/)
+          .map((s, idx, arr) => {
+            let res = s.trim();
+            if (idx < arr.length - 1 && !res.endsWith(")")) res += ")";
+            return res;
+          })
+          .filter(Boolean);
+      } else if (
+        /(?:\d\s*(?:h\d{0,2}|:\d{2}))\s*,\s*(?=(?:Thứ\s*[2-7]|Chủ\s*Nhật|CN|T[2-7]|S7|C7)\b)/i.test(
+          raw
+        )
+      ) {
+        clauses = raw
+          .split(
+            /(?<=\d\s*(?:h\d{0,2}|:\d{2}))\s*,\s*(?=(?:Thứ\s*[2-7]|Chủ\s*Nhật|CN|T[2-7]|S7|C7)\b)/i
+          )
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+
+      let anyClauseHasExplicitDay = false;
+      let anyClauseMatchedDayWithTime = false;
+
+      for (const clause of clauses) {
+        const hasDayToken = /(?:Thứ\s*[2-7]|Chủ\s*Nhật|CN|T[2-7]|S7|C7)\b/i.test(clause);
+        if (hasDayToken) anyClauseHasExplicitDay = true;
+
+        let clauseHasDay = false;
+        if (/T2[-_ ]*4[-_ ]*6/i.test(clause) || /T2[,\s]*T?4[,\s]*T?6/i.test(clause)) {
+          clauseHasDay = ["Thứ 2", "Thứ 4", "Thứ 6"].includes(normalizedDay);
+        } else if (/T3[-_ ]*5[-_ ]*7/i.test(clause) || /T3[,\s]*T?5[,\s]*T?7/i.test(clause)) {
+          clauseHasDay = ["Thứ 3", "Thứ 5", "Thứ 7"].includes(normalizedDay);
+        } else if (/T2[-_ ]*4/i.test(clause) || /T2[,\s]*T?4\b/i.test(clause)) {
+          clauseHasDay = ["Thứ 2", "Thứ 4"].includes(normalizedDay);
+        } else if (/T3[-_ ]*5/i.test(clause) || /T3[,\s]*T?5\b/i.test(clause)) {
+          clauseHasDay = ["Thứ 3", "Thứ 5"].includes(normalizedDay);
+        } else if (hasDayToken) {
+          if (/(?:T2|Thứ\s*2)\b/i.test(clause) && normalizedDay === "Thứ 2") clauseHasDay = true;
+          if (/(?:T3|Thứ\s*3)\b/i.test(clause) && normalizedDay === "Thứ 3") clauseHasDay = true;
+          if (/(?:T4|Thứ\s*4)\b/i.test(clause) && normalizedDay === "Thứ 4") clauseHasDay = true;
+          if (/(?:T5|Thứ\s*5)\b/i.test(clause) && normalizedDay === "Thứ 5") clauseHasDay = true;
+          if (/(?:T6|Thứ\s*6)\b/i.test(clause) && normalizedDay === "Thứ 6") clauseHasDay = true;
+          if (/(?:T7|Thứ\s*7|S7|C7)\b/i.test(clause) && normalizedDay === "Thứ 7")
+            clauseHasDay = true;
+          if (/(?:CN|Chủ\s*Nhật)\b/i.test(clause) && normalizedDay === "Chủ Nhật")
+            clauseHasDay = true;
+        } else if (student.registered_days) {
+          const regDays = student.registered_days.split(/[,|;]+/).map((d) => normalizeDayOfWeek(d));
+          if (regDays.includes(normalizedDay)) clauseHasDay = true;
+        }
+
+        if (clauseHasDay) {
+          const parsedClause = parseExplicitTimeRangeMinutes(clause);
+          if (parsedClause) {
+            anyClauseMatchedDayWithTime = true;
+            if (
+              Math.max(shiftStartMin, parsedClause.startMin) <
+              Math.min(shiftEndMin, parsedClause.endMin)
+            ) {
+              return {
+                matched: true,
+                timeDetail: parsedClause.display,
+                hasExplicitSchedule: true,
+              };
+            }
+          }
+        }
+      }
+
+      if (anyClauseMatchedDayWithTime || anyClauseHasExplicitDay) {
+        return { matched: false, timeDetail: "", hasExplicitSchedule: true };
+      }
+    }
+  }
+
+  // 3. Fallback: chỉ chạy khi học viên hoàn toàn chưa có giờ học cụ thể (chỉ có registered_days)
+  if (student.registered_days) {
+    const regDays = student.registered_days.split(/[,|;]+/).map((d) => normalizeDayOfWeek(d));
+    if (regDays.includes(normalizedDay)) {
+      if (options?.fallbackToDefaultShift) {
+        const isWeekend = normalizedDay === "Thứ 7" || normalizedDay === "Chủ Nhật";
+        const sMin = (isWeekend ? 9 : 18) * 60;
+        const eMin = sMin + 90;
+        if (Math.max(shiftStartMin, sMin) < Math.min(shiftEndMin, eMin)) {
+          return {
+            matched: true,
+            timeDetail: isWeekend ? "09:00 - 10:30 (Ca chuẩn)" : "18:00 - 19:30 (Ca chuẩn)",
+            hasExplicitSchedule: false,
+          };
+        }
+        return { matched: false, timeDetail: "", hasExplicitSchedule: false };
+      }
+      return { matched: true, timeDetail: "", hasExplicitSchedule: false };
+    }
+  }
+
+  return { matched: false, timeDetail: "", hasExplicitSchedule: false };
+}
+
+export function studentOverlapsShiftOnDay(
+  student: {
+    registered_days?: string;
+    study_time_detail?: string;
+    schedule_details_json?: string;
+  },
+  day: string,
+  shiftStart: string,
+  shiftEnd: string,
+  fallbackToDefaultShift = false
+): boolean {
+  const sMin = timeToMinutes(shiftStart);
+  const eMin = timeToMinutes(shiftEnd);
+  if (eMin <= sMin) return false;
+  return matchStudentShiftOnDay(student, day, sMin, eMin, { fallbackToDefaultShift }).matched;
 }
 
 export interface DayCapacityDetail {
@@ -386,114 +587,14 @@ export function checkClassCapacityForSchedule(params: {
     const overlappingStudentsOnDay: Array<{ id: string; name: string; timeDetail?: string }> = [];
 
     for (const st of otherClassStudents) {
-      let isOverlap = false;
-      let matchedTimeDetail = "";
-
-      // 1. Kiểm tra từ schedule_details_json (chính xác nhất)
-      if (st.schedule_details_json) {
-        try {
-          const items = JSON.parse(st.schedule_details_json);
-          if (Array.isArray(items) && items.length > 0) {
-            const dayItem = items.find((it: DbRow) => normalizeDayOfWeek(it.day) === day);
-            if (dayItem && dayItem.start_time) {
-              const itemRange = extractTimeRangeMinutes(
-                `${dayItem.start_time} - ${dayItem.end_time || ""}`
-              );
-              if (Math.max(candStart, itemRange.startMin) < Math.min(candEnd, itemRange.endMin)) {
-                isOverlap = true;
-                matchedTimeDetail = itemRange.display;
-              }
-            }
-          }
-        } catch {
-          /* Bỏ qua có chủ đích: lỗi không ảnh hưởng luồng chính. */
-        }
-      }
-
-      // 2. Kiểm tra từ study_time_detail nếu chưa xác định được từ json
-      if (!isOverlap && st.study_time_detail) {
-        const raw = st.study_time_detail.trim();
-        if (raw && !raw.toLowerCase().includes("linh hoạt")) {
-          let clauses: string[] = [raw];
-          if (/[|;]/.test(raw)) {
-            clauses = raw
-              .split(/[|;]+/)
-              .map((s) => s.trim())
-              .filter(Boolean);
-          } else if (/\)\s*,\s*(?=[A-Za-zÀ-ỹ0-9])/.test(raw)) {
-            clauses = raw
-              .split(/\)\s*,\s*(?=[A-Za-zÀ-ỹ0-9])/)
-              .map((s, idx, arr) => {
-                let res = s.trim();
-                if (idx < arr.length - 1 && !res.endsWith(")")) res += ")";
-                return res;
-              })
-              .filter(Boolean);
-          }
-
-          for (const clause of clauses) {
-            let clauseHasDay = false;
-            if (/T2[-_ ]*4[-_ ]*6/i.test(clause) || /T2[,\s]*T?4[,\s]*T?6/i.test(clause)) {
-              if (["Thứ 2", "Thứ 4", "Thứ 6"].includes(day)) clauseHasDay = true;
-            } else if (/T3[-_ ]*5[-_ ]*7/i.test(clause) || /T3[,\s]*T?5[,\s]*T?7/i.test(clause)) {
-              if (["Thứ 3", "Thứ 5", "Thứ 7"].includes(day)) clauseHasDay = true;
-            } else if (/T2[-_ ]*4/i.test(clause) || /T2[,\s]*T?4\b/i.test(clause)) {
-              if (["Thứ 2", "Thứ 4"].includes(day)) clauseHasDay = true;
-            } else if (/T3[-_ ]*5/i.test(clause) || /T3[,\s]*T?5\b/i.test(clause)) {
-              if (["Thứ 3", "Thứ 5"].includes(day)) clauseHasDay = true;
-            } else {
-              if (/(?:T2|Thứ\s*2)\b/i.test(clause) && day === "Thứ 2") clauseHasDay = true;
-              if (/(?:T3|Thứ\s*3)\b/i.test(clause) && day === "Thứ 3") clauseHasDay = true;
-              if (/(?:T4|Thứ\s*4)\b/i.test(clause) && day === "Thứ 4") clauseHasDay = true;
-              if (/(?:T5|Thứ\s*5)\b/i.test(clause) && day === "Thứ 5") clauseHasDay = true;
-              if (/(?:T6|Thứ\s*6)\b/i.test(clause) && day === "Thứ 6") clauseHasDay = true;
-              if (/(?:T7|Thứ\s*7|S7|C7)\b/i.test(clause) && day === "Thứ 7") clauseHasDay = true;
-              if (/(?:CN|Chủ\s*Nhật)\b/i.test(clause) && day === "Chủ Nhật") clauseHasDay = true;
-            }
-
-            // Nếu đoạn này không ghi rõ thứ thì kiểm tra xem học sinh có học ngày này trong registered_days không
-            if (!clauseHasDay && !/(?:Thứ\s*[2-7]|Chủ\s*Nhật|CN|T[2-7]|S7|C7)\b/i.test(clause)) {
-              const reg = st.registered_days || "";
-              const regDays = reg.split(/[,|;]+/).map((d) => normalizeDayOfWeek(d));
-              if (regDays.includes(day)) {
-                clauseHasDay = true;
-              }
-            }
-
-            if (clauseHasDay) {
-              const parsedClause = extractTimeRangeMinutes(clause);
-              if (
-                Math.max(candStart, parsedClause.startMin) < Math.min(candEnd, parsedClause.endMin)
-              ) {
-                isOverlap = true;
-                matchedTimeDetail = parsedClause.display;
-                break;
-              }
-            }
-          }
-        }
-      }
-
-      // 3. Fallback: chỉ có registered_days
-      if (!isOverlap && st.registered_days) {
-        const regDays = st.registered_days.split(/[,|;]+/).map((d) => normalizeDayOfWeek(d));
-        if (regDays.includes(day)) {
-          // Mặc định ca mở 18:00 - 19:30 (hoặc cuối tuần 09:00 - 10:30)
-          const isWeekend = day.includes("7") || day === "Chủ Nhật";
-          const sMin = (isWeekend ? 9 : 18) * 60;
-          const eMin = sMin + 90;
-          if (Math.max(candStart, sMin) < Math.min(candEnd, eMin)) {
-            isOverlap = true;
-            matchedTimeDetail = isWeekend ? "09:00 - 10:30 (Ca chuẩn)" : "18:00 - 19:30 (Ca chuẩn)";
-          }
-        }
-      }
-
-      if (isOverlap) {
+      const matchRes = matchStudentShiftOnDay(st, day, candStart, candEnd, {
+        fallbackToDefaultShift: true,
+      });
+      if (matchRes.matched) {
         overlappingStudentsOnDay.push({
           id: st.id,
           name: st.name,
-          timeDetail: matchedTimeDetail,
+          timeDetail: matchRes.timeDetail,
         });
       }
     }

@@ -8,7 +8,7 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { timeToMinutes, isTimeOverlap } from "@/lib/shiftDetection";
+import { timeToMinutes, studentOverlapsShiftOnDay } from "@/lib/shiftDetection";
 import { TeacherDaySchedule, TeacherAssignedShift, DAYS_OF_WEEK, DbRow } from "@/lib/types";
 import { appendLedger } from "@/lib/wallet";
 import { formatMinutes, getTodayDateStr } from "@/lib/tuition";
@@ -33,32 +33,7 @@ function studentMatchesShift(
   shiftStart: string,
   shiftEnd: string
 ): boolean {
-  if (st.schedule_details_json) {
-    try {
-      const items = JSON.parse(st.schedule_details_json);
-      if (Array.isArray(items) && items.length > 0) {
-        const dayItem = items.find((it: DbRow) => it.day === day);
-        if (dayItem && dayItem.start_time) {
-          const sEnd = dayItem.end_time || dayItem.start_time;
-          return isTimeOverlap(dayItem.start_time, sEnd, shiftStart, shiftEnd);
-        }
-      }
-    } catch (err) {
-      log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (route)", { error: err });
-    }
-  }
-  if (st.registered_days && st.registered_days.includes(day)) {
-    if (st.study_time_detail) {
-      const range = st.study_time_detail.match(/(\d{1,2}):(\d{2})\s*[-–to~]\s*(\d{1,2}):(\d{2})/);
-      if (range) {
-        const sStart = `${range[1]}:${range[2]}`;
-        const sEnd = `${range[3]}:${range[4]}`;
-        return isTimeOverlap(sStart, sEnd, shiftStart, shiftEnd);
-      }
-    }
-    return true;
-  }
-  return false;
+  return studentOverlapsShiftOnDay(st, day, shiftStart, shiftEnd);
 }
 
 function getStudentTimeOnDay(

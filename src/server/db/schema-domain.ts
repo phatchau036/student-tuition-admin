@@ -73,7 +73,7 @@ export async function ensureDomainSchema(db: Client): Promise<void> {
       CREATE TABLE IF NOT EXISTS discount_presets (
         id TEXT PRIMARY KEY,
         school_id TEXT DEFAULT 'school-default',
-        percentage INTEGER NOT NULL,
+        percentage REAL NOT NULL,
         label TEXT NOT NULL
       );
     `);

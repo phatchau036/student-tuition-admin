@@ -335,7 +335,10 @@ export async function manageCatalogAction(
 
   if (entity === "discount") {
     if (action === "create") {
-      const pct = Math.min(100, Math.max(0, Math.round(Number(args.percentage) || 0)));
+      const pct = Math.min(
+        100,
+        Math.max(0, Math.round((Number(args.percentage) || 0) * 100) / 100)
+      );
       const label = String(args.label || args.name || `${pct}%`).trim();
       const id = `disc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       await db.execute({
@@ -353,9 +356,12 @@ export async function manageCatalogAction(
       sql: `SELECT id, label, percentage FROM discount_presets WHERE ${STRICT_SCHOOL_SCOPE}`,
       args: [schoolId, schoolId],
     });
+    const normalizedTargetNum = targetKey.replace(",", ".").replace(/[^0-9.]/g, "");
     const matched =
       res.rows.find(
-        (r) => String(r.id) === targetKey || String(r.percentage) === targetKey.replace(/\D/g, "")
+        (r) =>
+          String(r.id) === targetKey ||
+          (normalizedTargetNum !== "" && Number(r.percentage) === Number(normalizedTargetNum))
       ) ||
       (() => {
         const m = matchCatalogItem(
@@ -390,7 +396,7 @@ export async function manageCatalogAction(
       const nextLabel = String(args.new_name || args.label || args.name || matched.label).trim();
       const nextPct =
         args.percentage !== undefined
-          ? Math.min(100, Math.max(0, Math.round(Number(args.percentage) || 0)))
+          ? Math.min(100, Math.max(0, Math.round((Number(args.percentage) || 0) * 100) / 100))
           : Number(matched.percentage || 0);
       await db.execute({
         sql: "UPDATE discount_presets SET label = ?, percentage = ? WHERE id = ?",

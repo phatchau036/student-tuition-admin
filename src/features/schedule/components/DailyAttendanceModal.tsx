@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { Student, Teacher, ClassRoom, AttendanceRecordInput, DbRow } from "@/lib/types";
 import { getDayNameVi, getTodayDateStr } from "@/lib/tuition";
-import { isTimeOverlap } from "@/lib/shiftDetection";
+import { isTimeOverlap, studentOverlapsShiftOnDay } from "@/lib/shiftDetection";
 import { useToast } from "@/components/ui/Toast";
 import {
   CheckCircle2,
@@ -264,36 +264,26 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
           if (tc) teacherName = tc.name;
         }
 
-        // Lọc học sinh trong lớp học vào ngày này
+        // Lọc học sinh trong lớp học khớp đúng Thứ và giao thoa khung giờ ca học
         const classStudents = (students || []).filter((st) => {
           if (!st) return false;
           if (st.class_id !== cls.id && (!cls.teacher_id || st.teacher_id !== cls.teacher_id))
             return false;
           if (st.status === "dropped") return false;
 
-          let hasCustomSchedule = false;
-          // Kiểm tra ngày học
-          if (st.schedule_details_json) {
-            try {
-              const items = JSON.parse(String(st.schedule_details_json));
-              if (Array.isArray(items) && items.length > 0) {
-                hasCustomSchedule = true;
-                if (items.some((it: DbRow) => it && it.day === dayName)) return true;
-              }
-            } catch {
-              /* Bỏ qua có chủ đích: lỗi không ảnh hưởng luồng chính. */
-            }
-          }
-          if (
-            st.registered_days &&
-            typeof st.registered_days === "string" &&
-            st.registered_days.trim()
-          ) {
-            hasCustomSchedule = true;
-            if (st.registered_days.includes(dayName)) return true;
-          }
-          // Nếu học sinh học chung theo lịch lớp
-          return !hasCustomSchedule;
+          const hasCustomSchedule = Boolean(
+            (st.schedule_details_json &&
+              String(st.schedule_details_json).trim() !== "" &&
+              String(st.schedule_details_json).trim() !== "[]") ||
+            (st.study_time_detail &&
+              String(st.study_time_detail).trim() !== "" &&
+              !String(st.study_time_detail).toLowerCase().includes("linh hoạt")) ||
+            (st.registered_days &&
+              typeof st.registered_days === "string" &&
+              st.registered_days.trim() !== "")
+          );
+          if (!hasCustomSchedule) return true;
+          return studentOverlapsShiftOnDay(st, dayName, sc.start_time, sc.end_time);
         });
 
         return {
