@@ -261,13 +261,15 @@ export const ParentScheduleTab: React.FC<ParentScheduleTabProps> = ({
                       <p className="font-semibold text-slate-800 dark:text-slate-200 truncate">
                         {entry.type === "GRANT"
                           ? "Cấp giờ khi đóng tiền"
-                          : entry.type === "CONSUME"
-                            ? "Học / trừ giờ"
-                            : entry.type === "ADJUST"
-                              ? "Điều chỉnh từ trung tâm"
-                              : entry.type === "EXPIRE"
-                                ? "Giờ hết hạn"
-                                : entry.type}
+                          : entry.type === "REFUND"
+                            ? "Bảo lưu giờ báo nghỉ"
+                            : entry.type === "CONSUME"
+                              ? "Học / trừ giờ"
+                              : entry.type === "ADJUST"
+                                ? "Điều chỉnh từ trung tâm"
+                                : entry.type === "EXPIRE"
+                                  ? "Giờ hết hạn"
+                                  : entry.type}
                       </p>
                       {entry.note && (
                         <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate">

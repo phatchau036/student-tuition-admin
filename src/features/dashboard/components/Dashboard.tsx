@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   Student,
   TimeSlot,
@@ -463,8 +463,19 @@ export default function Dashboard() {
     }
   };
 
+  const settingsReqSeqRef = useRef(0);
+  const studentsReqSeqRef = useRef(0);
+  const teachersReqSeqRef = useRef(0);
+  const classesReqSeqRef = useRef(0);
+  const feedbackReqSeqRef = useRef(0);
   const handleSwitchBranch = (school: DashboardSchoolBranch) => {
     if (currentSchool?.id === school.id) return;
+    settingsReqSeqRef.current += 1;
+    studentsReqSeqRef.current += 1;
+    teachersReqSeqRef.current += 1;
+    classesReqSeqRef.current += 1;
+    feedbackReqSeqRef.current += 1;
+    setSettingsLoadedSchoolId(null);
     setSelectedSubjectFilter("all");
     setSelectedClassFilter("all");
     setSelectedTeacherFilter("all");
@@ -549,6 +560,7 @@ export default function Dashboard() {
   };
 
   const loadSettings = async (schoolId?: string) => {
+    const reqSeq = ++settingsReqSeqRef.current;
     try {
       const targetSchoolId = schoolId || currentSchool?.id || "";
       const query = targetSchoolId ? `?school_id=${targetSchoolId}` : "";
@@ -556,6 +568,7 @@ export default function Dashboard() {
         headers: getAuthHeaders(targetSchoolId),
       });
       const json = await res.json();
+      if (reqSeq !== settingsReqSeqRef.current) return;
       if (json.success) {
         setBaseTuition(json.data.base_tuition);
         setDurationMode(json.data.duration_mode || "by_hours");
@@ -608,6 +621,7 @@ export default function Dashboard() {
         }
         if (
           json.data.current_school &&
+          (!targetSchoolId || json.data.current_school.id === targetSchoolId) &&
           (!currentSchool ||
             currentSchool.id !== json.data.current_school.id ||
             currentSchool.name !== json.data.current_school.name ||
@@ -626,6 +640,7 @@ export default function Dashboard() {
   };
 
   const loadTeachers = async (schoolId?: string) => {
+    const reqSeq = ++teachersReqSeqRef.current;
     try {
       const targetSchoolId = schoolId || currentSchool?.id || "";
       const query = targetSchoolId ? `?school_id=${targetSchoolId}` : "";
@@ -633,6 +648,7 @@ export default function Dashboard() {
         headers: getAuthHeaders(targetSchoolId),
       });
       const json = await res.json();
+      if (reqSeq !== teachersReqSeqRef.current) return;
       if (json.success) setTeachers(json.data);
     } catch (err) {
       log.error("Failed to load teachers:", { error: err });
@@ -640,6 +656,7 @@ export default function Dashboard() {
   };
 
   const loadClasses = async (schoolId?: string) => {
+    const reqSeq = ++classesReqSeqRef.current;
     try {
       const targetSchoolId = schoolId || currentSchool?.id || "";
       const query = targetSchoolId ? `?school_id=${targetSchoolId}` : "";
@@ -647,6 +664,7 @@ export default function Dashboard() {
         headers: getAuthHeaders(targetSchoolId),
       });
       const json = await res.json();
+      if (reqSeq !== classesReqSeqRef.current) return;
       if (json.success) setClasses(json.data);
     } catch (err) {
       log.error("Failed to load classes:", { error: err });
@@ -654,6 +672,11 @@ export default function Dashboard() {
   };
 
   const loadParentFeedbackUnreadCount = async (schoolId?: string) => {
+    const reqSeq = ++feedbackReqSeqRef.current;
+    if (!hasPerm("settings.manage")) {
+      setParentFeedbackUnreadCount(0);
+      return;
+    }
     try {
       const targetSchoolId = schoolId || currentSchool?.id || "";
       const query = targetSchoolId ? `?school_id=${targetSchoolId}` : "";
@@ -661,6 +684,7 @@ export default function Dashboard() {
         headers: getAuthHeaders(targetSchoolId),
       });
       const json = await res.json();
+      if (reqSeq !== feedbackReqSeqRef.current) return;
       if (json.success && Array.isArray(json.data)) {
         setParentFeedbackUnreadCount(
           (json.data as Array<{ status?: string }>).filter((f) => f.status === "pending").length
@@ -672,6 +696,7 @@ export default function Dashboard() {
   };
 
   const loadStudents = async (month: string, schoolId?: string, silent: boolean = false) => {
+    const reqSeq = ++studentsReqSeqRef.current;
     try {
       if (!silent) setIsLoading(true);
       const targetSchoolId = schoolId || currentSchool?.id || "";
@@ -680,6 +705,7 @@ export default function Dashboard() {
         headers: getAuthHeaders(targetSchoolId),
       });
       const json = await res.json();
+      if (reqSeq !== studentsReqSeqRef.current) return;
       if (json.success) {
         setStudents(json.data.students);
         if (Number(json.data.base_tuition) > 0) {
@@ -689,11 +715,11 @@ export default function Dashboard() {
         showToast(json.message || "Không thể tải danh sách học sinh", "error");
       }
     } catch {
-      if (!silent) {
+      if (reqSeq === studentsReqSeqRef.current && !silent) {
         showToast("Lỗi kết nối khi tải học sinh", "error");
       }
     } finally {
-      if (!silent) setIsLoading(false);
+      if (reqSeq === studentsReqSeqRef.current && !silent) setIsLoading(false);
     }
   };
 
@@ -735,8 +761,10 @@ export default function Dashboard() {
       });
       const data = await res.json();
       if (data.success) {
+        const deletedId = studentToDelete.id;
         showToast(data.message, "success");
         setStudentToDelete(null);
+        setSelectedStudentIds((prev) => prev.filter((id) => id !== deletedId));
         loadStudents(selectedMonth);
         loadClasses(currentSchool?.id);
       } else {
@@ -772,7 +800,9 @@ export default function Dashboard() {
       const matchClass = selectedClassFilter === "all" || s.class_id === selectedClassFilter;
       const matchLevel = selectedLevelFilter === "all" || s.level_id === selectedLevelFilter;
       const matchTeacher =
-        selectedTeacherFilter === "all" || s.teacher_id === selectedTeacherFilter;
+        selectedTeacherFilter === "all" ||
+        s.teacher_id === selectedTeacherFilter ||
+        Boolean(s.teacher_ids?.includes(selectedTeacherFilter));
       const matchStatus =
         selectedStatusFilter === "all" || (s.status || "studying") === selectedStatusFilter;
       const matchPayment =
@@ -1511,14 +1541,16 @@ export default function Dashboard() {
       />
 
       {/* App Info & Guide Modal */}
-      <AppInfoModal
-        key={`app-info-${isAppInfoModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}`}
-        isOpen={isAppInfoModalOpen}
-        onClose={() => setIsAppInfoModalOpen(false)}
-        schoolId={currentSchool?.id || "school-default"}
-        schoolName={currentSchool?.name || "Trung tâm đào tạo"}
-        schoolCode={currentSchool?.code || "TT"}
-      />
+      {hasPerm("settings.manage") && (
+        <AppInfoModal
+          key={`app-info-${isAppInfoModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}`}
+          isOpen={isAppInfoModalOpen}
+          onClose={() => setIsAppInfoModalOpen(false)}
+          schoolId={currentSchool?.id || "school-default"}
+          schoolName={currentSchool?.name || "Trung tâm đào tạo"}
+          schoolCode={currentSchool?.code || "TT"}
+        />
+      )}
 
       {/* Smart Excel Import Modal */}
       <SmartExcelImportModal

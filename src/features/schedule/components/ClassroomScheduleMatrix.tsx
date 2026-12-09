@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from "react";
-import { Student, Teacher, TimeSlot, Subject, ClassRoom, DbRow } from "@/lib/types";
+import { Student, Teacher, TimeSlot, Subject, ClassRoom } from "@/lib/types";
 import { parseStudentScheduleSlots } from "@/lib/tuition";
 import {
   GraduationCap,
@@ -27,6 +27,7 @@ import { TeacherCentricView } from "./matrix/TeacherCentricView";
 import { SlotZoomModal } from "./matrix/SlotZoomModal";
 import { StudentHoverPopover } from "./matrix/StudentHoverPopover";
 import { ScheduleAvailabilityModal } from "./ScheduleAvailabilityModal";
+import { buildScheduleMatrixData, resolveZoomShiftTeacher } from "./scheduleMatrixUtils";
 
 interface ClassroomScheduleMatrixProps {
   students: Student[];
@@ -139,92 +140,10 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
   // Hover preview student popover
   const [hoveredStudent, setHoveredStudent] = useState<HoveredStudentInfo | null>(null);
 
-  const matrixData = useMemo(() => {
-    const data: Record<string, Record<string, Record<string, StudentSlotEntry[]>>> = {};
-    for (const d of DAYS_OF_WEEK) {
-      data[d] = {};
-    }
-
-    for (const st of students) {
-      if (st.status === "dropped") continue;
-
-      const parsedSlots = parseStudentScheduleSlots(st, teachers);
-
-      for (const slot of parsedSlots) {
-        const d = slot.day;
-        if (!data[d]) continue;
-
-        const coveredHours =
-          slot.coveredHours && slot.coveredHours.length > 0 ? slot.coveredHours : [slot.hourSlot];
-
-        for (let idx = 0; idx < coveredHours.length; idx++) {
-          const h = coveredHours[idx];
-          const isContinuing = idx > 0;
-          const currentHNum = parseInt(h.replace("h", ""), 10);
-
-          let currentTargetTeacherIds: string[] = [];
-          if (st.class_teacher_assignments_json) {
-            try {
-              const assignments = JSON.parse(st.class_teacher_assignments_json);
-              if (Array.isArray(assignments)) {
-                const matched = assignments.filter((a: DbRow) => {
-                  const matchDay = !a.day || a.day === "Tất cả các ngày" || a.day.includes(d);
-                  if (!matchDay) return false;
-                  if (!a.start_time || !a.end_time) return true;
-                  const [sh] = a.start_time.split(":").map(Number);
-                  const [eh] = a.end_time.split(":").map(Number);
-                  return currentHNum >= sh && currentHNum < eh;
-                });
-                currentTargetTeacherIds = matched.map((m: DbRow) => m.teacher_id).filter(Boolean);
-              }
-            } catch {
-              /* Bỏ qua có chủ đích: lỗi không ảnh hưởng luồng chính. */
-            }
-          }
-
-          if (currentTargetTeacherIds.length === 0) {
-            currentTargetTeacherIds =
-              slot.matchedTeacherIds && slot.matchedTeacherIds.length > 0
-                ? slot.matchedTeacherIds
-                : [st.teacher_id || slot.detectedTeacherId || "unassigned"];
-          }
-
-          if (!data[d][h]) {
-            data[d][h] = {};
-            for (const tc of teachers) {
-              data[d][h][tc.id] = [];
-            }
-            data[d][h]["unassigned"] = [];
-          }
-
-          for (const resolvedTeacherId of currentTargetTeacherIds) {
-            const targetTeacherId = data[d][h][resolvedTeacherId]
-              ? resolvedTeacherId
-              : "unassigned";
-            const subName = slot.subjectName || st.subject_name || "Piano";
-            const tcObj = teachers.find((t) => t.id === targetTeacherId);
-
-            if (data[d][h][targetTeacherId].some((e) => e.student.id === st.id)) continue;
-
-            data[d][h][targetTeacherId].push({
-              student: st,
-              timeDetail: slot.timeDetail,
-              subjectName: subName,
-              teacherId: targetTeacherId,
-              teacherName:
-                tcObj?.name || (targetTeacherId === "unassigned" ? "Chờ gán GV" : undefined),
-              isContinuing,
-              startTime: slot.startTime,
-              endTime: slot.endTime,
-              primaryHour: slot.hourSlot,
-            });
-          }
-        }
-      }
-    }
-
-    return data;
-  }, [students, teachers]);
+  const matrixData = useMemo(
+    () => buildScheduleMatrixData(students, teachers),
+    [students, teachers]
+  );
 
   const unassignedStudentIds = useMemo(() => {
     const ids = new Set<string>();
@@ -434,9 +353,18 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
       for (const h of allWeekHours) {
         const hourMap = matrixData[d]?.[h];
         if (!hourMap) continue;
+        const seenInCell = new Set<string>();
         for (const tcId in hourMap) {
+          if (selectedTeacherFilter !== "all" && tcId !== selectedTeacherFilter) continue;
           for (const item of hourMap[tcId]) {
             if (item.isContinuing) continue;
+            if (
+              !isStudentMatched(item.student) ||
+              !isSubjectMatched(item.subjectName, item.student.subject_id)
+            )
+              continue;
+            if (seenInCell.has(item.student.id)) continue;
+            seenInCell.add(item.student.id);
             totalSlots++;
             if (item.student.payment_status === "paid") paidCount++;
             else unpaidCount++;
@@ -447,7 +375,17 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
     }
 
     return { totalSlots, paidCount, unpaidCount, unassignedCount };
-  }, [matrixData, allWeekHours]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Bộ lọc đọc trực tiếp từ state hiện hành giống dayStatsMap.
+  }, [
+    matrixData,
+    allWeekHours,
+    selectedTeacherFilter,
+    selectedClassFilter,
+    selectedSubjectFilter,
+    selectedPaymentStatusFilter,
+    searchQuery,
+    isHotspotMode,
+  ]);
 
   const filteredMatrixData = useMemo(() => {
     const next: Record<string, Record<string, Record<string, StudentSlotEntry[]>>> = {};
@@ -554,15 +492,24 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
 
     const visibleClasses = classes
       .filter((cls) => cls.status !== "closed")
-      .filter((cls) => selectedClassFilter === "all" || cls.id === selectedClassFilter);
+      .filter((cls) => selectedClassFilter === "all" || cls.id === selectedClassFilter)
+      .filter((cls) => selectedSubjectFilter === "all" || cls.subject_id === selectedSubjectFilter);
 
     for (const cls of visibleClasses) {
+      const resolvedTc = resolveZoomShiftTeacher(cls, teachers, zoomSlot.day, zoomSlot.hour);
+      if (
+        selectedTeacherFilter !== "all" &&
+        !resolvedTc.matchedIds.includes(selectedTeacherFilter) &&
+        cls.teacher_id !== selectedTeacherFilter
+      ) {
+        continue;
+      }
       const column: ZoomSlotColumn = {
         id: cls.id,
         name: cls.name,
         subjectName: cls.subject_name,
-        teacherName: cls.teacher_name,
-        teacherId: cls.teacher_id,
+        teacherName: resolvedTc.teacherName,
+        teacherId: resolvedTc.teacherId,
         subjectId: cls.subject_id,
         room: cls.room,
         maxStudents: Number(cls.max_students) || 0,

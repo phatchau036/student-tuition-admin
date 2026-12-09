@@ -31,6 +31,10 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
   onCopyText,
   onOpenReceipt,
 }) => {
+  const isFullyPaid = Boolean(
+    activeStudent.is_paid &&
+    !(activeStudent.previous_debt_amount && activeStudent.previous_debt_amount > 0)
+  );
   const effectiveAmount =
     activeStudent.is_overdue && activeStudent.total_tuition_due
       ? activeStudent.total_tuition_due
@@ -53,7 +57,7 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
     <div className="space-y-3.5 ui-fade-in">
       <div
         className={`p-5 rounded-2xl border shadow-xs transition space-y-4 ${
-          activeStudent.is_paid
+          isFullyPaid
             ? "bg-white dark:bg-slate-900 border-emerald-200/80 dark:border-emerald-800/60"
             : activeStudent.is_overdue
               ? "bg-white dark:bg-slate-900 border-rose-200/80 dark:border-rose-800/70"
@@ -64,7 +68,7 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
           <div className="flex items-center gap-2.5">
             <div
               className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-                activeStudent.is_paid
+                isFullyPaid
                   ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400"
                   : "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400"
               }`}
@@ -83,7 +87,7 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
             </div>
           </div>
 
-          {activeStudent.is_paid ? (
+          {isFullyPaid ? (
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70">
               <CheckCircle2 className="w-3.5 h-3.5" />
               Đã thanh toán
@@ -98,7 +102,9 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
             >
               <AlertCircle className="w-3.5 h-3.5" />
               {activeStudent.is_overdue
-                ? `Nợ ${activeStudent.unpaid_months_count} tháng`
+                ? activeStudent.is_paid
+                  ? `Còn nợ ${activeStudent.unpaid_months_count || 1} tháng cũ`
+                  : `Nợ ${activeStudent.unpaid_months_count} tháng`
                 : "Chờ thanh toán"}
             </span>
           )}
@@ -200,7 +206,13 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
 
           {activeStudent.is_overdue && activeStudent.previous_debt_amount ? (
             <div className="flex items-center justify-between text-rose-600 dark:text-rose-400 font-semibold border-t border-slate-200 dark:border-slate-700 pt-2">
-              <span>Nợ tích lũy ({activeStudent.unpaid_months_count} tháng trước):</span>
+              <span>
+                Nợ tích lũy (
+                {activeStudent.is_paid
+                  ? Math.max(1, activeStudent.unpaid_months_count || 1)
+                  : Math.max(1, (activeStudent.unpaid_months_count || 2) - 1)}{" "}
+                tháng trước):
+              </span>
               <span className="tabular-nums">+{formatVND(activeStudent.previous_debt_amount)}</span>
             </div>
           ) : null}
@@ -209,12 +221,12 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
             <span className="text-slate-900 dark:text-white">Tổng số tiền cần nộp:</span>
             <span
               className={`tabular-nums ${
-                activeStudent.is_paid
+                activeStudent.is_paid && !activeStudent.previous_debt_amount
                   ? "text-emerald-600 dark:text-emerald-400"
                   : "text-rose-600 dark:text-rose-400"
               }`}
             >
-              {activeStudent.is_paid
+              {activeStudent.is_paid && !activeStudent.previous_debt_amount
                 ? "0 đ (Đã hoàn tất)"
                 : activeStudent.is_overdue && activeStudent.total_tuition_due
                   ? formatVND(activeStudent.total_tuition_due)
@@ -224,7 +236,7 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
         </div>
 
         {/* VietQR or Receipt */}
-        {!activeStudent.is_paid ? (
+        {!isFullyPaid && (
           <div className="space-y-3">
             {bankInfo.account_number && bankInfo.bank_name ? (
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 flex flex-col sm:flex-row items-center gap-4">
@@ -308,7 +320,8 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
               </div>
             )}
           </div>
-        ) : activeStudent.current_payment_record ? (
+        )}
+        {activeStudent.is_paid && activeStudent.current_payment_record && (
           <button
             type="button"
             onClick={() => {
@@ -321,7 +334,7 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
             <ExternalLink className="w-4 h-4" />
             <span>Xem &amp; Tải Ảnh Biên Lai Thanh Toán</span>
           </button>
-        ) : null}
+        )}
       </div>
     </div>
   );

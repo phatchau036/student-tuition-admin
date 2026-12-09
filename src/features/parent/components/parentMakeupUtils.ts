@@ -1,5 +1,6 @@
-import { isTimeOverlap } from "@/lib/shiftDetection";
-import { ParentClassOccupancy, SlotOccupancy } from "./parentTypes";
+import { isTimeOverlap, timeToMinutes } from "@/lib/shiftDetection";
+import { computePeakConcurrentOccupancy } from "@/lib/studentShiftMatcher";
+import type { ParentClassOccupancy, SlotOccupancy } from "./parentTypes";
 
 const FALLBACK_START_CHIPS = ["17:00", "17:30", "18:00", "18:30", "19:00"];
 
@@ -56,9 +57,24 @@ export function computeMakeupRangeCapacity(
   if (!pickedClass) {
     return { overlapCount: 0, maxCap: 15, remaining: 15, isFull: false };
   }
-  const overlapCount = (pickedClass.students_in_day || []).filter((st) =>
-    isTimeOverlap(startTime, endTime, st.start_time, st.end_time)
-  ).length;
+  const reqStartMin = timeToMinutes(startTime);
+  const reqEndMin = timeToMinutes(endTime);
+  const occupancyItems = (pickedClass.students_in_day || [])
+    .map((st) => {
+      const sMin = timeToMinutes(st.start_time);
+      const eMin = timeToMinutes(st.end_time);
+      if (eMin <= sMin) return null;
+      return { item: { id: st.id }, intervals: [{ startMin: sMin, endMin: eMin }] };
+    })
+    .filter(
+      (x): x is { item: { id: string }; intervals: Array<{ startMin: number; endMin: number }> } =>
+        Boolean(x)
+    );
+  const { peakCount: overlapCount } = computePeakConcurrentOccupancy(
+    reqStartMin,
+    reqEndMin > reqStartMin ? reqEndMin : reqStartMin + 60,
+    occupancyItems
+  );
   const activeShift = (pickedClass.shifts || []).find((sh) =>
     isTimeOverlap(startTime, endTime, sh.start_time, sh.end_time)
   );

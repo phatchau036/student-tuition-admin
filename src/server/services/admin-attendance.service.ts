@@ -14,7 +14,7 @@ import {
   resolveSchoolScopeForAdmin,
 } from "@/lib/authHelper";
 import { appendLedger } from "@/lib/wallet";
-import { formatMinutes, getTodayDateStr } from "@/lib/tuition";
+import { formatMinutes, getTodayDateStr, minutesToTime, timeToMinutes } from "@/lib/tuition";
 import { createLogger } from "@/lib/logger";
 import type { DbRow } from "@/lib/types";
 
@@ -192,24 +192,46 @@ export async function handleAdminAttendancePost(req: Request) {
         ],
       });
 
-      // Nếu là buổi học bù và có mặt -> đánh dấu completed trong makeup_classes
+      // Nếu là buổi học bù trùng lớp/khung giờ và có mặt -> đánh dấu completed trong makeup_classes
       if (status === "attended") {
+        const shiftStartMin = timeToMinutes(start_time);
+        const shiftEndMin = shiftStartMin + pMinutes;
         const mkCheck = await db.execute({
-          sql: `SELECT id, lesson_id, makeup_minutes, absence_minutes FROM makeup_classes
-                WHERE student_id = ? AND makeup_date = ? AND status = 'scheduled' LIMIT 1`,
+          sql: `SELECT id, lesson_id, class_id, makeup_start_time, makeup_end_time, makeup_time, makeup_minutes, absence_minutes
+                FROM makeup_classes
+                WHERE student_id = ? AND makeup_date = ? AND status = 'scheduled'`,
           args: [student_id, date],
         });
-        if (mkCheck.rows.length > 0) {
-          const mk = mkCheck.rows[0];
-          const usedMin = Number(mk.makeup_minutes) || Number(mk.absence_minutes) || pMinutes;
+        const matchedMk = mkCheck.rows.find((mk) => {
+          if (class_id && mk.class_id && String(mk.class_id) !== String(class_id)) return false;
+          const mkStartStr = String(
+            mk.makeup_start_time ||
+              (mk.makeup_time ? String(mk.makeup_time).split("-")[0]?.trim() : "") ||
+              ""
+          );
+          const mkEndStr = String(
+            mk.makeup_end_time ||
+              (mk.makeup_time ? String(mk.makeup_time).split("-")[1]?.trim() : "") ||
+              ""
+          );
+          if (!mkStartStr) return true;
+          const mkStartMin = timeToMinutes(mkStartStr);
+          const mkEndMin = mkEndStr
+            ? timeToMinutes(mkEndStr)
+            : mkStartMin + (Number(mk.makeup_minutes) || 60);
+          return Math.max(shiftStartMin, mkStartMin) < Math.min(shiftEndMin, mkEndMin);
+        });
+        if (matchedMk) {
+          const usedMin =
+            Number(matchedMk.makeup_minutes) || Number(matchedMk.absence_minutes) || pMinutes;
           await db.execute({
             sql: `UPDATE makeup_classes SET status = 'completed' WHERE id = ?`,
-            args: [mk.id],
+            args: [matchedMk.id],
           });
-          if (mk.lesson_id) {
+          if (matchedMk.lesson_id) {
             await db.execute({
               sql: `UPDATE lessons SET status = 'attended', actual_minutes = ? WHERE id = ? AND status = 'scheduled'`,
-              args: [usedMin, String(mk.lesson_id)],
+              args: [usedMin, String(matchedMk.lesson_id)],
             });
           }
           await appendLedger({
@@ -217,34 +239,44 @@ export async function handleAdminAttendancePost(req: Request) {
             type: "CONSUME",
             minutes: -usedMin,
             refType: "makeup_completed",
-            refId: String(mk.id),
+            refId: String(matchedMk.id),
             note: `Hoàn thành học bù ngày ${date} lúc ${start_time} (-${formatMinutes(usedMin)})`,
             createdBy: "admin_attendance",
           });
         }
       }
 
-      // Tự động tích lũy giờ bù nếu admin đánh dấu vắng có phép
+      // Tự động tích lũy giờ bù khi vắng có phép; hoàn tác suất pending + giờ bù nếu sửa sang trạng thái khác
       if (status === "absent_excused") {
         const mkExist = await db.execute({
           sql: `SELECT id FROM makeup_classes WHERE student_id = ? AND absence_date = ? LIMIT 1`,
           args: [student_id, date],
         });
         if (mkExist.rows.length === 0) {
+          const stInfoRes = await db.execute({
+            sql: "SELECT name, phone FROM students WHERE id = ? LIMIT 1",
+            args: [student_id],
+          });
+          const stName = stInfoRes.rows[0]?.name ? String(stInfoRes.rows[0].name) : "";
+          const stPhone = stInfoRes.rows[0]?.phone ? String(stInfoRes.rows[0].phone) : "";
+          const absenceEndTime = minutesToTime(timeToMinutes(start_time) + pMinutes);
           const mkId = `mk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
           await db.execute({
             sql: `INSERT INTO makeup_classes (
-                    id, student_id, absence_date, absence_reason,
-                    absence_start_time, absence_minutes, status
-                  ) VALUES (?, ?, ?, ?, ?, ?, 'pending')`,
+                    id, student_id, student_name, student_phone, absence_date, absence_reason,
+                    absence_start_time, absence_end_time, absence_minutes, status
+                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
             args: [
               mkId,
               student_id,
+              stName,
+              stPhone,
               date,
               teacher_notes
                 ? `Quản lý ghi nhận: ${teacher_notes}`
                 : "Quản lý điểm danh vắng có phép",
               start_time,
+              absenceEndTime,
               pMinutes,
             ],
           });
@@ -256,6 +288,22 @@ export async function handleAdminAttendancePost(req: Request) {
             refId: mkId,
             note: `Tích lũy giờ nghỉ ngày ${date} (+${formatMinutes(pMinutes)}) từ điểm danh quản lý`,
             createdBy: "admin_attendance",
+          });
+        }
+      } else {
+        const pendingAbsRes = await db.execute({
+          sql: `SELECT id FROM makeup_classes WHERE student_id = ? AND absence_date = ? AND status = 'pending'`,
+          args: [student_id, date],
+        });
+        for (const pRow of pendingAbsRes.rows) {
+          const pId = String(pRow.id);
+          await db.execute({
+            sql: "DELETE FROM hour_ledger WHERE student_id = ? AND ref_type IN ('absence', 'makeup_absence') AND ref_id = ?",
+            args: [student_id, pId],
+          });
+          await db.execute({
+            sql: "DELETE FROM makeup_classes WHERE id = ?",
+            args: [pId],
           });
         }
       }

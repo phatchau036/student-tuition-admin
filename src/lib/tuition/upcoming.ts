@@ -2,6 +2,8 @@
  * tuition/upcoming.ts — Sinh lịch sắp tới, nhận diện preset và giáo viên phụ trách.
  */
 import type { DbRow } from "@/types/common";
+import { parseExplicitTimeRangeMinutes } from "../scheduleDetailParser";
+import { timeToMinutes } from "./slots";
 import { parseStudentScheduleSlots, type ParsedStudentSchedule } from "./schedule";
 
 /* =========================================================================
@@ -217,6 +219,7 @@ export function resolveStudentTeachers(
 ): {
   primaryTeacherId?: string;
   primaryTeacherName: string;
+  allTeacherIds: string[];
   allTeacherNames: string[];
   teacherDisplay: string;
 } {
@@ -227,27 +230,28 @@ export function resolveStudentTeachers(
     try {
       const assignments = JSON.parse(student.class_teacher_assignments_json);
       if (Array.isArray(assignments) && assignments.length > 0) {
-        // Trích xuất giờ bắt đầu mặc định nếu chưa có trong schedule_details_json
-        let fallbackStartH = 18;
-        if (student.study_time_detail) {
-          const match = student.study_time_detail.match(/(\d{1,2})(?::(\d{2})|h)/);
-          if (match) fallbackStartH = parseInt(match[1], 10);
-        }
+        const fallbackRange = parseExplicitTimeRangeMinutes(student.study_time_detail) || {
+          startMin: 18 * 60,
+          endMin: 19 * 60 + 30,
+        };
 
-        // Xây dựng danh sách slot (Thứ + Giờ bắt đầu) thực tế của học viên
-        const studentSlots: Array<{ day: string; startHour: number }> = [];
+        // Xây dựng danh sách slot (Thứ + khoảng phút [startMin, endMin]) thực tế của học viên
+        const studentSlots: Array<{ day: string; startMin: number; endMin: number }> = [];
         if (student.schedule_details_json) {
           try {
             const items = JSON.parse(student.schedule_details_json);
             if (Array.isArray(items)) {
               for (const item of items as DbRow[]) {
                 const day = String(item.day || "").trim();
-                const parsedH = item.start_time
-                  ? parseInt(String(item.start_time).split(":")[0], 10)
-                  : NaN;
-                const startHour = Number.isFinite(parsedH) ? parsedH : fallbackStartH;
+                const parsedItem = item.start_time
+                  ? parseExplicitTimeRangeMinutes(
+                      `${item.start_time}${item.end_time ? ` - ${item.end_time}` : ""}`
+                    )
+                  : null;
+                const startMin = parsedItem ? parsedItem.startMin : fallbackRange.startMin;
+                const endMin = parsedItem ? parsedItem.endMin : fallbackRange.endMin;
                 if (day || item.start_time) {
-                  studentSlots.push({ day, startHour });
+                  studentSlots.push({ day, startMin, endMin });
                 }
               }
             }
@@ -262,15 +266,23 @@ export function resolveStudentTeachers(
             .map((d) => d.trim())
             .filter(Boolean);
           for (const day of days) {
-            studentSlots.push({ day, startHour: fallbackStartH });
+            studentSlots.push({
+              day,
+              startMin: fallbackRange.startMin,
+              endMin: fallbackRange.endMin,
+            });
           }
         }
 
         if (studentSlots.length === 0) {
-          studentSlots.push({ day: "", startHour: fallbackStartH });
+          studentSlots.push({
+            day: "",
+            startMin: fallbackRange.startMin,
+            endMin: fallbackRange.endMin,
+          });
         }
 
-        // Lọc các giáo viên đứng ca trùng đồng thời cả Thứ và Khung giờ của học sinh
+        // Lọc các giáo viên đứng ca giao thoa đồng thời cả Thứ và Khoảng phút [startMin, endMin]
         const matched = assignments.filter((a: DbRow) =>
           studentSlots.some((slot) => {
             const matchDay =
@@ -280,9 +292,9 @@ export function resolveStudentTeachers(
               String(a.day).includes(slot.day);
             if (!matchDay) return false;
             if (!a.start_time || !a.end_time) return true;
-            const [sh] = String(a.start_time).split(":").map(Number);
-            const [eh] = String(a.end_time).split(":").map(Number);
-            return slot.startHour >= sh && slot.startHour < eh;
+            const aStart = timeToMinutes(String(a.start_time));
+            const aEnd = timeToMinutes(String(a.end_time));
+            return Math.max(slot.startMin, aStart) < Math.min(slot.endMin, aEnd);
           })
         );
 
@@ -294,11 +306,15 @@ export function resolveStudentTeachers(
               .filter(Boolean)
           )
         ) as string[];
+        const ids = Array.from(
+          new Set(targetList.map((a: DbRow) => String(a.teacher_id || "")).filter(Boolean))
+        );
 
         if (names.length > 0) {
           return {
             primaryTeacherId: targetList[0].teacher_id,
             primaryTeacherName: names[0],
+            allTeacherIds: ids,
             allTeacherNames: names,
             teacherDisplay: names.join(" & "),
           };
@@ -314,6 +330,7 @@ export function resolveStudentTeachers(
     return {
       primaryTeacherId: student.teacher_id,
       primaryTeacherName: student.teacher_name,
+      allTeacherIds: student.teacher_id ? [student.teacher_id] : [],
       allTeacherNames: [student.teacher_name],
       teacherDisplay: student.teacher_name,
     };
@@ -324,6 +341,7 @@ export function resolveStudentTeachers(
     return {
       primaryTeacherId: student.teacher_id,
       primaryTeacherName: tName,
+      allTeacherIds: [student.teacher_id],
       allTeacherNames: [tName],
       teacherDisplay: tName,
     };
@@ -332,6 +350,7 @@ export function resolveStudentTeachers(
   return {
     primaryTeacherId: undefined,
     primaryTeacherName: "Chưa gán GV",
+    allTeacherIds: [],
     allTeacherNames: [],
     teacherDisplay: "Chưa gán GV",
   };

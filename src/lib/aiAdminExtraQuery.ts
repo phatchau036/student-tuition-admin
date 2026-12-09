@@ -172,8 +172,8 @@ export async function getCenterOperationsQuery(
     : "";
 
   if (reportType === "class_occupancy") {
-    const [threshRes, clsRes] = await Promise.all([
-      db.execute("SELECT value FROM settings WHERE key = 'crowded_threshold_percent' LIMIT 1"),
+    const [schoolCfg, clsRes] = await Promise.all([
+      getSchoolSettings(schoolId),
       db.execute({
         sql: `SELECT c.id, c.name, c.code, c.room, c.max_students, c.status,
                      sub.name AS subject_name, tc.name AS teacher_name,
@@ -189,7 +189,10 @@ export async function getCenterOperationsQuery(
       }),
     ]);
 
-    const crowdedPct = Math.min(100, Math.max(50, Number(threshRes.rows[0]?.value || 80)));
+    const crowdedPct = Math.min(
+      100,
+      Math.max(50, Number(schoolCfg.crowded_threshold_percent || 80))
+    );
     if (clsRes.rows.length === 0) {
       return { success: true, message: "Trung tâm hiện chưa tạo lớp học nào." };
     }
@@ -344,32 +347,24 @@ export async function getCenterOperationsQuery(
   }
 
   if (reportType === "school_settings") {
-    const [schoolCfg, schoolRes, settingsRes, slotsRes] = await Promise.all([
+    const [schoolCfg, schoolRes, slotsRes] = await Promise.all([
       getSchoolSettings(schoolId),
       db.execute({
         sql: "SELECT name, phone, address, ip_restriction_enabled, allowed_ips FROM schools WHERE id = ? LIMIT 1",
         args: [schoolId],
       }),
-      db.execute(
-        `SELECT key, value FROM settings WHERE key IN (
-          'crowded_threshold_percent', 'default_minutes_per_session', 'reconciliation_mode',
-          'zalo_notify_payment', 'zalo_notify_student_absence', 'zalo_notify_teacher_leave', 'zalo_notify_parent_feedback'
-        )`
-      ),
       db.execute({
         sql: `SELECT name, days, start_time, end_time, is_active FROM time_slots WHERE ${STRICT_SCHOOL_SCOPE} ORDER BY start_time ASC`,
         args: [schoolId, schoolId],
       }),
     ]);
 
-    const sMap: Record<string, string> = {};
-    for (const r of settingsRes.rows) sMap[String(r.key)] = String(r.value ?? "");
     const sc = schoolRes.rows[0];
     const notifyFlags = [
-      `Thu tiền SePay: ${sMap.zalo_notify_payment === "0" ? "Tắt" : "Bật"}`,
-      `HS báo nghỉ: ${sMap.zalo_notify_student_absence === "0" ? "Tắt" : "Bật"}`,
-      `GV xin nghỉ: ${sMap.zalo_notify_teacher_leave === "0" ? "Tắt" : "Bật"}`,
-      `Góp ý PH: ${sMap.zalo_notify_parent_feedback === "0" ? "Tắt" : "Bật"}`,
+      `Thu tiền SePay: ${schoolCfg.zalo_notify_payment === 0 ? "Tắt" : "Bật"}`,
+      `HS báo nghỉ: ${schoolCfg.zalo_notify_student_absence === 0 ? "Tắt" : "Bật"}`,
+      `GV xin nghỉ: ${schoolCfg.zalo_notify_teacher_leave === 0 ? "Tắt" : "Bật"}`,
+      `Góp ý PH: ${schoolCfg.zalo_notify_parent_feedback === 0 ? "Tắt" : "Bật"}`,
     ].join(" | ");
 
     const slotLines =
@@ -382,13 +377,18 @@ export async function getCenterOperationsQuery(
             .join("\n")
         : "  - Chưa cấu hình khung giờ mở cửa.";
 
+    const canManageSettings = hasPerm(authCtx, "settings.manage");
     const lines = [
       `⚙️ CÀI ĐẶT CƠ SỞ: ${sc?.name || "Trung tâm"}`,
       `• SĐT: ${sc?.phone || "--"} | Địa chỉ: ${sc?.address || "--"}`,
-      `• Học phí chuẩn: ${hasPerm(authCtx, "tuition.view") || hasPerm(authCtx, "settings.manage") ? formatVND(schoolCfg.base_tuition) : "••••••"} | Thời lượng mặc định: ${sMap.default_minutes_per_session || "90"} phút/buổi | Ngưỡng lớp đông: ${sMap.crowded_threshold_percent || "80"}%`,
-      `• Đối soát SePay: ${schoolCfg.reconciliation_mode === "auto" ? "Tự động" : "Thủ công"} | Zalo Bot: ${schoolCfg.zalo_bot_name || "Chưa đặt tên"} (Token: ${maskSepayApiKey(schoolCfg.zalo_bot_token)}, Admin ID: ${schoolCfg.zalo_admin_chat_id || "Chưa có"})`,
-      `• Cảnh báo Zalo Admin: ${notifyFlags}`,
-      `• Bảo mật IP /admin: ${Number(sc?.ip_restriction_enabled || 0) === 1 ? `Đang bật (${sc?.allowed_ips || "chưa có IP"})` : "Đang tắt"}`,
+      `• Học phí chuẩn: ${hasPerm(authCtx, "tuition.view") || canManageSettings ? formatVND(schoolCfg.base_tuition) : "••••••"} | Thời lượng mặc định: ${schoolCfg.default_minutes_per_session} phút/buổi | Ngưỡng lớp đông: ${schoolCfg.crowded_threshold_percent}%`,
+      ...(canManageSettings
+        ? [
+            `• Đối soát SePay: ${schoolCfg.reconciliation_mode === "auto" ? "Tự động" : "Thủ công"} | Zalo Bot: ${schoolCfg.zalo_bot_name || "Chưa đặt tên"} (Token: ${maskSepayApiKey(schoolCfg.zalo_bot_token)}, Admin ID: ${schoolCfg.zalo_admin_chat_id || "Chưa có"})`,
+            `• Cảnh báo Zalo Admin: ${notifyFlags}`,
+            `• Bảo mật IP /admin: ${Number(sc?.ip_restriction_enabled || 0) === 1 ? `Đang bật (${sc?.allowed_ips || "chưa có IP"})` : "Đang tắt"}`,
+          ]
+        : ["• Cấu hình SePay, Zalo Bot & Bảo mật IP: Ẩn (yêu cầu quyền Cài đặt hệ thống)."]),
       `• Khung giờ mở cửa cơ sở (${slotsRes.rows.length}):\n${slotLines}`,
     ];
     return { success: true, message: lines.join("\n") };

@@ -15,8 +15,26 @@ import {
   resolveSchoolScopeForAdmin,
 } from "@/lib/authHelper";
 import { createLogger } from "@/lib/logger";
-import { getTodayDateStr } from "@/lib/tuition";
+import { getVietnamNowParts } from "@/lib/sepayWebhookParser";
 import { getSchoolSettings } from "@/server/settings/schoolSettings";
+
+/** Chuẩn hóa timestamp SQLite (`YYYY-MM-DD HH:MM:SS` UTC không có `Z`) sang ISO UTC và ngày VN (`YYYY-MM-DD`). */
+function normalizeReminderTimestamp(raw: string): { isoUtc: string; vnDate: string } {
+  const s = String(raw || "").trim();
+  if (!s) return { isoUtc: "", vnDate: "" };
+  const isoUtc = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}/.test(s) ? `${s.replace(" ", "T")}Z` : s;
+  const parsed = new Date(isoUtc);
+  if (Number.isNaN(parsed.getTime())) {
+    return { isoUtc: s, vnDate: s.slice(0, 10) };
+  }
+  const vnDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(parsed);
+  return { isoUtc: parsed.toISOString(), vnDate };
+}
 import { getErrorMessage } from "@/lib/errors";
 import { sendZaloBotTextMessage } from "@/lib/zaloBot";
 
@@ -46,9 +64,9 @@ export async function handleAdminTuitionRemindersGet(req: Request) {
     }
     const db = getDb();
     const { searchParams } = new URL(req.url);
-    const month = searchParams.get("month") || new Date().toISOString().slice(0, 7);
+    const month = searchParams.get("month") || getVietnamNowParts().currentMonth;
     const schoolId = await resolveSchoolScopeForAdmin(req, admin, searchParams.get("school_id"));
-    const todayStr = getTodayDateStr();
+    const todayStr = getVietnamNowParts().todayIso;
 
     const remindersRes = await db.execute({
       sql: `
@@ -86,8 +104,9 @@ export async function handleAdminTuitionRemindersGet(req: Request) {
 
     for (const row of remindersRes.rows) {
       const studentId = String(row.student_id);
-      const remindedAt = String(row.reminded_at || "");
-      const remindedDate = remindedAt.slice(0, 10);
+      const { isoUtc: remindedAt, vnDate: remindedDate } = normalizeReminderTimestamp(
+        String(row.reminded_at || "")
+      );
       const isToday = remindedDate === todayStr;
 
       if (!remindersMap[studentId]) {
@@ -192,7 +211,7 @@ export async function handleAdminTuitionRemindersPost(req: Request) {
       admin,
       typeof school_id === "string" ? school_id : undefined
     );
-    const currentMonth = month || new Date().toISOString().slice(0, 7);
+    const currentMonth = month || getVietnamNowParts().currentMonth;
 
     // 1. Ghi log nhắc học phí (thường dùng khi bấm nút "Gửi Zalo" mở chat)
     if (action === "log") {

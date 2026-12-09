@@ -112,11 +112,12 @@ export async function handleStudentsImportPost(req: Request) {
       args: [finalSchoolId],
     });
     let maxStudentCodeNum = 0;
+    const usedStudentCodes = new Set<string>();
     for (const row of allCodesRes.rows) {
       if (!row.student_code) continue;
-      const m = String(row.student_code)
-        .trim()
-        .match(/^HS[-_]?0*(\d+)$/i);
+      const codeStr = String(row.student_code).trim().toUpperCase();
+      usedStudentCodes.add(codeStr);
+      const m = codeStr.match(/^HS[-_]?0*(\d+)$/i);
       if (m) {
         const num = parseInt(m[1], 10);
         if (num > maxStudentCodeNum) maxStudentCodeNum = num;
@@ -221,20 +222,26 @@ export async function handleStudentsImportPost(req: Request) {
         }
       }
 
-      // Format start_date
-      let startDateStr = null;
+      // Format start_date (hỗ trợ cả serial Excel, YYYY-MM-DD và DD/MM/YYYY Việt Nam)
+      let startDateStr: string | null = null;
       if (item.start_date) {
         const sd = String(item.start_date).trim();
-        // If Excel date serial number (e.g., 46296)
         if (!isNaN(Number(sd)) && Number(sd) > 30000 && Number(sd) < 60000) {
           const jsDate = new Date(Math.round((Number(sd) - 25569) * 86400 * 1000));
           startDateStr = jsDate.toISOString().slice(0, 10);
-        } else if (sd.includes("-") || sd.includes("/")) {
-          startDateStr = sd.replace(/\//g, "-").slice(0, 10);
+        } else {
+          const dmy = sd.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+          const ymd = sd.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+          if (dmy) {
+            startDateStr = `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+          } else if (ymd) {
+            startDateStr = `${ymd[1]}-${ymd[2].padStart(2, "0")}-${ymd[3].padStart(2, "0")}`;
+          }
         }
       }
 
       // Khớp giáo viên phụ trách từ cột teacher hoặc từ ghi chú
+      const hasRawTeacher = Boolean(item.teacher_name && String(item.teacher_name).trim());
       const matchedTeacherId = matchTeacherId(
         item.teacher_name || item.note || item.study_time_detail || ""
       );
@@ -263,7 +270,7 @@ export async function handleStudentsImportPost(req: Request) {
       }
 
       if (existingStudentId) {
-        // CẬP NHẬT HỌC VIÊN CŨ THEO MÃ HỌC VIÊN (Bổ sung SĐT, đổi giờ học, đổi môn...)
+        // CẬP NHẬT HỌC VIÊN CŨ THEO MÃ HỌC VIÊN — chỉ ghi đè các cột thực sự có dữ liệu trong file Excel
         await db.execute({
           sql: `UPDATE students 
                 SET name = ?,
@@ -286,17 +293,19 @@ export async function handleStudentsImportPost(req: Request) {
             phone,
             formattedZalo,
             formattedZalo,
-            matchedLevelId || null,
-            matchedSubjectId || null,
-            matchedTeacherId || null,
-            item.study_time_detail || null,
+            rawLevelName ? matchedLevelId : null,
+            rawSubjectName ? matchedSubjectId : null,
+            hasRawTeacher ? matchedTeacherId : null,
+            item.study_time_detail && String(item.study_time_detail).trim()
+              ? String(item.study_time_detail).trim()
+              : null,
             startDateStr || null,
             regDays,
             regDays,
-            sessionsPerWeek,
-            sessionsPerWeek,
-            hoursPerWeek,
-            hoursPerWeek,
+            parsedSchedule ? sessionsPerWeek : 0,
+            parsedSchedule ? sessionsPerWeek : 0,
+            parsedSchedule ? hoursPerWeek : 0,
+            parsedSchedule ? hoursPerWeek : 0,
             scheduleDetailsJson,
             scheduleDetailsJson,
             item.note || "",
@@ -307,12 +316,21 @@ export async function handleStudentsImportPost(req: Request) {
         updatedCount++;
       } else {
         // TẠO HỌC VIÊN MỚI HOÀN TOÀN (Ai chưa có mã hoặc mã mới chưa có trong hệ thống)
-        // Cấp mã duy nhất tự tăng HS01, HS02... (hoặc giữ mã người dùng chỉ định nếu chưa tồn tại)
+        // Cấp mã duy nhất tự tăng HS01, HS02... không trùng mã vừa chèn trong cùng file
         let finalCode = inputCode;
-        if (!finalCode) {
-          maxStudentCodeNum += 1;
-          finalCode = `HS${String(maxStudentCodeNum).padStart(2, "0")}`;
+        if (!finalCode || usedStudentCodes.has(finalCode.toUpperCase())) {
+          do {
+            maxStudentCodeNum += 1;
+            finalCode = `HS${String(maxStudentCodeNum).padStart(2, "0")}`;
+          } while (usedStudentCodes.has(finalCode.toUpperCase()));
+        } else {
+          const mNew = finalCode.match(/^HS[-_]?0*(\d+)$/i);
+          if (mNew) {
+            const num = parseInt(mNew[1], 10);
+            if (num > maxStudentCodeNum) maxStudentCodeNum = num;
+          }
         }
+        usedStudentCodes.add(finalCode.toUpperCase());
 
         const id = `stu-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
         await db.execute({

@@ -110,6 +110,24 @@ export async function handleAdminStaffPost(req: Request) {
       typeof school_id === "string" ? school_id : searchParams.get("school_id")
     );
 
+    const caller = authCheck.admin!;
+    const isCallerOwner = caller.is_owner === 1 || caller.permissions.includes("*");
+    const checkRoleExceedsCaller = async (targetRoleId: string | null): Promise<boolean> => {
+      if (isCallerOwner || !targetRoleId) return false;
+      const roleRowRes = await db.execute({
+        sql: "SELECT permissions_json FROM admin_roles WHERE id = ? LIMIT 1",
+        args: [targetRoleId],
+      });
+      let rolePerms: string[] = [];
+      try {
+        const parsed = JSON.parse(String(roleRowRes.rows[0]?.permissions_json || "[]"));
+        if (Array.isArray(parsed)) rolePerms = parsed.map((p) => String(p));
+      } catch {
+        rolePerms = [];
+      }
+      return rolePerms.some((p) => p === "*" || !caller.permissions.includes(p));
+    };
+
     // 1. Action: Khóa / Mở khóa tài khoản nhân viên (Toggle active)
     if (action === "toggle_active") {
       if (!id) {
@@ -119,24 +137,32 @@ export async function handleAdminStaffPost(req: Request) {
         );
       }
 
-      const scopeCheck = await assertEntityInAdminScope(
-        "school_admins",
-        String(id),
-        authCheck.admin!
-      );
+      const scopeCheck = await assertEntityInAdminScope("school_admins", String(id), caller);
       if (!scopeCheck.ok) {
         return scopeCheck.errorResponse;
       }
 
-      // Không cho phép khóa tài khoản chủ cơ sở
+      // Không cho phép khóa tài khoản chủ cơ sở hoặc tài khoản có quyền vượt quá người thao tác
       const checkOwner = await db.execute({
-        sql: "SELECT is_owner FROM school_admins WHERE id = ?",
+        sql: "SELECT is_owner, role_id FROM school_admins WHERE id = ?",
         args: [id],
       });
       if (checkOwner.rows.length > 0 && checkOwner.rows[0].is_owner === 1) {
         return NextResponse.json(
           { success: false, message: "Không thể khóa tài khoản Chủ cơ sở!" },
           { status: 400 }
+        );
+      }
+      const targetToggleRoleId = checkOwner.rows[0]?.role_id
+        ? String(checkOwner.rows[0].role_id)
+        : null;
+      if (await checkRoleExceedsCaller(targetToggleRoleId)) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Không thể khóa/mở khóa tài khoản có quyền hạn vượt quá tài khoản hiện tại!",
+          },
+          { status: 403 }
         );
       }
 
@@ -154,25 +180,48 @@ export async function handleAdminStaffPost(req: Request) {
       });
     }
 
+    const normalizedRoleId = role_id ? String(role_id).trim() : null;
+
+    const validateAssignableRole = async (
+      targetRoleId: string | null
+    ): Promise<NextResponse | null> => {
+      if (!targetRoleId) return null;
+      if (targetRoleId.startsWith("role-system-")) {
+        return NextResponse.json(
+          { success: false, message: "Không thể gán vai trò hệ thống mặc định cho nhân viên!" },
+          { status: 403 }
+        );
+      }
+      const roleScope = await assertEntityInAdminScope("admin_roles", targetRoleId, caller);
+      if (!roleScope.ok) return roleScope.errorResponse;
+
+      if (await checkRoleExceedsCaller(targetRoleId)) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Không thể gán nhóm quyền có quyền hạn vượt quá tài khoản hiện tại!",
+          },
+          { status: 403 }
+        );
+      }
+      return null;
+    };
+
     // 2. Action: Cập nhật tài khoản cũ
     if (id) {
-      const scopeCheck = await assertEntityInAdminScope(
-        "school_admins",
-        String(id),
-        authCheck.admin!
-      );
+      const scopeCheck = await assertEntityInAdminScope("school_admins", String(id), caller);
       if (!scopeCheck.ok) {
         return scopeCheck.errorResponse;
       }
 
       const targetCheck = await db.execute({
-        sql: "SELECT is_owner FROM school_admins WHERE id = ?",
+        sql: "SELECT is_owner, role_id FROM school_admins WHERE id = ?",
         args: [id],
       });
       if (
         targetCheck.rows.length > 0 &&
         Number(targetCheck.rows[0].is_owner || 0) === 1 &&
-        authCheck.admin!.id !== String(id)
+        caller.id !== String(id)
       ) {
         return NextResponse.json(
           {
@@ -182,6 +231,36 @@ export async function handleAdminStaffPost(req: Request) {
           { status: 403 }
         );
       }
+
+      const currentTargetRoleId = targetCheck.rows[0]?.role_id
+        ? String(targetCheck.rows[0].role_id)
+        : null;
+      if (
+        !isCallerOwner &&
+        caller.id !== String(id) &&
+        (await checkRoleExceedsCaller(currentTargetRoleId))
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            message:
+              "Không thể chỉnh sửa hoặc đặt lại mật khẩu tài khoản có quyền hạn vượt quá tài khoản hiện tại!",
+          },
+          { status: 403 }
+        );
+      }
+      if (!isCallerOwner && caller.id === String(id) && normalizedRoleId !== currentTargetRoleId) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Không thể tự thay đổi nhóm quyền của chính tài khoản đang đăng nhập!",
+          },
+          { status: 403 }
+        );
+      }
+
+      const roleErr = await validateAssignableRole(normalizedRoleId);
+      if (roleErr) return roleErr;
 
       if (!full_name || !full_name.trim()) {
         return NextResponse.json(
@@ -198,7 +277,7 @@ export async function handleAdminStaffPost(req: Request) {
           args: [
             full_name.trim(),
             phone?.trim() || "",
-            role_id || null,
+            normalizedRoleId,
             hashPassword(password.trim()),
             id,
           ],
@@ -208,7 +287,7 @@ export async function handleAdminStaffPost(req: Request) {
           sql: `UPDATE school_admins 
                 SET full_name = ?, phone = ?, role_id = ?
                 WHERE id = ?`,
-          args: [full_name.trim(), phone?.trim() || "", role_id || null, id],
+          args: [full_name.trim(), phone?.trim() || "", normalizedRoleId, id],
         });
       }
 
@@ -218,6 +297,9 @@ export async function handleAdminStaffPost(req: Request) {
         id,
       });
     }
+
+    const createRoleErr = await validateAssignableRole(normalizedRoleId);
+    if (createRoleErr) return createRoleErr;
 
     // 3. Action: Tạo mới tài khoản nhân viên
     if (
@@ -265,7 +347,7 @@ export async function handleAdminStaffPost(req: Request) {
         hashPassword(password.trim()),
         full_name.trim(),
         phone?.trim() || "",
-        role_id || null,
+        normalizedRoleId,
       ],
     });
 
@@ -312,9 +394,9 @@ export async function handleAdminStaffDelete(req: Request) {
       return scopeCheck.errorResponse;
     }
 
-    // Kiểm tra tuyệt đối không cho xóa tài khoản chủ cơ sở
+    // Kiểm tra tuyệt đối không cho xóa tài khoản chủ cơ sở hoặc tài khoản có quyền vượt quá caller
     const checkOwner = await db.execute({
-      sql: "SELECT is_owner, full_name FROM school_admins WHERE id = ?",
+      sql: "SELECT is_owner, full_name, role_id FROM school_admins WHERE id = ?",
       args: [id],
     });
     if (checkOwner.rows.length === 0) {
@@ -329,6 +411,30 @@ export async function handleAdminStaffDelete(req: Request) {
         { success: false, message: "Tuyệt đối không thể xóa tài khoản Chủ cơ sở!" },
         { status: 400 }
       );
+    }
+    const delCaller = authCheck.admin!;
+    const isDelCallerOwner = delCaller.is_owner === 1 || delCaller.permissions.includes("*");
+    if (!isDelCallerOwner && checkOwner.rows[0].role_id) {
+      const rRes = await db.execute({
+        sql: "SELECT permissions_json FROM admin_roles WHERE id = ? LIMIT 1",
+        args: [String(checkOwner.rows[0].role_id)],
+      });
+      let rPerms: string[] = [];
+      try {
+        const parsed = JSON.parse(String(rRes.rows[0]?.permissions_json || "[]"));
+        if (Array.isArray(parsed)) rPerms = parsed.map((p) => String(p));
+      } catch {
+        rPerms = [];
+      }
+      if (rPerms.some((p) => p === "*" || !delCaller.permissions.includes(p))) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Không thể xóa tài khoản có quyền hạn vượt quá tài khoản hiện tại!",
+          },
+          { status: 403 }
+        );
+      }
     }
 
     await db.execute({

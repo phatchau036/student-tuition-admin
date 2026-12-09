@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "./db";
 import crypto from "crypto";
+import { checkSchoolIpAccess } from "@/lib/schoolIpGuard";
 import {
   decodeParentToken,
   decodeSchoolAdminToken,
   decodeSystemAdminToken,
   decodeTeacherToken,
 } from "@/lib/sessionToken";
+export { checkSchoolIpAccess };
 
 export function getPwdHash(pwd: string): string {
   return crypto.createHash("sha256").update(pwd).digest("hex").slice(0, 16);
@@ -190,14 +192,21 @@ export async function getAdminFromRequest(req: Request): Promise<RequestAdminCon
       return null;
     }
 
-    // Bảo vệ phiên: Nếu token có chứa pwdHash (parts.length >= 5: school_admin:id:school_id:pwdHash:timestamp)
-    // thì kiểm tra so khớp mật khẩu hiện tại trong DB. Nếu mật khẩu đã bị đổi -> hủy phiên tức thì
-    if (parts.length >= 5) {
-      const tokenPwdHash = parts[3];
-      const currentPwdHash = getPwdHash(String(admin.password || ""));
-      if (tokenPwdHash !== currentPwdHash) {
-        return null;
-      }
+    // Bắt buộc token phải có pwdHash (parts.length >= 5: school_admin:id:school_id:pwdHash:timestamp)
+    // và khớp mật khẩu hiện tại trong DB (chống giả mạo token 4 đoạn & đá văng phiên khi đổi pass)
+    if (parts.length < 5) {
+      return null;
+    }
+    const tokenPwdHash = parts[3];
+    const currentPwdHash = getPwdHash(String(admin.password || ""));
+    if (tokenPwdHash !== currentPwdHash) {
+      return null;
+    }
+
+    // Kiểm tra IP Whitelist ở tầng server cho cơ sở của admin
+    const ipCheck = await checkSchoolIpAccess(req, String(admin.school_id));
+    if (!ipCheck.allowed) {
+      return null;
     }
 
     let permissions: string[] = [];

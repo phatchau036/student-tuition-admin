@@ -52,7 +52,10 @@ export const ClassFormDrawer: React.FC<ClassFormDrawerProps> = ({
   const [subjectId, setSubjectId] = useState(() =>
     editingClass ? editingClass.subject_id || "" : subjects[0]?.id || ""
   );
-  const [maxStudents, setMaxStudents] = useState<number>(() => editingClass?.max_students || 15);
+  const [maxStudentsInput, setMaxStudentsInput] = useState<string>(() =>
+    String(editingClass?.max_students || 15)
+  );
+  const maxStudents = Math.max(1, Number(maxStudentsInput) || 15);
   const [room, setRoom] = useState(() => (editingClass ? editingClass.room || "" : "Phòng 101"));
   const [color, setColor] = useState(() => editingClass?.color || "indigo");
   const [status, setStatus] = useState<"active" | "closed">(() => editingClass?.status || "active");
@@ -245,8 +248,13 @@ export const ClassFormDrawer: React.FC<ClassFormDrawerProps> = ({
                     type="number"
                     min={1}
                     max={200}
-                    value={maxStudents}
-                    onChange={(e) => setMaxStudents(Math.max(1, Number(e.target.value) || 15))}
+                    value={maxStudentsInput}
+                    onChange={(e) => setMaxStudentsInput(e.target.value)}
+                    onBlur={() =>
+                      setMaxStudentsInput(
+                        String(Math.min(200, Math.max(1, Number(maxStudentsInput) || 15)))
+                      )
+                    }
                     className={`${INPUT_CLASS} text-center font-black tabular-nums`}
                   />
                   <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 shrink-0">

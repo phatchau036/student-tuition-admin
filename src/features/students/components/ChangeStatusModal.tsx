@@ -120,7 +120,7 @@ export const ChangeStatusModal: React.FC<ChangeStatusModalProps> = ({
                     ? "opacity-45 cursor-not-allowed text-slate-400"
                     : actionType === "reserve"
                       ? "bg-amber-500 text-white shadow-xs cursor-pointer"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 cursor-pointer"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                 }`}
               >
                 Bảo Lưu{currentStatus === "reserved" ? " (Hiện tại)" : ""}
@@ -136,7 +136,7 @@ export const ChangeStatusModal: React.FC<ChangeStatusModalProps> = ({
                     ? "opacity-45 cursor-not-allowed text-slate-400"
                     : actionType === "drop"
                       ? "bg-rose-500 text-white shadow-xs cursor-pointer"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 cursor-pointer"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                 }`}
               >
                 Nghỉ Học{currentStatus === "dropped" ? " (Hiện tại)" : ""}
@@ -152,7 +152,7 @@ export const ChangeStatusModal: React.FC<ChangeStatusModalProps> = ({
                     ? "opacity-45 cursor-not-allowed text-slate-400"
                     : actionType === "resume"
                       ? "bg-emerald-600 text-white shadow-xs cursor-pointer"
-                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 cursor-pointer"
+                      : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                 }`}
               >
                 Học Tiếp{currentStatus === "studying" ? " (Hiện tại)" : ""}

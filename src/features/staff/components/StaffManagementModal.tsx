@@ -1045,25 +1045,29 @@ Thầy/Cô vui lòng truy cập để theo dõi ca dạy nhé!`;
                                 <span className="hidden sm:inline">Gửi Zalo</span>
                               </button>
 
-                              {/* Sửa */}
-                              <button
-                                type="button"
-                                onClick={() => handleOpenEditTeacher(tc)}
-                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 text-slate-600 dark:text-slate-300 transition cursor-pointer"
-                                title="Chỉnh sửa giáo viên"
-                              >
-                                <Edit2 className="w-3.5 h-3.5" />
-                              </button>
+                              {canManageTeachers && (
+                                <>
+                                  {/* Sửa */}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenEditTeacher(tc)}
+                                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition cursor-pointer"
+                                    title="Chỉnh sửa giáo viên"
+                                  >
+                                    <Edit2 className="w-3.5 h-3.5" />
+                                  </button>
 
-                              {/* Xóa */}
-                              <button
-                                type="button"
-                                onClick={() => setTeacherToDelete(tc)}
-                                className="p-1.5 rounded-lg border border-rose-200 hover:bg-rose-50 text-rose-600 transition cursor-pointer"
-                                title="Xóa giáo viên"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                                  {/* Xóa */}
+                                  <button
+                                    type="button"
+                                    onClick={() => setTeacherToDelete(tc)}
+                                    className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-rose-600 dark:text-rose-400 transition cursor-pointer"
+                                    title="Xóa giáo viên"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
                             </div>
                           </td>
                         </tr>

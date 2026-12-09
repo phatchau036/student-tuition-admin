@@ -81,16 +81,23 @@ export const SepayTransactionsPanel: React.FC<SepayTransactionsPanelProps> = ({
       if (aUnpaid !== bUnpaid) return aUnpaid - bUnpaid;
       return a.name.localeCompare(b.name, "vi");
     });
-    if (!q) return sorted.slice(0, 80);
-    return sorted
-      .filter(
-        (s) =>
-          s.name.toLowerCase().includes(q) ||
-          s.student_code.toLowerCase().includes(q) ||
-          s.phone.includes(q)
-      )
-      .slice(0, 80);
-  }, [students, studentSearch]);
+    const baseList = !q
+      ? sorted.slice(0, 80)
+      : sorted
+          .filter(
+            (s) =>
+              s.name.toLowerCase().includes(q) ||
+              s.student_code.toLowerCase().includes(q) ||
+              s.phone.includes(q)
+          )
+          .slice(0, 80);
+
+    if (targetStudentId && !baseList.some((s) => s.id === targetStudentId)) {
+      const selectedStudent = students.find((s) => s.id === targetStudentId);
+      if (selectedStudent) return [selectedStudent, ...baseList];
+    }
+    return baseList;
+  }, [students, studentSearch, targetStudentId]);
 
   const getHeaders = (): Record<string, string> => {
     const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;

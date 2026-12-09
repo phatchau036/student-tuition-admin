@@ -1,6 +1,7 @@
-import { getDb, initDb } from "@/lib/db";
+import { initDb } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import { buildZaloBotApiUrl, truncateZaloText } from "@/lib/zaloBotPayload";
+import { getSchoolSettings } from "@/server/settings/schoolSettings";
 
 const log = createLogger("lib/zaloBot");
 
@@ -92,70 +93,27 @@ export async function notifyAdminViaZaloBot(
 ): Promise<boolean> {
   try {
     await initDb();
-    const db = getDb();
 
-    // 1. Đọc cấu hình trực tiếp từ bảng `schools` (áp dụng cho cả school-default và các cơ sở khác)
+    // Đọc cấu hình Zalo Bot & cờ thông báo theo đúng cơ sở (cô lập multi-tenant)
     const targetSchoolId = schoolId?.trim() || "school-default";
-    const isDefaultSchool = targetSchoolId === "school-default";
-
-    let botToken = "";
-    let adminChatId = "";
-
-    try {
-      const schoolRes = await db.execute({
-        sql: "SELECT zalo_bot_token, zalo_admin_chat_id FROM schools WHERE id = ? LIMIT 1",
-        args: [targetSchoolId],
-      });
-      if (schoolRes.rows.length > 0) {
-        botToken = String(schoolRes.rows[0].zalo_bot_token || "").trim();
-        adminChatId = String(schoolRes.rows[0].zalo_admin_chat_id || "").trim();
-      }
-    } catch (err) {
-      log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (zaloBot)", { error: err });
-    }
-
-    // 2. Lấy cấu hình fallback (cho school-default) và các cờ sự kiện từ settings
-    const settingsRes = await db.execute(`
-      SELECT key, value FROM settings 
-      WHERE key IN (
-        'zalo_bot_token', 
-        'zalo_admin_chat_id',
-        'zalo_notify_payment',
-        'zalo_notify_student_absence',
-        'zalo_notify_teacher_leave',
-        'zalo_notify_parent_feedback'
-      )
-    `);
-
-    let notifyPayment = true;
-    let notifyStudentAbsence = true;
-    let notifyTeacherLeave = true;
-    let notifyParentFeedback = true;
-
-    for (const r of settingsRes.rows) {
-      const k = String(r.key);
-      const val = String(r.value ?? "").trim();
-      // Chỉ fallback sang bảng settings khi đang ở cơ sở mặc định và bảng schools chưa có giá trị.
-      if (isDefaultSchool && !botToken && k === "zalo_bot_token") botToken = val;
-      if (isDefaultSchool && !adminChatId && k === "zalo_admin_chat_id") adminChatId = val;
-      if (k === "zalo_notify_payment" && val === "0") notifyPayment = false;
-      if (k === "zalo_notify_student_absence" && val === "0") notifyStudentAbsence = false;
-      if (k === "zalo_notify_teacher_leave" && val === "0") notifyTeacherLeave = false;
-      if (k === "zalo_notify_parent_feedback" && val === "0") notifyParentFeedback = false;
-    }
+    const schoolCfg = await getSchoolSettings(targetSchoolId);
+    const botToken = schoolCfg.zalo_bot_token.trim();
+    const adminChatId = schoolCfg.zalo_admin_chat_id.trim();
 
     // Nếu chưa cấu hình token hoặc chưa có Chat ID của admin -> bỏ qua an toàn
     if (!botToken || !adminChatId) {
       return false;
     }
 
-    // Kiểm tra cờ bật/tắt theo sự kiện
-    if (eventType === "payment" && !notifyPayment) return false;
-    if (eventType === "student_absence" && !notifyStudentAbsence) return false;
-    if (eventType === "teacher_leave" && !notifyTeacherLeave) return false;
-    if (eventType === "parent_feedback" && !notifyParentFeedback) return false;
+    // Kiểm tra cờ bật/tắt theo sự kiện riêng của cơ sở
+    if (eventType === "payment" && schoolCfg.zalo_notify_payment === 0) return false;
+    if (eventType === "student_absence" && schoolCfg.zalo_notify_student_absence === 0)
+      return false;
+    if (eventType === "teacher_leave" && schoolCfg.zalo_notify_teacher_leave === 0) return false;
+    if (eventType === "parent_feedback" && schoolCfg.zalo_notify_parent_feedback === 0)
+      return false;
 
-    // 3. Gửi tin nhắn tới Zalo Bot Platform API
+    // Gửi tin nhắn tới Zalo Bot Platform API
     const sendResult = await sendZaloBotTextMessage(botToken, adminChatId, text);
     return Boolean(sendResult.ok);
   } catch (err) {

@@ -82,25 +82,39 @@ export async function handleZaloBotWebhookPost(req: Request) {
       );
     }
 
-    const body = await req.json();
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json(
+        { success: false, message: "Payload JSON webhook không hợp lệ!" },
+        { status: 400 }
+      );
+    }
     const extracted = extractZaloInboundMessages(body);
     if (extracted.length === 0) {
       return NextResponse.json({ success: true, message: "Ignored unsupported update" });
     }
 
-    const outcome = await processZaloInboundMessage({
-      schoolId: targetSchoolId,
-      schoolName,
-      botToken,
-      botName,
-      adminChatId,
-      inbound: extracted[0],
-    });
+    let lastOutcome: { handled: string; mode?: string } = { handled: "ignored", mode: "ignored" };
+    let handledCount = 0;
+    for (const inbound of extracted) {
+      lastOutcome = await processZaloInboundMessage({
+        schoolId: targetSchoolId,
+        schoolName,
+        botToken,
+        botName,
+        adminChatId,
+        inbound,
+      });
+      if (lastOutcome.handled && lastOutcome.handled !== "ignored") handledCount += 1;
+    }
 
     return NextResponse.json({
       success: true,
-      handled: outcome.handled,
-      mode: outcome.mode,
+      handled: lastOutcome.handled,
+      handled_count: handledCount,
+      mode: lastOutcome.mode,
       school_id: targetSchoolId,
     });
   } catch (error: unknown) {

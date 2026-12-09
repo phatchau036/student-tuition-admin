@@ -1,4 +1,4 @@
-import { StudentPayment } from "@/lib/types";
+import type { StudentPayment } from "@/lib/types";
 
 export interface MakeupItem {
   id: string;
@@ -77,6 +77,17 @@ export interface StudentData {
   makeups: MakeupItem[];
   lesson_history?: StudentLessonHistoryItem[];
   current_payment_record?: StudentPayment | null;
+  bank_info?: {
+    bank_name: string;
+    account_number: string;
+    prefix: string;
+    is_configured?: boolean;
+    reconciliation_mode?: string;
+  };
+  zalo_bot?: {
+    name: string;
+    is_configured: boolean;
+  };
 }
 
 export interface SlotOccupancy {

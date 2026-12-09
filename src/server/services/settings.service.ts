@@ -15,6 +15,7 @@ import {
 } from "@/lib/authHelper";
 import { SchedulePreset, DbRow } from "@/lib/types";
 import { syncLegacyDefaultSchoolSettings } from "@/server/settings/schoolSettings";
+import { replaceSchoolCatalogsTx } from "@/server/settings/schoolCatalogSync";
 import { syncRunningPollerConfig } from "@/server/services/zalo-bot-poller.service";
 import { createLogger } from "@/lib/logger";
 
@@ -86,15 +87,37 @@ export async function handleSettingsGet(req: Request) {
     const defaultHours = Number(settingsMap["default_hours_per_week"] || 3);
     const defaultSessions = Number(settingsMap["default_sessions_per_week"] || 3);
     const defaultStudyTime = settingsMap["default_study_time"] || "18:00 - 19:00";
-    const maxStudentsPerSlot = Number(settingsMap["max_students_per_slot"] || 10);
-    const crowdedThresholdPercent = Number(settingsMap["crowded_threshold_percent"] || 80);
+    const readSchoolNum = (col: unknown, legacyKey: string, fallback: number) => {
+      if (col !== null && col !== undefined && col !== "" && Number(col) > 0) return Number(col);
+      if (isDefaultSchool && Number(settingsMap[legacyKey] || 0) > 0)
+        return Number(settingsMap[legacyKey]);
+      return fallback;
+    };
+    const readSchoolBool = (col: unknown, legacyKey: string) => {
+      if (col !== null && col !== undefined && col !== "") return Number(col) !== 0;
+      return isDefaultSchool ? settingsMap[legacyKey] !== "0" : true;
+    };
+    const maxStudentsPerSlot = readSchoolNum(
+      schoolRow?.max_students_per_slot,
+      "max_students_per_slot",
+      10
+    );
+    const crowdedThresholdPercent = readSchoolNum(
+      schoolRow?.crowded_threshold_percent,
+      "crowded_threshold_percent",
+      80
+    );
     const capacityMode = (settingsMap["capacity_mode"] as "by_slot" | "by_teacher") || "by_slot";
     const reconciliationMode =
       (schoolRow?.reconciliation_mode as "manual" | "auto") ||
       (isDefaultSchool
         ? (settingsMap["reconciliation_mode"] as "manual" | "auto") || "manual"
         : "manual");
-    const defaultMinutesPerSession = Number(settingsMap["default_minutes_per_session"] || 90);
+    const defaultMinutesPerSession = readSchoolNum(
+      schoolRow?.default_minutes_per_session,
+      "default_minutes_per_session",
+      90
+    );
     const zaloReminderMode = (settingsMap["zalo_reminder_mode"] as "manual" | "bot") || "manual";
 
     // Zalo Bot Settings theo từng trường
@@ -109,10 +132,19 @@ export async function handleSettingsGet(req: Request) {
         (isDefaultSchool ? settingsMap["zalo_admin_chat_id"] || "" : "")
     );
 
-    const zaloNotifyPayment = settingsMap["zalo_notify_payment"] !== "0";
-    const zaloNotifyStudentAbsence = settingsMap["zalo_notify_student_absence"] !== "0";
-    const zaloNotifyTeacherLeave = settingsMap["zalo_notify_teacher_leave"] !== "0";
-    const zaloNotifyParentFeedback = settingsMap["zalo_notify_parent_feedback"] !== "0";
+    const zaloNotifyPayment = readSchoolBool(schoolRow?.zalo_notify_payment, "zalo_notify_payment");
+    const zaloNotifyStudentAbsence = readSchoolBool(
+      schoolRow?.zalo_notify_student_absence,
+      "zalo_notify_student_absence"
+    );
+    const zaloNotifyTeacherLeave = readSchoolBool(
+      schoolRow?.zalo_notify_teacher_leave,
+      "zalo_notify_teacher_leave"
+    );
+    const zaloNotifyParentFeedback = readSchoolBool(
+      schoolRow?.zalo_notify_parent_feedback,
+      "zalo_notify_parent_feedback"
+    );
     const zaloOaSecretKey = settingsMap["zalo_oa_secret_key"] || "";
     const zaloAccessToken = settingsMap["zalo_access_token"] || "";
     const zaloTemplateId = settingsMap["zalo_template_id"] || "";
@@ -380,7 +412,7 @@ export async function handleSettingsPost(req: Request) {
       schedule_presets,
     } = body;
 
-    // 1. Cập nhật cấu hình chung vào bảng settings
+    // 1. Cập nhật cấu hình chung vào bảng settings (không ghi đè cấu hình riêng theo cơ sở)
     const generalKeysToUpdate: DbRow = {
       duration_mode: duration_mode !== undefined ? String(duration_mode) : undefined,
       app_language: app_language !== undefined ? String(app_language) : undefined,
@@ -390,38 +422,12 @@ export async function handleSettingsPost(req: Request) {
       default_sessions_per_week:
         default_sessions_per_week !== undefined ? String(default_sessions_per_week) : undefined,
       default_study_time: default_study_time !== undefined ? String(default_study_time) : undefined,
-      max_students_per_slot:
-        max_students_per_slot !== undefined ? String(max_students_per_slot) : undefined,
-      crowded_threshold_percent:
-        crowded_threshold_percent !== undefined ? String(crowded_threshold_percent) : undefined,
       capacity_mode: capacity_mode !== undefined ? String(capacity_mode) : undefined,
       reconciliation_mode:
         reconciliation_mode !== undefined && (!schoolId || schoolId === "school-default")
           ? String(reconciliation_mode)
           : undefined,
-      default_minutes_per_session:
-        default_minutes_per_session !== undefined ? String(default_minutes_per_session) : undefined,
       zalo_reminder_mode: zalo_reminder_mode !== undefined ? String(zalo_reminder_mode) : undefined,
-      zalo_notify_payment:
-        zalo_notify_payment !== undefined ? (zalo_notify_payment ? "1" : "0") : undefined,
-      zalo_notify_student_absence:
-        zalo_notify_student_absence !== undefined
-          ? zalo_notify_student_absence
-            ? "1"
-            : "0"
-          : undefined,
-      zalo_notify_teacher_leave:
-        zalo_notify_teacher_leave !== undefined
-          ? zalo_notify_teacher_leave
-            ? "1"
-            : "0"
-          : undefined,
-      zalo_notify_parent_feedback:
-        zalo_notify_parent_feedback !== undefined
-          ? zalo_notify_parent_feedback
-            ? "1"
-            : "0"
-          : undefined,
       zalo_oa_secret_key: zalo_oa_secret_key !== undefined ? String(zalo_oa_secret_key) : undefined,
       zalo_access_token: zalo_access_token !== undefined ? String(zalo_access_token) : undefined,
       zalo_template_id: zalo_template_id !== undefined ? String(zalo_template_id) : undefined,
@@ -471,7 +477,14 @@ export async function handleSettingsPost(req: Request) {
                     schedule_presets = COALESCE(?, schedule_presets),
                     zalo_bot_token = COALESCE(?, zalo_bot_token),
                     zalo_bot_name = COALESCE(?, zalo_bot_name),
-                    zalo_admin_chat_id = COALESCE(?, zalo_admin_chat_id)
+                    zalo_admin_chat_id = COALESCE(?, zalo_admin_chat_id),
+                    default_minutes_per_session = COALESCE(?, default_minutes_per_session),
+                    crowded_threshold_percent = COALESCE(?, crowded_threshold_percent),
+                    max_students_per_slot = COALESCE(?, max_students_per_slot),
+                    zalo_notify_payment = COALESCE(?, zalo_notify_payment),
+                    zalo_notify_student_absence = COALESCE(?, zalo_notify_student_absence),
+                    zalo_notify_teacher_leave = COALESCE(?, zalo_notify_teacher_leave),
+                    zalo_notify_parent_feedback = COALESCE(?, zalo_notify_parent_feedback)
                 WHERE id = ?`,
           args: [
             sepay_bank_name !== undefined ? String(sepay_bank_name).trim() : null,
@@ -492,6 +505,27 @@ export async function handleSettingsPost(req: Request) {
             zalo_bot_token !== undefined ? String(zalo_bot_token).trim() : null,
             zalo_bot_name !== undefined ? String(zalo_bot_name).trim() : null,
             zalo_admin_chat_id !== undefined ? String(zalo_admin_chat_id).trim() : null,
+            default_minutes_per_session !== undefined
+              ? Math.max(15, Math.round(Number(default_minutes_per_session) || 90))
+              : null,
+            crowded_threshold_percent !== undefined
+              ? Math.min(100, Math.max(50, Math.round(Number(crowded_threshold_percent) || 80)))
+              : null,
+            max_students_per_slot !== undefined
+              ? Math.max(1, Math.round(Number(max_students_per_slot) || 10))
+              : null,
+            zalo_notify_payment !== undefined ? (zalo_notify_payment ? 1 : 0) : null,
+            zalo_notify_student_absence !== undefined
+              ? zalo_notify_student_absence
+                ? 1
+                : 0
+              : null,
+            zalo_notify_teacher_leave !== undefined ? (zalo_notify_teacher_leave ? 1 : 0) : null,
+            zalo_notify_parent_feedback !== undefined
+              ? zalo_notify_parent_feedback
+                ? 1
+                : 0
+              : null,
             schoolId,
           ],
         });
@@ -514,79 +548,13 @@ export async function handleSettingsPost(req: Request) {
       }
     }
 
-    // 2. Save Time Slots (Cô lập tuyệt đối theo school_id)
-    if (Array.isArray(time_slots) && schoolId) {
-      await db.execute({
-        sql: "DELETE FROM time_slots WHERE school_id = ?",
-        args: [schoolId],
+    // 2-4. Lưu danh mục Time Slots, Level Surcharges, Discount Presets nguyên tử trong transaction
+    if (schoolId) {
+      await replaceSchoolCatalogsTx(db, schoolId, {
+        time_slots: Array.isArray(time_slots) ? time_slots : undefined,
+        level_surcharges: Array.isArray(level_surcharges) ? level_surcharges : undefined,
+        discount_presets: Array.isArray(discount_presets) ? discount_presets : undefined,
       });
-      for (const slot of time_slots) {
-        const id =
-          slot.id || `slot-${schoolId}-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-        const fromDay = slot.from_day || "Thứ 2";
-        const toDay = slot.to_day || "Thứ 7";
-        const computedDays = fromDay === toDay ? fromDay : `${fromDay} – ${toDay}`;
-
-        await db.execute({
-          sql: `INSERT INTO time_slots (id, school_id, name, from_day, to_day, days, start_time, end_time, max_students, is_active)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          args: [
-            id,
-            schoolId,
-            slot.name || "",
-            fromDay,
-            toDay,
-            slot.days || computedDays,
-            slot.start_time || "17:00",
-            slot.end_time || "20:00",
-            Number(slot.max_students) || 10,
-            slot.is_active ? 1 : 0,
-          ],
-        });
-      }
-    }
-
-    // 3. Save Level Surcharges (Cô lập tuyệt đối theo school_id)
-    if (Array.isArray(level_surcharges) && schoolId) {
-      await db.execute({
-        sql: "DELETE FROM level_surcharges WHERE school_id = ?",
-        args: [schoolId],
-      });
-      let sort = 1;
-      for (const lvl of level_surcharges) {
-        const id =
-          lvl.id || `lvl-${schoolId}-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-        const stype = lvl.surcharge_type === "percent" ? "percent" : "fixed";
-        await db.execute({
-          sql: `INSERT INTO level_surcharges (id, school_id, level_name, surcharge_amount, surcharge_type, sort_order)
-                VALUES (?, ?, ?, ?, ?, ?)`,
-          args: [
-            id,
-            schoolId,
-            lvl.level_name || "Level mới",
-            Number(lvl.surcharge_amount) || 0,
-            stype,
-            sort++,
-          ],
-        });
-      }
-    }
-
-    // 4. Save Discount Presets (Cô lập tuyệt đối theo school_id)
-    if (Array.isArray(discount_presets) && schoolId) {
-      await db.execute({
-        sql: "DELETE FROM discount_presets WHERE school_id = ?",
-        args: [schoolId],
-      });
-      for (const disc of discount_presets) {
-        const id =
-          disc.id || `disc-${schoolId}-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-        const percent = Number(disc.percentage) || 0;
-        await db.execute({
-          sql: `INSERT INTO discount_presets (id, school_id, percentage, label) VALUES (?, ?, ?, ?)`,
-          args: [id, schoolId, percent, disc.label || `${percent}%`],
-        });
-      }
     }
 
     return NextResponse.json({

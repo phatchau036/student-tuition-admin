@@ -193,7 +193,8 @@ export async function executeAiExtendedActionTool(
   toolName: string,
   args: DbRow,
   schoolId: string,
-  confirmed?: boolean
+  confirmed?: boolean,
+  authCtx?: { isOwner?: boolean; permissions?: string[] }
 ): Promise<AiToolExecutionResult> {
   await initDb();
   const db = getDb();
@@ -632,7 +633,8 @@ export async function executeAiExtendedActionTool(
     return manageTuitionOverrideAction(schoolId, args);
   if (toolName === "schedule_makeup_action") return scheduleMakeupAction(schoolId, args);
   if (toolName === "manage_catalog_action") return manageCatalogAction(schoolId, args, confirmed);
-  if (toolName === "manage_staff_action") return manageStaffAction(schoolId, args, confirmed);
+  if (toolName === "manage_staff_action")
+    return manageStaffAction(schoolId, args, confirmed, authCtx);
 
   return { success: false, message: `Không hỗ trợ hành động mở rộng: ${toolName}` };
 }

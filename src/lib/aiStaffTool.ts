@@ -48,28 +48,63 @@ function resolvePermissionIds(rawPerms: unknown): { ids: string[]; labels: strin
 export async function manageStaffAction(
   schoolId: string,
   args: DbRow,
-  confirmed?: boolean
+  confirmed?: boolean,
+  authCtx?: { isOwner?: boolean; permissions?: string[] }
 ): Promise<AiToolExecutionResult> {
   await initDb();
   const db = getDb();
   const action = String(args.action || "create")
     .trim()
     .toLowerCase();
+  const isCallerOwner =
+    !authCtx || authCtx.isOwner === true || Boolean(authCtx.permissions?.includes("*"));
+  const callerPerms = authCtx?.permissions || [];
+
+  const filterPermIdsByCaller = (
+    ids: string[],
+    labels: string[]
+  ): { ok: true; ids: string[]; labels: string[] } | { ok: false; message: string } => {
+    if (isCallerOwner) return { ok: true, ids, labels };
+    const disallowed = ids.filter((id) => id === "*" || !callerPerms.includes(id));
+    if (disallowed.length > 0) {
+      return {
+        ok: false,
+        message: `Không thể cấp quyền vượt quá phạm vi tài khoản hiện tại (${disallowed.join(", ")})!`,
+      };
+    }
+    return { ok: true, ids, labels };
+  };
 
   const resolveRole = async (
     rawRoleName: unknown
-  ): Promise<{ id: string; name: string } | null> => {
+  ): Promise<{ id: string; name: string; forbidden?: boolean } | null> => {
     const q = String(rawRoleName || "").trim();
     if (!q) return null;
     const rolesRes = await db.execute({
-      sql: `SELECT id, name FROM admin_roles WHERE ${STRICT_SCHOOL_SCOPE}`,
+      sql: `SELECT id, name, permissions_json FROM admin_roles WHERE ${STRICT_SCHOOL_SCOPE}`,
       args: [schoolId, schoolId],
     });
     const m = matchCatalogItem(
-      rolesRes.rows.map((r) => ({ id: String(r.id), label: String(r.name || "") })),
+      rolesRes.rows
+        .filter((r) => !String(r.id).startsWith("role-system-"))
+        .map((r) => ({ id: String(r.id), label: String(r.name || "") })),
       q
     );
-    return m ? { id: m.id, name: m.label } : null;
+    if (!m) return null;
+    if (!isCallerOwner) {
+      const row = rolesRes.rows.find((r) => String(r.id) === m.id);
+      let rolePerms: string[] = [];
+      try {
+        const parsed = JSON.parse(String(row?.permissions_json || "[]"));
+        if (Array.isArray(parsed)) rolePerms = parsed.map((p) => String(p));
+      } catch {
+        rolePerms = [];
+      }
+      if (rolePerms.some((p) => p === "*" || !callerPerms.includes(p))) {
+        return { id: m.id, name: m.label, forbidden: true };
+      }
+    }
+    return { id: m.id, name: m.label };
   };
 
   if (action === "create_role" || action === "update_role" || action === "delete_role") {
@@ -79,7 +114,10 @@ export async function manageStaffAction(
     }
 
     if (action === "create_role") {
-      const { ids: permIds, labels: permLabels } = resolvePermissionIds(args.permissions);
+      const resolved = resolvePermissionIds(args.permissions);
+      const checked = filterPermIdsByCaller(resolved.ids, resolved.labels);
+      if (!checked.ok) return { success: false, message: checked.message };
+      const { ids: permIds, labels: permLabels } = checked;
       if (permIds.length === 0) {
         const allSummary = ADMIN_PERMISSION_GROUPS.flatMap((g) =>
           g.items.map((i) => `${i.id} (${i.label})`)
@@ -144,6 +182,22 @@ export async function manageStaffAction(
     if (roleId === "role-system-teacher" || roleId.startsWith("role-system-")) {
       return { success: false, message: "Không thể sửa hoặc xóa vai trò hệ thống mặc định!" };
     }
+    if (!isCallerOwner) {
+      let existingPerms: string[] = [];
+      try {
+        const parsed = JSON.parse(String(matchedRole.permissions_json || "[]"));
+        if (Array.isArray(parsed)) existingPerms = parsed.map((p) => String(p));
+      } catch {
+        existingPerms = [];
+      }
+      if (existingPerms.some((p) => p === "*" || !callerPerms.includes(p))) {
+        return {
+          success: false,
+          message:
+            "Không thể chỉnh sửa hoặc xóa nhóm quyền có quyền hạn vượt quá phạm vi tài khoản hiện tại!",
+        };
+      }
+    }
 
     if (action === "delete_role") {
       const staffUsingRes = await db.execute({
@@ -180,10 +234,16 @@ export async function manageStaffAction(
       args.description !== undefined
         ? String(args.description || "").trim()
         : String(matchedRole.description || "");
-    const resolvedPerms =
+    const rawResolvedPerms =
       args.permissions !== undefined ? resolvePermissionIds(args.permissions) : null;
-    if (args.permissions !== undefined && resolvedPerms && resolvedPerms.ids.length === 0) {
+    if (args.permissions !== undefined && rawResolvedPerms && rawResolvedPerms.ids.length === 0) {
       return { success: false, message: "Danh sách quyền mới không hợp lệ hoặc bị trống." };
+    }
+    let resolvedPerms = rawResolvedPerms;
+    if (rawResolvedPerms) {
+      const checked = filterPermIdsByCaller(rawResolvedPerms.ids, rawResolvedPerms.labels);
+      if (!checked.ok) return { success: false, message: checked.message };
+      resolvedPerms = { ids: checked.ids, labels: checked.labels };
     }
     const preview: string[] = [];
     if (args.new_name) preview.push(`Đổi tên thành: ${nextName}`);
@@ -263,6 +323,12 @@ export async function manageStaffAction(
         message: `Không tìm thấy nhóm quyền khớp với "${String(args.role_name)}".`,
       };
     }
+    if (roleMatch?.forbidden) {
+      return {
+        success: false,
+        message: `Không thể gán nhóm quyền "${roleMatch.name}" vì vượt quá phạm vi quyền hiện tại của bạn!`,
+      };
+    }
 
     if (!confirmed) {
       return {
@@ -335,6 +401,26 @@ export async function manageStaffAction(
       message:
         "Tuyệt đối không thể khóa, xóa, đặt lại mật khẩu hay chỉnh sửa tài khoản Chủ cơ sở qua Trợ lý Bot!",
     };
+  }
+  if (!isCallerOwner && target.role_id) {
+    const targetRoleRes = await db.execute({
+      sql: "SELECT permissions_json FROM admin_roles WHERE id = ? LIMIT 1",
+      args: [String(target.role_id)],
+    });
+    let targetPerms: string[] = [];
+    try {
+      const parsed = JSON.parse(String(targetRoleRes.rows[0]?.permissions_json || "[]"));
+      if (Array.isArray(parsed)) targetPerms = parsed.map((p) => String(p));
+    } catch {
+      targetPerms = [];
+    }
+    if (targetPerms.some((p) => p === "*" || !callerPerms.includes(p))) {
+      return {
+        success: false,
+        message:
+          "Không thể chỉnh sửa, khóa, xóa hoặc đặt lại mật khẩu tài khoản có quyền hạn vượt quá phạm vi tài khoản hiện tại!",
+      };
+    }
   }
 
   const staffId = String(target.id);
@@ -412,6 +498,12 @@ export async function manageStaffAction(
       return {
         success: false,
         message: `Không tìm thấy nhóm quyền khớp với "${String(args.role_name)}".`,
+      };
+    }
+    if (roleMatch?.forbidden) {
+      return {
+        success: false,
+        message: `Không thể gán nhóm quyền "${roleMatch.name}" vì vượt quá phạm vi quyền hiện tại của bạn!`,
       };
     }
 

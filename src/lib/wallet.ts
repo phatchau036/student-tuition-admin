@@ -1,5 +1,6 @@
 import { getDb } from "./db";
-import { calcCycleGrant, parseRegisteredDaysToWeekdays } from "./tuition";
+import { calcCycleGrant, getDayNameVi, parseRegisteredDaysToWeekdays } from "./tuition";
+import { normalizeDayOfWeek, parseExplicitTimeRangeMinutes } from "./scheduleDetailParser";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("lib/wallet");
@@ -72,9 +73,9 @@ export async function getStudentWeekdays(studentId: string): Promise<StudentWall
     };
   }
 
-  // 2. Fallback: suy ra từ students.registered_days + schedule_details_json
+  // 2. Fallback: suy ra từ students.registered_days + schedule_details_json / hours_per_week / study_time_detail
   const stRes = await db.execute({
-    sql: "SELECT registered_days, schedule_details_json, study_time_detail, subject_id, start_date, status FROM students WHERE id = ?",
+    sql: "SELECT registered_days, schedule_details_json, study_time_detail, hours_per_week, sessions_per_week, subject_id, start_date, status FROM students WHERE id = ?",
     args: [studentId],
   });
   if (stRes.rows.length === 0) return null;
@@ -83,8 +84,8 @@ export async function getStudentWeekdays(studentId: string): Promise<StudentWall
   const weekdays = parseRegisteredDaysToWeekdays(String(st.registered_days || ""));
   if (weekdays.length === 0) return null;
 
-  // minutes_per_session: suy ra từ schedule_details_json (tổng tiếng/tuần / số buổi)
-  let minutesPerSession = 90;
+  // minutes_per_session: ưu tiên schedule_details_json -> hours_per_week / sessions_per_week -> study_time_detail -> mặc định 90p
+  let minutesPerSession = 0;
   try {
     const items = JSON.parse(String(st.schedule_details_json || "[]")) as WalletScheduleItem[];
     if (Array.isArray(items) && items.length > 0) {
@@ -99,6 +100,16 @@ export async function getStudentWeekdays(studentId: string): Promise<StudentWall
   } catch (err) {
     log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (wallet)", { error: err });
   }
+  if (minutesPerSession <= 0) {
+    const h = Number(st.hours_per_week || 0);
+    const s = Number(st.sessions_per_week || 0);
+    if (h > 0 && s > 0) minutesPerSession = Math.round((h / s) * 60);
+  }
+  if (minutesPerSession <= 0 && st.study_time_detail) {
+    const parsedRange = parseExplicitTimeRangeMinutes(String(st.study_time_detail));
+    if (parsedRange) minutesPerSession = Math.max(30, parsedRange.endMin - parsedRange.startMin);
+  }
+  if (minutesPerSession <= 0) minutesPerSession = 90;
 
   return {
     weekdays,
@@ -329,7 +340,8 @@ export async function getWalletBalance(studentId: string): Promise<WalletBalance
   const db = getDb();
 
   const balanceRes = await db.execute({
-    sql: "SELECT COALESCE(SUM(minutes), 0) as balance FROM hour_ledger WHERE student_id = ?",
+    sql: `SELECT COALESCE(SUM(minutes), 0) as balance FROM hour_ledger
+          WHERE student_id = ? AND type != 'GRANT' AND COALESCE(ref_type, '') != 'payment_revoke'`,
     args: [studentId],
   });
   const balance = Number(balanceRes.rows[0]?.balance || 0);
@@ -427,11 +439,18 @@ export async function grantHoursForPeriodUtil(
   endPeriod: string
 ): Promise<CycleGrantLog[]> {
   try {
+    if (
+      !/^\d{4}-\d{2}$/.test(startPeriod) ||
+      !/^\d{4}-\d{2}$/.test(endPeriod) ||
+      startPeriod > endPeriod
+    ) {
+      return [];
+    }
     const { getNextMonthStr } = await import("./tuition");
     let cursor = startPeriod;
     let safety = 0;
     const results: CycleGrantLog[] = [];
-    while (safety < 24) {
+    while (safety < 24 && cursor <= endPeriod) {
       const r = await grantCycleForPayment({ studentId, cycleMonth: cursor, createdBy: "sepay" });
       results.push({ cycle: cursor, ...r });
       if (cursor === endPeriod) break;
@@ -469,10 +488,11 @@ export async function getStudentSessionMinutes(
         try {
           const items = JSON.parse(String(st.schedule_details_json));
           if (Array.isArray(items) && items.length > 0) {
-            const matched = dayName
+            const targetCanonicalDay = dayName ? normalizeDayOfWeek(dayName) : "";
+            const matched = targetCanonicalDay
               ? items.find(
                   (i: WalletScheduleItem) =>
-                    String(i.day || "").toLowerCase() === dayName.toLowerCase()
+                    normalizeDayOfWeek(String(i.day || "")) === targetCanonicalDay
                 )
               : items[0];
             const target = matched || items[0];
@@ -528,7 +548,7 @@ export async function syncPendingMakeupsToWallet(studentIds?: string[]): Promise
   let synced = 0;
   try {
     let query =
-      "SELECT id, student_id, absence_date, status FROM makeup_classes WHERE status = 'pending'";
+      "SELECT id, student_id, absence_date, absence_minutes, status FROM makeup_classes WHERE status = 'pending'";
     const args: (string | number)[] = [];
     if (studentIds && studentIds.length > 0) {
       query += ` AND student_id IN (${studentIds.map(() => "?").join(",")})`;
@@ -555,7 +575,11 @@ export async function syncPendingMakeupsToWallet(studentIds?: string[]): Promise
       });
       if (migCheck.rows.length > 0) continue;
 
-      const min = await getStudentSessionMinutes(sid);
+      const explicitAbsMin = Number(mk.absence_minutes || 0);
+      const min =
+        explicitAbsMin > 0
+          ? explicitAbsMin
+          : await getStudentSessionMinutes(sid, absDate ? getDayNameVi(absDate) : undefined);
       const ledgerId = `lg-${sid.slice(0, 8)}-abs-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
       await db.execute({
         sql: `INSERT INTO hour_ledger (id, student_id, cycle_id, type, minutes, ref_type, ref_id, note, created_by)

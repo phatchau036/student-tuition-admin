@@ -1,10 +1,13 @@
 import { formatScheduleCompact } from "@/lib/shiftDetection";
 import {
+  computePeakConcurrentOccupancy,
+  getStudentShiftIntervalsOnDay,
+} from "@/lib/studentShiftMatcher";
+import {
   DAYS_OF_WEEK,
   type ClassRoom,
   type ClassScheduleItem,
   type ClassTeacherAssignment,
-  type DbRow,
   type Student,
   type Teacher,
 } from "@/lib/types";
@@ -60,19 +63,6 @@ export function parseTeacherAssignments(cls: ClassRoom): ClassTeacherAssignment[
     ];
   }
   return [];
-}
-
-interface ParsedStudentSlot {
-  day: string;
-  startMin: number | null;
-  endMin: number | null;
-}
-
-interface ParsedClassStudent {
-  raw: Student;
-  slots: ParsedStudentSlot[];
-  fallbackStartMin: number | null;
-  registeredDays: string;
 }
 
 export interface ShiftSlotMetric {
@@ -141,70 +131,48 @@ function parseTimeToMinutes(value: string | undefined, fallbackMin: number): num
   return Number(match[1]) * 60 + Number(match[2]);
 }
 
-function parseStudentSlots(student: Student): ParsedClassStudent {
-  const slots: ParsedStudentSlot[] = [];
-  if (student.schedule_details_json) {
-    try {
-      const parsed = JSON.parse(student.schedule_details_json);
-      if (Array.isArray(parsed)) {
-        for (const item of parsed as DbRow[]) {
-          const day = String(item.day || "").trim();
-          const stStr = item.start_time ? String(item.start_time) : "";
-          const enStr = item.end_time ? String(item.end_time) : "";
-          const startMin = stStr ? parseTimeToMinutes(stStr, 0) : null;
-          const endMin = enStr ? parseTimeToMinutes(enStr, 0) : null;
-          slots.push({ day, startMin, endMin });
-        }
-      }
-    } catch {
-      /* Bỏ qua JSON lịch học lỗi. */
-    }
-  }
-
-  let fallbackStartMin: number | null = null;
-  if (slots.length === 0 && student.study_time_detail) {
-    const m = student.study_time_detail.match(/(\d{1,2})(?::(\d{2})|h)/);
-    if (m) {
-      fallbackStartMin = parseInt(m[1], 10) * 60 + parseInt(m[2] || "0", 10);
-    }
-  }
-
-  return {
-    raw: student,
-    slots,
-    fallbackStartMin,
-    registeredDays: String(student.registered_days || ""),
-  };
-}
-
-function countStudentsInShift(
-  classStudents: ParsedClassStudent[],
+function countStudentsInShiftOnDay(
+  classStudents: Student[],
   ta: ClassTeacherAssignment,
-  exactDay?: string
+  dayName: string
 ): number {
   const taStart = parseTimeToMinutes(ta.start_time, 0);
   const taEnd = parseTimeToMinutes(ta.end_time, 23 * 60 + 59);
-  let count = 0;
+  if (taEnd <= taStart) return 0;
+
+  const occupancyItems: Array<{
+    item: { id: string };
+    intervals: Array<{ startMin: number; endMin: number }>;
+  }> = [];
 
   for (const st of classStudents) {
-    let matched = false;
-    if (st.slots.length > 0) {
-      matched = st.slots.some((slot) => {
-        if (exactDay && slot.day !== exactDay) return false;
-        if (!doesDayMatchAssignment(ta.day, slot.day)) return false;
-        if (slot.startMin === null) return true;
-        if (slot.endMin !== null && slot.endMin > slot.startMin) {
-          return slot.startMin < taEnd && taStart < slot.endMin;
-        }
-        return slot.startMin >= taStart && slot.startMin < taEnd;
-      });
-    } else if (st.fallbackStartMin !== null) {
-      const dayMatches = exactDay ? st.registeredDays.includes(exactDay) : true;
-      matched = dayMatches && st.fallbackStartMin >= taStart && st.fallbackStartMin < taEnd;
+    const { intervals } = getStudentShiftIntervalsOnDay(st, dayName, taStart, taEnd, {
+      fallbackToDefaultShift: true,
+    });
+    if (intervals.length > 0) {
+      occupancyItems.push({ item: { id: st.id }, intervals });
     }
-    if (matched) count++;
   }
-  return count;
+
+  return computePeakConcurrentOccupancy(taStart, taEnd, occupancyItems).peakCount;
+}
+
+function countPeakStudentsForAssignment(
+  classStudents: Student[],
+  ta: ClassTeacherAssignment,
+  openDays: string[]
+): number {
+  const daysToCheck = openDays.filter((d) => doesDayMatchAssignment(ta.day, d));
+  const targetDays =
+    daysToCheck.length > 0
+      ? daysToCheck
+      : DAYS_OF_WEEK.filter((d) => doesDayMatchAssignment(ta.day, d));
+  let peak = 0;
+  for (const dayName of targetDays) {
+    const c = countStudentsInShiftOnDay(classStudents, ta, dayName);
+    if (c > peak) peak = c;
+  }
+  return peak;
 }
 
 function resolveTeacherMeta(
@@ -231,12 +199,12 @@ export function buildClassMetrics(
   crowdedThreshold = 80
 ): ClassSummaryMetric[] {
   const teacherMap = new Map<string, Teacher>(teachers.map((t) => [t.id, t]));
-  const studentsByClass = new Map<string, ParsedClassStudent[]>();
+  const studentsByClass = new Map<string, Student[]>();
 
   for (const st of students) {
     if (!st.class_id || st.status === "dropped") continue;
     const list = studentsByClass.get(st.class_id) || [];
-    list.push(parseStudentSlots(st));
+    list.push(st);
     studentsByClass.set(st.class_id, list);
   }
 
@@ -246,6 +214,14 @@ export function buildClassMetrics(
     const compactSchedule = formatScheduleCompact(scheduleItems);
     const assignments = parseTeacherAssignments(cls);
     const classStudents = studentsByClass.get(cls.id) || [];
+    const openDays =
+      scheduleItems.length > 0
+        ? DAYS_OF_WEEK.filter((d) =>
+            scheduleItems.some(
+              (sc) => !sc.day || sc.day === "Tất cả các ngày" || sc.day.includes(d)
+            )
+          )
+        : DAYS_OF_WEEK;
 
     const uniqueMap = new Map<string, ClassTeacherSummary>();
     for (const ta of assignments) {
@@ -260,7 +236,7 @@ export function buildClassMetrics(
 
     let peakCount = 0;
     const shiftsByDay: DayShiftGroup[] = [];
-    for (const dayName of DAYS_OF_WEEK) {
+    for (const dayName of openDays) {
       const dayShifts = assignments.filter((ta) => doesDayMatchAssignment(ta.day, dayName));
       if (dayShifts.length === 0) continue;
 
@@ -268,7 +244,7 @@ export function buildClassMetrics(
         dayName,
         shifts: dayShifts.map((ta, sIdx) => {
           const meta = resolveTeacherMeta(ta, teacherMap);
-          const count = countStudentsInShift(classStudents, ta, dayName);
+          const count = countStudentsInShiftOnDay(classStudents, ta, dayName);
           if (count > peakCount) peakCount = count;
           const percent = Math.min(100, Math.round((count / maxStudents) * 100));
           const isFull = count >= maxStudents;
@@ -297,7 +273,7 @@ export function buildClassMetrics(
       const meta = resolveTeacherMeta(ta, teacherMap);
       const groupKey = meta.id || `missing:${meta.name}`;
       const existing = teacherGroupsMap.get(groupKey);
-      const count = countStudentsInShift(classStudents, ta);
+      const count = countPeakStudentsForAssignment(classStudents, ta, openDays);
       const percent = Math.min(100, Math.round((count / maxStudents) * 100));
       const isFull = count >= maxStudents;
       const shiftItem: ShiftSlotMetric = {
@@ -354,7 +330,7 @@ export function buildClassMetrics(
       assignments,
       uniqueTeachers,
       hasMissingTeacher,
-      enrolledStudents: classStudents.map((s) => s.raw),
+      enrolledStudents: classStudents,
       studentCount,
       shiftCount: assignments.length,
       shiftsByDay,

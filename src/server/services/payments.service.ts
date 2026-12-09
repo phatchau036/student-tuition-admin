@@ -10,6 +10,7 @@ import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import {
   countCoveredMonths,
+  getPackageCycleMonths,
   getPreviousMonthStr,
   getNextMonthStr,
   getTodayDateStr,
@@ -17,6 +18,7 @@ import {
   calculateStudentTuition,
   computeEndMonth,
 } from "@/lib/tuition";
+import { getVietnamNowParts } from "@/lib/sepayWebhookParser";
 import { grantCycleForPayment, revokeCycleForUnpaid } from "@/lib/wallet";
 import { assertEntityInAdminScope, requireAdminPermission } from "@/lib/authHelper";
 import { getSchoolSettings } from "@/server/settings/schoolSettings";
@@ -28,10 +30,17 @@ const log = createLogger("api/payments");
 // Helper: cấp giờ vào Ví Giờ Học cho toàn bộ chu kỳ tháng đã đóng (idempotent, lỗi không chặn thanh toán)
 async function grantHoursForPeriod(studentId: string, startPeriod: string, endPeriod: string) {
   try {
+    if (
+      !/^\d{4}-\d{2}$/.test(startPeriod) ||
+      !/^\d{4}-\d{2}$/.test(endPeriod) ||
+      startPeriod > endPeriod
+    ) {
+      return [];
+    }
     let cursor = startPeriod;
     let safety = 0;
     const results: DbRow[] = [];
-    while (safety < 24) {
+    while (safety < 24 && cursor <= endPeriod) {
       const r = await grantCycleForPayment({
         studentId,
         cycleMonth: cursor,
@@ -50,7 +59,7 @@ async function grantHoursForPeriod(studentId: string, startPeriod: string, endPe
 }
 
 // Helper: Co ngắn hoặc tách đôi kỳ đóng tiền (chia tỷ lệ pro-rate) và thu hồi giờ trong ví khi hủy đối soát tháng
-async function revokePaidMonth(studentId: string, targetMonth: string, createdBy: string) {
+export async function revokePaidMonth(studentId: string, targetMonth: string, createdBy: string) {
   const db = getDb();
   const activePaymentsRes = await db.execute({
     sql: `SELECT * FROM student_payments 
@@ -225,20 +234,28 @@ export async function handlePaymentsPost(req: Request) {
 
     const schoolSettings = await getSchoolSettings(scopeCheck.schoolId);
     const defaultBaseTuition = schoolSettings.base_tuition || 1000000;
-    const currentMonth = month || new Date().toISOString().slice(0, 7);
+    const currentMonth = month || getVietnamNowParts().currentMonth;
 
     // 1. ĐỐI SOÁT: ĐÁNH DẤU ĐÃ ĐÓNG (Paid)
     if (action === "mark_paid") {
       let cycleMonths = 1;
       let packageName = "Gói 1 Tháng (Chuẩn)";
       let paymentAmount = amount !== undefined ? Number(amount) : defaultBaseTuition;
-      let targetPackageId = package_id || null;
+      const isExplicitStandard1m = package_id === "__standard_1m__";
+      let targetPackageId = isExplicitStandard1m ? null : package_id || null;
 
-      // Nếu có chọn gói học phí cụ thể
-      if (package_id) {
+      if (amount !== undefined && (!Number.isFinite(Number(amount)) || Number(amount) < 0)) {
+        return NextResponse.json(
+          { success: false, message: "Số tiền thực thu không hợp lệ (không được âm)!" },
+          { status: 400 }
+        );
+      }
+
+      // Nếu có chọn gói học phí cụ thể (và không phải cờ ép gói 1 tháng chuẩn)
+      if (targetPackageId) {
         const pkgRes = await db.execute({
           sql: "SELECT * FROM tuition_packages WHERE id = ?",
-          args: [package_id],
+          args: [targetPackageId],
         });
         if (pkgRes.rows.length > 0) {
           const pkg = pkgRes.rows[0];
@@ -247,14 +264,13 @@ export async function handlePaymentsPost(req: Request) {
           paymentAmount = amount !== undefined ? Number(amount) : Number(pkg.amount);
 
           if (pkg.cycle_unit === "week") {
-            // Quy đổi tuần sang tháng: 4 tuần ~ 1 tháng
             cycleMonths = Math.max(1, Math.round(Number(pkg.cycle_value) / 4));
           } else {
             cycleMonths = Math.max(1, Number(pkg.cycle_value));
           }
         }
-      } else {
-        // Kiểm tra xem học sinh có được gán gói mặc định không
+      } else if (!isExplicitStandard1m) {
+        // Không truyền package_id -> fallback sang gói mặc định gắn trên hồ sơ học sinh
         const stRes = await db.execute({
           sql: `SELECT s.tuition_package_id, s.is_discount_enabled, s.discount_percent, 
                        l.surcharge_amount as level_surcharge,
@@ -287,17 +303,27 @@ export async function handlePaymentsPost(req: Request) {
         }
       }
 
+      if (!Number.isFinite(paymentAmount) || paymentAmount < 0) {
+        return NextResponse.json(
+          { success: false, message: "Số tiền thanh toán phải lớn hơn hoặc bằng 0!" },
+          { status: 400 }
+        );
+      }
+
       const startPeriod = currentMonth;
       const endPeriod = computeEndMonth(startPeriod, cycleMonths);
       const todayStr = getTodayDateStr();
       const paymentId = `pay-${Date.now()}`;
 
-      // Xóa các thanh toán trùng kỳ nếu có
-      await db.execute({
-        sql: `DELETE FROM student_payments 
-              WHERE student_id = ? AND start_period = ?`,
-        args: [student_id, startPeriod],
-      });
+      // Co ngắn/thu hồi các tháng chồng lấn trong [startPeriod..endPeriod] thay vì xóa cứng nguyên gói dài hạn
+      let revCursor = startPeriod;
+      let revSafety = 0;
+      while (revSafety < 24 && revCursor <= endPeriod) {
+        await revokePaidMonth(String(student_id), revCursor, "payment_replace");
+        if (revCursor === endPeriod) break;
+        revCursor = getNextMonthStr(revCursor);
+        revSafety++;
+      }
 
       // Ghi nhận bản ghi thanh toán mới
       await db.execute({
@@ -355,9 +381,55 @@ export async function handlePaymentsPost(req: Request) {
         }
       }
 
-      // Xử lý các tháng được đánh dấu Đã đóng (paid)
-      if (Array.isArray(paid_months)) {
+      // Xử lý các tháng được đánh dấu Đã đóng (paid) — tính đúng đơn giá thực của từng tháng (ưu tiên override từng tháng -> đơn giá 1 tháng chuẩn của HS)
+      if (Array.isArray(paid_months) && paid_months.length > 0) {
         const todayStr = getTodayDateStr();
+        const [stInfoRes, monthOverridesRes] = await Promise.all([
+          db.execute({
+            sql: `SELECT s.is_discount_enabled, s.discount_percent,
+                         l.surcharge_amount as level_surcharge, l.surcharge_type as level_surcharge_type,
+                         p.amount as package_amount, p.name as package_name, p.cycle_unit, p.cycle_value
+                  FROM students s
+                  LEFT JOIN level_surcharges l ON s.level_id = l.id
+                  LEFT JOIN tuition_packages p ON s.tuition_package_id = p.id
+                  WHERE s.id = ? LIMIT 1`,
+            args: [student_id],
+          }),
+          db.execute({
+            sql: "SELECT month, amount FROM student_monthly_tuitions WHERE student_id = ?",
+            args: [student_id],
+          }),
+        ]);
+        const overrideByMonth = new Map<string, number>();
+        for (const r of monthOverridesRes.rows) {
+          overrideByMonth.set(String(r.month), Number(r.amount || 0));
+        }
+
+        let perMonthStandardAmount = defaultBaseTuition;
+        if (stInfoRes.rows.length > 0) {
+          const stInfo = stInfoRes.rows[0];
+          const breakdown = calculateStudentTuition({
+            packageAmount:
+              stInfo.package_amount !== null && stInfo.package_amount !== undefined
+                ? Number(stInfo.package_amount)
+                : null,
+            packageName: stInfo.package_name ? String(stInfo.package_name) : null,
+            baseTuition: defaultBaseTuition,
+            levelSurcharge: Number(stInfo.level_surcharge || 0),
+            levelSurchargeType: (stInfo.level_surcharge_type as "fixed" | "percent") || "fixed",
+            isDiscountEnabled: Number(stInfo.is_discount_enabled || 0),
+            discountPercent: Number(stInfo.discount_percent || 0),
+          });
+          const pkgMonths =
+            stInfo.package_amount !== null && stInfo.package_amount !== undefined
+              ? getPackageCycleMonths(
+                  stInfo.cycle_unit ? String(stInfo.cycle_unit) : "month",
+                  Number(stInfo.cycle_value || 1)
+                )
+              : 1;
+          perMonthStandardAmount = Math.round(breakdown.finalTuition / pkgMonths);
+        }
+
         for (const pMonth of paid_months) {
           // Kiểm tra xem đã có bản ghi bao phủ tháng này chưa
           const checkRes = await db.execute({
@@ -367,6 +439,9 @@ export async function handlePaymentsPost(req: Request) {
           });
 
           if (checkRes.rows.length === 0) {
+            const monthAmount = overrideByMonth.has(String(pMonth))
+              ? overrideByMonth.get(String(pMonth))!
+              : perMonthStandardAmount;
             const payId = `pay-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
             await db.execute({
               sql: `INSERT INTO student_payments (id, student_id, package_id, package_name, amount, paid_date, start_period, end_period, status, note, receipt_number)
@@ -374,9 +449,9 @@ export async function handlePaymentsPost(req: Request) {
               args: [
                 payId,
                 student_id,
-                package_id || null,
+                package_id && package_id !== "__standard_1m__" ? package_id : null,
                 "Đã đối soát",
-                amount !== undefined ? Number(amount) : defaultBaseTuition,
+                Math.max(0, monthAmount),
                 todayStr,
                 pMonth,
                 pMonth,

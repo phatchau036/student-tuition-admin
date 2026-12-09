@@ -129,16 +129,16 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component, chỉ gọi khi mở modal/mount hoặc khi Dashboard làm mới dữ liệu.
   }, [isOpen, inlineMode, selectedMonth, refreshVersion]);
 
-  // Lọc danh sách học sinh cần đóng học phí (chưa đóng hoặc nợ dồn)
+  // Lọc danh sách học sinh ĐANG HỌC cần đóng học phí (chưa đóng hoặc còn nợ cũ)
   const unpaidStudents = useMemo(() => {
     return students.filter((s) => {
-      // Chỉ tính học sinh đang học (hoặc có nợ)
       const isStudying = (s.status || "studying") === "studying";
+      if (!isStudying) return false;
       const isUnpaid = s.payment_status === "unpaid";
       const hasDebt =
         (s.total_tuition_due && s.total_tuition_due > 0) ||
         (s.previous_debt_amount && s.previous_debt_amount > 0);
-      return (isStudying && isUnpaid) || hasDebt;
+      return isUnpaid || hasDebt;
     });
   }, [students]);
 
@@ -199,6 +199,11 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
       return true;
     });
   }, [unpaidStudents, searchQuery, activeFilter, remindersMap]);
+
+  const filteredBotCount = useMemo(
+    () => filteredStudents.filter((st) => Boolean(st.zalo_chat_id)).length,
+    [filteredStudents]
+  );
 
   // Sử dụng mẫu tin nhắn & VietQR dùng chung (SSOT)
   const generateMessage = (student: Student) =>
@@ -381,15 +386,24 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
     }
   };
 
-  // Format thời gian nhắc
+  // Format thời gian nhắc theo giờ Việt Nam (hỗ trợ cả chuỗi UTC SQLite lẫn ISO Z)
   const formatTimeAgo = (isoStr: string) => {
     try {
-      const d = new Date(isoStr);
-      const hours = String(d.getHours()).padStart(2, "0");
-      const mins = String(d.getMinutes()).padStart(2, "0");
-      const day = String(d.getDate()).padStart(2, "0");
-      const month = String(d.getMonth() + 1).padStart(2, "0");
-      return `${hours}:${mins} (${day}/${month})`;
+      const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}/.test(isoStr.trim())
+        ? `${isoStr.trim().replace(" ", "T")}Z`
+        : isoStr;
+      const d = new Date(normalized);
+      if (Number.isNaN(d.getTime())) return isoStr;
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Ho_Chi_Minh",
+        hour: "2-digit",
+        minute: "2-digit",
+        day: "2-digit",
+        month: "2-digit",
+        hour12: false,
+      }).formatToParts(d);
+      const getPart = (t: string) => parts.find((p) => p.type === t)?.value || "00";
+      return `${getPart("hour")}:${getPart("minute")} (${getPart("day")}/${getPart("month")})`;
     } catch {
       return isoStr;
     }
@@ -619,7 +633,7 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
             </div>
 
             {canRemind &&
-              stats.botAvailableCount > 0 &&
+              filteredBotCount > 0 &&
               (confirmBatchSend ? (
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
@@ -628,7 +642,7 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
                     disabled={isSendingBotBatch}
                     className="px-2.5 py-1.5 text-xs font-bold rounded-xl bg-blue-600 hover:bg-blue-700 text-white transition disabled:opacity-50"
                   >
-                    {isSendingBotBatch ? "Đang gửi..." : `Xác nhận (${stats.botAvailableCount} em)`}
+                    {isSendingBotBatch ? "Đang gửi..." : `Xác nhận (${filteredBotCount} em)`}
                   </button>
                   <button
                     type="button"
@@ -644,12 +658,12 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
                   type="button"
                   onClick={() => setConfirmBatchSend(true)}
                   disabled={isSendingBotBatch}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900 shrink-0 transition disabled:opacity-50"
-                  title="Gửi tin nhắn qua Zalo Bot cho tất cả các em có Chat ID"
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-950/70 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900 shrink-0 transition disabled:opacity-50"
+                  title="Gửi tin nhắn qua Zalo Bot cho các em có Chat ID trong danh sách đang lọc"
                 >
                   <Bot className="w-3.5 h-3.5 text-blue-600" />
                   <span>
-                    {isSendingBotBatch ? "Đang gửi..." : `Gửi Bot (${stats.botAvailableCount} em)`}
+                    {isSendingBotBatch ? "Đang gửi..." : `Gửi Bot (${filteredBotCount} em)`}
                   </span>
                 </button>
               ))}
@@ -745,8 +759,11 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
                           <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1">
                             <AlertTriangle className="w-3 h-3 shrink-0" />
                             <span>
-                              Nợ {st.unpaid_months_count} tháng (
-                              {formatVND(st.previous_debt_amount)})
+                              Nợ cũ{" "}
+                              {st.payment_status === "paid"
+                                ? st.unpaid_months_count || 1
+                                : Math.max(1, (st.unpaid_months_count || 1) - 1)}{" "}
+                              tháng ({formatVND(st.previous_debt_amount)})
                             </span>
                           </span>
                         ) : (

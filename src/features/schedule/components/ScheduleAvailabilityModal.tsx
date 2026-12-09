@@ -2,7 +2,12 @@
 
 import React, { useState, useMemo } from "react";
 import { Student, Teacher, TimeSlot, Subject, ClassRoom, DAYS_OF_WEEK } from "@/lib/types";
-import { timeToMinutes, studentOverlapsShiftOnDay } from "@/lib/shiftDetection";
+import { isDayInSlot } from "@/lib/tuition";
+import { timeToMinutes } from "@/lib/shiftDetection";
+import {
+  computePeakConcurrentOccupancy,
+  getStudentShiftIntervalsOnDay,
+} from "@/lib/studentShiftMatcher";
 import { useToast } from "@/components/ui/Toast";
 import {
   Clock,
@@ -167,18 +172,32 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
               }
 
               const tc = teacherMap.get(ass.teacher_id);
-              const matchedStudents: string[] = [];
+              const shiftStartMin = timeToMinutes(ass.start_time);
+              const shiftEndMin = timeToMinutes(ass.end_time);
+              const occupancyItems: Array<{
+                item: { id: string; name: string };
+                intervals: Array<{ startMin: number; endMin: number }>;
+              }> = [];
 
               for (const st of activeStudents) {
-                if (
-                  st.class_id === cls.id &&
-                  studentOverlapsShiftOnDay(st, day, ass.start_time, ass.end_time)
-                ) {
-                  matchedStudents.push(st.name);
+                if (st.class_id !== cls.id) continue;
+                const { intervals } = getStudentShiftIntervalsOnDay(
+                  st,
+                  day,
+                  shiftStartMin,
+                  shiftEndMin
+                );
+                if (intervals.length > 0) {
+                  occupancyItems.push({ item: { id: st.id, name: st.name }, intervals });
                 }
               }
 
-              const occupied = matchedStudents.length;
+              const { peakCount: occupied, peakItems } = computePeakConcurrentOccupancy(
+                shiftStartMin,
+                shiftEndMin,
+                occupancyItems
+              );
+              const matchedStudents = peakItems.map((p) => p.name);
               const remaining = Math.max(0, clsCapacity - occupied);
 
               if (remaining > 0) {
@@ -215,27 +234,37 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
             );
 
             for (const s of daySchedules) {
-              if (
-                effectiveTeacher !== "all" &&
-                cls.teacher_id &&
-                cls.teacher_id !== effectiveTeacher
-              ) {
+              if (effectiveTeacher !== "all" && cls.teacher_id !== effectiveTeacher) {
                 continue;
               }
 
               const tc = cls.teacher_id ? teacherMap.get(cls.teacher_id) : undefined;
-              const matchedStudents: string[] = [];
+              const shiftStartMin = timeToMinutes(s.start_time);
+              const shiftEndMin = timeToMinutes(s.end_time);
+              const occupancyItems: Array<{
+                item: { id: string; name: string };
+                intervals: Array<{ startMin: number; endMin: number }>;
+              }> = [];
 
               for (const st of activeStudents) {
-                if (
-                  st.class_id === cls.id &&
-                  studentOverlapsShiftOnDay(st, day, s.start_time, s.end_time)
-                ) {
-                  matchedStudents.push(st.name);
+                if (st.class_id !== cls.id) continue;
+                const { intervals } = getStudentShiftIntervalsOnDay(
+                  st,
+                  day,
+                  shiftStartMin,
+                  shiftEndMin
+                );
+                if (intervals.length > 0) {
+                  occupancyItems.push({ item: { id: st.id, name: st.name }, intervals });
                 }
               }
 
-              const occupied = matchedStudents.length;
+              const { peakCount: occupied, peakItems } = computePeakConcurrentOccupancy(
+                shiftStartMin,
+                shiftEndMin,
+                occupancyItems
+              );
+              const matchedStudents = peakItems.map((p) => p.name);
               const remaining = Math.max(0, clsCapacity - occupied);
 
               if (remaining > 0) {
@@ -272,9 +301,12 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
       // TRƯỜNG HỢP 2: FALLBACK TÍNH THEO CA CỦA TIME SLOTS / GIÁO VIÊN NẾU CƠ SỞ CHƯA TẠO LỚP
       for (const d of DAYS_OF_WEEK) {
         for (const slot of timeSlots) {
-          if (!slot.start_time) continue;
+          if (!slot.start_time || Number(slot.is_active ?? 1) === 0) continue;
+          if (!isDayInSlot(d, slot)) continue;
           const sStart = slot.start_time;
           const sEnd = slot.end_time || "20:00";
+          const slotStartMin = timeToMinutes(sStart);
+          const slotEndMin = timeToMinutes(sEnd);
           const slotCapacity = slot.max_students || 10;
 
           for (const tc of activeTeachers) {
@@ -290,14 +322,23 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
               }
             }
 
-            const matchedStudents: string[] = [];
+            const occupancyItems: Array<{
+              item: { id: string; name: string };
+              intervals: Array<{ startMin: number; endMin: number }>;
+            }> = [];
             for (const st of activeStudents) {
-              if (st.teacher_id === tc.id && studentOverlapsShiftOnDay(st, d, sStart, sEnd)) {
-                matchedStudents.push(st.name);
+              if (st.teacher_id !== tc.id) continue;
+              const { intervals } = getStudentShiftIntervalsOnDay(st, d, slotStartMin, slotEndMin);
+              if (intervals.length > 0) {
+                occupancyItems.push({ item: { id: st.id, name: st.name }, intervals });
               }
             }
-
-            const occupied = matchedStudents.length;
+            const { peakCount: occupied, peakItems } = computePeakConcurrentOccupancy(
+              slotStartMin,
+              slotEndMin,
+              occupancyItems
+            );
+            const matchedStudents = peakItems.map((p) => p.name);
             const remaining = Math.max(0, slotCapacity - occupied);
             if (remaining > 0) {
               if (onlySpacious && remaining < 3) continue;

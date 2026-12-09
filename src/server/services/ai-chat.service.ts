@@ -8,7 +8,12 @@
  */
 import { NextResponse } from "next/server";
 import { askAiAssistantDetailed, generateLessonReview, getAiConfig } from "@/lib/aiBrain";
-import { clearPendingConfirmation } from "@/lib/aiConfirmGuard";
+import {
+  classifyConfirmationReply,
+  clearPendingConfirmation,
+  consumePendingConfirmation,
+  getPendingConfirmation,
+} from "@/lib/aiConfirmGuard";
 import { executeAiAdminTool } from "@/lib/aiTools";
 import { findStudentInSchool } from "@/lib/aiToolsQuery";
 import { extractNaturalSetZaloChatIdIntent } from "@/lib/aiZaloChatId";
@@ -137,6 +142,45 @@ export async function handleAiChatPost(req: Request) {
 
       const config = await getAiConfig();
       const aiReady = Boolean(config.baseUrl && config.apiKey && config.isActive);
+
+      // Xử lý xác nhận 2 bước TRƯỚC khi chạy lệnh slash hoặc fast-path để tránh giữ pending cũ xóa nhầm dữ liệu
+      const pending = getPendingConfirmation(sessionKey);
+      if (pending) {
+        if (pending.schoolId !== resolvedSchoolId) {
+          clearPendingConfirmation(sessionKey);
+        } else {
+          const replyKind = classifyConfirmationReply(userText);
+          if (replyKind === "confirm") {
+            const consumed = consumePendingConfirmation(sessionKey);
+            if (consumed) {
+              const execResult = await executeAiAdminTool(
+                consumed.toolName,
+                consumed.args as DbRow,
+                consumed.schoolId,
+                authCtx,
+                { confirmed: true }
+              );
+              return NextResponse.json({
+                success: true,
+                answer: execResult.message,
+                mutated: execResult.success,
+                requires_confirmation: false,
+              });
+            }
+          } else if (replyKind === "cancel") {
+            clearPendingConfirmation(sessionKey);
+            return NextResponse.json({
+              success: true,
+              answer:
+                "❌ Đã hủy thao tác đang chờ xác nhận. Dữ liệu trung tâm vẫn được giữ nguyên ạ!",
+              mutated: false,
+              requires_confirmation: false,
+            });
+          } else {
+            clearPendingConfirmation(sessionKey);
+          }
+        }
+      }
 
       let slashMutated = false;
       let slashRequiresConfirm = false;

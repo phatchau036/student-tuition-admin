@@ -908,7 +908,7 @@ export async function executeAiAdminTool(
     }
 
     if (EXTENDED_ACTION_TOOLS.has(toolName)) {
-      return executeAiExtendedActionTool(toolName, args, schoolId, execOpts?.confirmed);
+      return executeAiExtendedActionTool(toolName, args, schoolId, execOpts?.confirmed, authCtx);
     }
 
     return executeAiCoreActionTool(toolName, args, schoolId);

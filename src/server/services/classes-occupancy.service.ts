@@ -8,62 +8,85 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { isDayInSlot, parseStudentScheduleSlots, getDayNameVi } from "@/lib/tuition";
+import { isDayInSlot, getDayNameVi, timeToMinutes } from "@/lib/tuition";
+import { isTimeOverlap } from "@/lib/shiftDetection";
+import { getSchoolSettings } from "@/server/settings/schoolSettings";
 import {
   getAdminFromRequest,
   getParentFromRequest,
   resolveSchoolIdByHost,
   resolveSchoolScopeForAdmin,
 } from "@/lib/authHelper";
-import { isTimeOverlap } from "@/lib/shiftDetection";
+import { parseExplicitTimeRangeMinutes } from "@/lib/scheduleDetailParser";
+import {
+  computePeakConcurrentOccupancy,
+  getStudentShiftIntervalsOnDay,
+} from "@/lib/studentShiftMatcher";
 import { createLogger } from "@/lib/logger";
 import type { DbRow } from "@/lib/types";
 
 const log = createLogger("api/classes/occupancy");
 
-// Trích xuất giờ bắt đầu và kết thúc học trong ngày của học sinh
+// Trích xuất giờ bắt đầu và kết thúc học trong ngày của học sinh theo đúng Thứ (dùng studentShiftMatcher SSOT)
 function getStudentStudyTimeForDay(
   st: DbRow,
   dayName: string
 ): { start_time: string; end_time: string } {
-  let sStart = "";
-  let sEnd = "";
-  if (st.schedule_details_json) {
-    try {
-      const items = JSON.parse(String(st.schedule_details_json));
-      if (Array.isArray(items)) {
-        const item = items.find((it: DbRow) => it.day === dayName);
-        if (item && item.start_time) {
-          sStart = String(item.start_time).trim();
-          sEnd = String(item.end_time || "").trim();
-        }
-      }
-    } catch (err) {
-      log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (route)", { error: err });
-    }
+  const { intervals } = getStudentShiftIntervalsOnDay(
+    {
+      registered_days: String(st.registered_days || ""),
+      study_time_detail: String(st.study_time_detail || ""),
+      schedule_details_json: String(st.schedule_details_json || "[]"),
+    },
+    dayName,
+    0,
+    24 * 60,
+    { fallbackToDefaultShift: true }
+  );
+  if (intervals.length > 0) {
+    const first = intervals[0];
+    const fmt = (m: number) =>
+      `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+    return { start_time: fmt(first.startMin), end_time: fmt(first.endMin) };
   }
-  if (!sStart && st.study_time_detail) {
-    const raw = String(st.study_time_detail).trim();
-    const m = raw.match(
-      /(\d{1,2})(?::(\d{2})|h(\d{2})?)\s*[-–to~]\s*(\d{1,2})(?::(\d{2})|h(\d{2})?)/i
-    );
-    if (m) {
-      const sh = m[1].padStart(2, "0");
-      const sm = (m[2] || m[3] || "00").padStart(2, "0");
-      const eh = m[4].padStart(2, "0");
-      const em = (m[5] || m[6] || "00").padStart(2, "0");
-      sStart = `${sh}:${sm}`;
-      sEnd = `${eh}:${em}`;
-    }
+  return { start_time: "", end_time: "" };
+}
+
+function getMakeupTimeRange(mk: DbRow): {
+  startMin: number;
+  endMin: number;
+  startTime: string;
+  endTime: string;
+} {
+  const mkStart = String(
+    mk.makeup_start_time ||
+      (mk.makeup_time ? String(mk.makeup_time).split("-")[0]?.trim() : "") ||
+      ""
+  );
+  const mkEnd = String(
+    mk.makeup_end_time || (mk.makeup_time ? String(mk.makeup_time).split("-")[1]?.trim() : "") || ""
+  );
+  const parsed = parseExplicitTimeRangeMinutes(
+    mkStart && mkEnd ? `${mkStart} - ${mkEnd}` : String(mk.makeup_time || "")
+  );
+  if (parsed) {
+    return {
+      startMin: parsed.startMin,
+      endMin: parsed.endMin,
+      startTime: parsed.startTime,
+      endTime: parsed.endTime,
+    };
   }
-  return { start_time: sStart, end_time: sEnd };
+  return { startMin: 18 * 60, endMin: 19 * 60, startTime: "18:00", endTime: "19:00" };
 }
 
 export async function handleClassesOccupancyGet(req: Request) {
   let dateStr = "";
+  let requestedSchoolId = "";
   try {
     const { searchParams } = new URL(req.url);
     dateStr = searchParams.get("date") || "";
+    requestedSchoolId = searchParams.get("school_id")?.trim() || "";
   } catch {
     return NextResponse.json({ success: true, data: { slots: [] } });
   }
@@ -78,26 +101,40 @@ export async function handleClassesOccupancyGet(req: Request) {
 
     const dayName = getDayNameVi(dateStr); // e.g. "Thứ 2", "Thứ 7", "Chủ Nhật"
 
-    // 1. Get settings for threshold & max capacity default & capacity_mode
-    const settingsRes = await db.execute("SELECT key, value FROM settings");
-    const settingsMap: Record<string, string> = {};
-    for (const row of settingsRes.rows) {
-      settingsMap[String(row.key)] = String(row.value);
-    }
-    const defaultMaxCapacity = Number(settingsMap["max_students_per_slot"] || 10);
-    const thresholdPercent = Number(settingsMap["crowded_threshold_percent"] || 80);
-    const capacityMode = settingsMap["capacity_mode"] || "by_slot"; // "by_slot" hoặc "by_teacher"
-
     const admin = await getAdminFromRequest(req);
     const parent = admin ? null : await getParentFromRequest(req);
     const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
     const domainSchoolId = await resolveSchoolIdByHost(rawHost);
 
-    const schoolId = admin
-      ? await resolveSchoolScopeForAdmin(req, admin)
-      : parent
-        ? parent.school_id
-        : domainSchoolId || "school-default";
+    let schoolId = domainSchoolId || "school-default";
+    if (admin) {
+      schoolId = await resolveSchoolScopeForAdmin(req, admin);
+    } else if (parent) {
+      schoolId = parent.school_id;
+      if (
+        requestedSchoolId &&
+        requestedSchoolId !== parent.school_id &&
+        parent.student_ids.length > 0
+      ) {
+        const ph = parent.student_ids.map(() => "?").join(",");
+        const checkChild = await db.execute({
+          sql: `SELECT 1 FROM students WHERE id IN (${ph}) AND school_id = ? LIMIT 1`,
+          args: [...parent.student_ids, requestedSchoolId],
+        });
+        if (checkChild.rows.length > 0) {
+          schoolId = requestedSchoolId;
+        }
+      }
+    }
+
+    // 1. Get per-school threshold & max capacity + capacity_mode
+    const [schoolCfg, capModeRes] = await Promise.all([
+      getSchoolSettings(schoolId),
+      db.execute("SELECT value FROM settings WHERE key = 'capacity_mode' LIMIT 1"),
+    ]);
+    const defaultMaxCapacity = schoolCfg.max_students_per_slot || 10;
+    const thresholdPercent = schoolCfg.crowded_threshold_percent || 80;
+    const capacityMode = String(capModeRes.rows[0]?.value || "by_slot"); // "by_slot" hoặc "by_teacher"
 
     // 2. Get active time slots for this school
     const slotsRes = await db.execute({
@@ -174,59 +211,61 @@ export async function handleClassesOccupancyGet(req: Request) {
         return a.day.includes(dayName);
       });
 
-      // Đếm học sinh chính khóa của lớp học vào ngày này
+      // Học sinh chính khóa có lịch vào ngày này (dùng studentShiftMatcher SSOT)
       const classStudents = studentsRes.rows.filter(
         (st: DbRow) => String(st.class_id || "") === cId
       );
-      const classStudentsOnDay = classStudents.filter((st: DbRow) => {
-        const regDays = String(st.registered_days || "");
-        if (regDays.includes(dayName)) return true;
-        const parsed = parseStudentScheduleSlots({
-          schedule_details_json: String(st.schedule_details_json || "[]"),
-          study_time_detail: String(st.study_time_detail || ""),
-          registered_days: regDays,
-        });
-        return parsed.some((p) => p.day === dayName);
-      });
+      const classStudentsWithIntervals = classStudents
+        .map((st: DbRow) => {
+          const { intervals } = getStudentShiftIntervalsOnDay(
+            {
+              registered_days: String(st.registered_days || ""),
+              study_time_detail: String(st.study_time_detail || ""),
+              schedule_details_json: String(st.schedule_details_json || "[]"),
+            },
+            dayName,
+            0,
+            24 * 60,
+            { fallbackToDefaultShift: true }
+          );
+          return { st, intervals };
+        })
+        .filter((x) => x.intervals.length > 0);
+      const classStudentsOnDay = classStudentsWithIntervals.map((x) => x.st);
 
-      // Đếm học sinh học bù được xếp vào lớp này vào ngày này
+      // Học sinh học bù được xếp vào lớp này vào ngày này
       const classMakeupsOnDay = makeupsRes.rows.filter(
         (mk: DbRow) => String(mk.class_id || "") === cId
       );
-      const totalClassOccupied = classStudentsOnDay.length + classMakeupsOnDay.length;
+
+      const allOccupancyItems = [
+        ...classStudentsWithIntervals.map(({ st, intervals }) => ({
+          item: { id: `reg-${st.id}` },
+          intervals,
+        })),
+        ...classMakeupsOnDay.map((mk: DbRow) => {
+          const r = getMakeupTimeRange(mk);
+          return {
+            item: { id: `mk-${mk.id}` },
+            intervals: [{ startMin: r.startMin, endMin: r.endMin }],
+          };
+        }),
+      ];
 
       const maxCap = Number(cRow.max_students || 15);
-      const remaining = Math.max(0, maxCap - totalClassOccupied);
-      const classOccupancyRate = maxCap > 0 ? Math.round((totalClassOccupied / maxCap) * 100) : 0;
-      const classIsCrowded = classOccupancyRate >= thresholdPercent && totalClassOccupied < maxCap;
 
-      // Tính toán sĩ số chính xác cho từng Ca của Giáo viên trong lớp
+      // Tính toán sĩ số đồng thời cực đại (sweep-line) cho từng Ca của Giáo viên trong lớp
       const calculatedShifts = shiftsOnDay.map((sh) => {
         const shStart = sh.start_time || "17:00";
         const shEnd = sh.end_time || "20:00";
+        const shStartMin = timeToMinutes(shStart);
+        const shEndMin = timeToMinutes(shEnd);
 
-        // Học sinh chính khóa có giờ học giao thoa với ca này
-        const regInShift = classStudentsOnDay.filter((st: DbRow) => {
-          const { start_time: stStart, end_time: stEnd } = getStudentStudyTimeForDay(st, dayName);
-          if (!stStart || !stEnd) return true;
-          return isTimeOverlap(shStart, shEnd, stStart, stEnd);
-        });
-
-        // Học sinh bù có giờ bù giao thoa với ca này
-        const makeupsInShift = classMakeupsOnDay.filter((mk: DbRow) => {
-          const mkStart = String(
-            mk.makeup_start_time ||
-              (mk.makeup_time ? mk.makeup_time.split("-")[0]?.trim() : "") ||
-              ""
-          );
-          const mkEnd = String(
-            mk.makeup_end_time || (mk.makeup_time ? mk.makeup_time.split("-")[1]?.trim() : "") || ""
-          );
-          if (!mkStart || !mkEnd) return true;
-          return isTimeOverlap(shStart, shEnd, mkStart, mkEnd);
-        });
-
-        const shiftOccupied = regInShift.length + makeupsInShift.length;
+        const { peakCount: shiftOccupied } = computePeakConcurrentOccupancy(
+          shStartMin,
+          shEndMin,
+          allOccupancyItems
+        );
         const shiftMax = maxCap;
         const shiftRemaining = Math.max(0, shiftMax - shiftOccupied);
 
@@ -242,6 +281,25 @@ export async function handleClassesOccupancyGet(req: Request) {
           is_full: shiftOccupied >= shiftMax,
         };
       });
+
+      // Sĩ số cấp lớp: dùng đỉnh đồng thời theo khung giờ mở cửa (KHÔNG cộng dồn HS cả ngày không ngồi chung)
+      // Lớp chỉ bị đánh dấu is_full = true khi TẤT CẢ các ca trong ngày đều đầy (hoặc không có ca nào trống)
+      const { peakCount: peakClassOccupied } = computePeakConcurrentOccupancy(
+        0,
+        24 * 60,
+        allOccupancyItems
+      );
+      const classIsFull =
+        calculatedShifts.length > 0
+          ? calculatedShifts.every((s) => s.is_full)
+          : peakClassOccupied >= maxCap;
+      const effectiveOccupied =
+        calculatedShifts.length > 0
+          ? Math.min(...calculatedShifts.map((s) => s.student_count))
+          : peakClassOccupied;
+      const remaining = Math.max(0, maxCap - effectiveOccupied);
+      const classOccupancyRate = maxCap > 0 ? Math.round((effectiveOccupied / maxCap) * 100) : 0;
+      const classIsCrowded = classOccupancyRate >= thresholdPercent && !classIsFull;
 
       // Danh sách học sinh trong ngày (ẩn danh tên & ID khi không phải Admin để bảo vệ PII)
       const studentsInDay: Array<{
@@ -288,11 +346,11 @@ export async function handleClassesOccupancyGet(req: Request) {
         subject_name: String(cRow.subject_name || "Piano"),
         room: String(cRow.room || ""),
         max_capacity: maxCap,
-        student_count: totalClassOccupied,
+        student_count: effectiveOccupied,
         remaining_slots: remaining,
         occupancy_rate: classOccupancyRate,
         is_crowded: classIsCrowded,
-        is_full: totalClassOccupied >= maxCap,
+        is_full: classIsFull,
         shifts: calculatedShifts,
         students_in_day: studentsInDay,
       });
@@ -330,7 +388,7 @@ export async function handleClassesOccupancyGet(req: Request) {
           if (sc.day && sc.day !== "Tất cả các ngày" && sc.day !== dayName) return false;
           const cStart = sc.start_time || "17:00";
           const cEnd = sc.end_time || "20:00";
-          return cStart < slotEndTime && cEnd > slotStartTime;
+          return isTimeOverlap(cStart, cEnd, slotStartTime, slotEndTime);
         });
       });
 
@@ -358,7 +416,7 @@ export async function handleClassesOccupancyGet(req: Request) {
             if (!a.day || a.day === "Tất cả các ngày" || a.day.includes(dayName)) {
               const aStart = a.start_time || "17:00";
               const aEnd = a.end_time || "20:00";
-              if (aStart < slotEndTime && aEnd > slotStartTime && a.teacher_id) {
+              if (isTimeOverlap(aStart, aEnd, slotStartTime, slotEndTime) && a.teacher_id) {
                 const tid = String(a.teacher_id);
                 if (!countedTeacherIds.has(tid)) {
                   countedTeacherIds.add(tid);
@@ -400,8 +458,12 @@ export async function handleClassesOccupancyGet(req: Request) {
             shifts.some(
               (s: DbRow) =>
                 s.day === dayName &&
-                ((s.start_time >= slotStartTime && s.start_time < slotEndTime) ||
-                  (s.end_time > slotStartTime && s.end_time <= slotEndTime))
+                isTimeOverlap(
+                  String(s.start_time || "00:00"),
+                  String(s.end_time || "23:59"),
+                  slotStartTime,
+                  slotEndTime
+                )
             );
 
           if (worksOnThisDayAndSlot) {
@@ -422,8 +484,6 @@ export async function handleClassesOccupancyGet(req: Request) {
 
       // Count regular students who study on this slot AND this day
       let regularCount = 0;
-      const slotStartH = parseInt(slotStartTime.split(":")[0], 10) || 17;
-      const slotEndH = parseInt(slotEndTime.split(":")[0], 10) || 20;
 
       for (const st of studentsRes.rows) {
         // Kiểm tra khớp trực tiếp qua time_slot_id
@@ -435,31 +495,36 @@ export async function handleClassesOccupancyGet(req: Request) {
           }
         }
 
-        // Hoặc phân tích thông minh qua lịch học study_time_detail / schedule_details_json
-        const parsedSlots = parseStudentScheduleSlots({
-          schedule_details_json: String(st.schedule_details_json || "[]"),
-          study_time_detail: String(st.study_time_detail || ""),
-          registered_days: String(st.registered_days || ""),
-        });
+        // Hoặc phân tích chuẩn hóa theo khoảng giờ thực tế của học sinh trong ngày
+        const { intervals: stIntervals } = getStudentShiftIntervalsOnDay(
+          {
+            registered_days: String(st.registered_days || ""),
+            study_time_detail: String(st.study_time_detail || ""),
+            schedule_details_json: String(st.schedule_details_json || "[]"),
+          },
+          dayName,
+          timeToMinutes(slotStartTime),
+          timeToMinutes(slotEndTime),
+          { fallbackToDefaultShift: false }
+        );
 
-        const isStudyingInThisSlot = parsedSlots.some((ps) => {
-          if (ps.day !== dayName) return false;
-          const pHour = parseInt(ps.hourSlot.replace("h", ""), 10);
-          return pHour >= slotStartH && pHour < slotEndH;
-        });
-
-        if (isStudyingInThisSlot) {
+        if (stIntervals.length > 0) {
           regularCount++;
         }
       }
 
-      // Count makeups booked on this date and slot
+      // Count makeups booked on this date and slot (kiểm tra giao thoa khung giờ thay vì cộng bừa mọi makeup không có slot_id)
+      const slotStartMin = timeToMinutes(slotStartTime);
+      const slotEndMin = timeToMinutes(slotEndTime);
       let makeupCount = 0;
       for (const mk of makeupsRes.rows) {
         if (mk.makeup_slot_id && String(mk.makeup_slot_id) === slotId) {
           makeupCount++;
-        } else if (!mk.makeup_slot_id) {
-          makeupCount++;
+        } else if (!mk.makeup_slot_id && !mk.class_id) {
+          const mkRange = getMakeupTimeRange(mk);
+          if (Math.max(slotStartMin, mkRange.startMin) < Math.min(slotEndMin, mkRange.endMin)) {
+            makeupCount++;
+          }
         }
       }
 

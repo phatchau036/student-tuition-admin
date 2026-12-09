@@ -88,7 +88,9 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
   const studyingCount = students.filter((s) => (s.status || "studying") === "studying").length;
   const reservedCount = students.filter((s) => s.status === "reserved").length;
   const droppedCount = students.filter((s) => s.status === "dropped").length;
-  const unpaidCount = students.filter((s) => s.payment_status === "unpaid").length;
+  const unpaidCount = students.filter(
+    (s) => (s.status || "studying") === "studying" && s.payment_status === "unpaid"
+  ).length;
   const paidCount = students.filter((s) => s.payment_status === "paid").length;
 
   return (
@@ -125,7 +127,9 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
           >
             <span
               className={`w-2 h-2 rounded-full ${
-                selectedStatusFilter === "studying" ? "bg-white" : "bg-emerald-500"
+                selectedStatusFilter === "studying" && selectedPaymentFilter === "all"
+                  ? "bg-white"
+                  : "bg-emerald-500"
               }`}
             />
             <span>
@@ -139,7 +143,7 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
                 type="button"
                 onClick={() => {
                   onPaymentFilterChange("unpaid");
-                  onStatusFilterChange("all");
+                  onStatusFilterChange("studying");
                 }}
                 className={`px-3 py-1.5 rounded-xl transition whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
                   selectedPaymentFilter === "unpaid"

@@ -148,6 +148,19 @@ export default function ParentPortal() {
     return headers;
   };
 
+  const handleParentUnauthorized = (res: Response): boolean => {
+    if (res.status === 401) {
+      localStorage.removeItem("parent_token");
+      localStorage.removeItem("parent_phone");
+      localStorage.removeItem("parent_active_student_id");
+      setIsLoggedIn(false);
+      setStudents([]);
+      showToast("Phiên tra cứu đã hết hạn! Vui lòng đăng nhập lại.", "error");
+      return true;
+    }
+    return false;
+  };
+
   async function handleLoginWithPhone(
     phoneToAuth: string,
     isAutoRestore = false,
@@ -173,10 +186,14 @@ export default function ParentPortal() {
         localStorage.setItem("parent_phone", phoneToAuth.trim());
         const nextStudents: StudentData[] = data.data.students || [];
         setStudents(nextStudents);
-        const preservedIdx = preserveStudentId
-          ? nextStudents.findIndex((s) => s.id === preserveStudentId)
-          : -1;
-        setActiveStudentIndex(preservedIdx >= 0 ? preservedIdx : 0);
+        const preferredId =
+          preserveStudentId || localStorage.getItem("parent_active_student_id") || "";
+        const preservedIdx = preferredId ? nextStudents.findIndex((s) => s.id === preferredId) : -1;
+        const resolvedIdx = preservedIdx >= 0 ? preservedIdx : 0;
+        setActiveStudentIndex(resolvedIdx);
+        if (nextStudents[resolvedIdx]?.id) {
+          localStorage.setItem("parent_active_student_id", nextStudents[resolvedIdx].id);
+        }
         if (data.data.month_format) setMonthFormat(data.data.month_format);
         if (data.data.bank_info) setBankInfo(data.data.bank_info);
         if (data.data.zalo_bot) setZaloBotInfo(data.data.zalo_bot);
@@ -204,12 +221,13 @@ export default function ParentPortal() {
       if (!active || typeof window === "undefined") return;
       setTodayDateStr(getTodayDateStr());
       const savedPhone = localStorage.getItem("parent_phone");
+      const savedStudentId = localStorage.getItem("parent_active_student_id") || undefined;
       if (!savedPhone) {
         setIsRestoringSession(false);
         return;
       }
       setPhoneNumber(savedPhone);
-      await handleLoginWithPhone(savedPhone, true);
+      await handleLoginWithPhone(savedPhone, true, savedStudentId);
       if (active) setIsRestoringSession(false);
     };
     restoreSession();
@@ -231,6 +249,7 @@ export default function ParentPortal() {
     }
     localStorage.removeItem("parent_token");
     localStorage.removeItem("parent_phone");
+    localStorage.removeItem("parent_active_student_id");
     setIsLoggedIn(false);
     setStudents([]);
     setPhoneNumber("");
@@ -240,6 +259,12 @@ export default function ParentPortal() {
   };
 
   const activeStudent = students[activeStudentIndex] || null;
+  const isActiveStudentFullyPaid = Boolean(
+    activeStudent?.is_paid &&
+    !(activeStudent?.previous_debt_amount && activeStudent.previous_debt_amount > 0)
+  );
+  const effectiveBankInfo = activeStudent?.bank_info || bankInfo;
+  const effectiveZaloBotInfo = activeStudent?.zalo_bot || zaloBotInfo;
 
   const upcomingSchedule = useMemo(() => {
     if (!activeStudent) return [] as UpcomingLessonSession[];
@@ -276,6 +301,7 @@ export default function ParentPortal() {
           zalo_chat_id: newId,
         }),
       });
+      if (handleParentUnauthorized(res)) return;
       const data = await res.json();
       if (data.success) {
         showToast(data.message, "success");
@@ -347,6 +373,7 @@ export default function ParentPortal() {
           absence_end_time: endStr,
         }),
       });
+      if (handleParentUnauthorized(res)) return;
       const data = await res.json();
       if (data.success) {
         showToast(
@@ -469,6 +496,7 @@ export default function ParentPortal() {
           note: makeupNote.trim(),
         }),
       });
+      if (handleParentUnauthorized(res)) return;
       const data = await res.json();
       if (data.success) {
         showToast(data.message, "success");
@@ -501,14 +529,16 @@ export default function ParentPortal() {
         headers: getParentHeaders(true),
         body: JSON.stringify({
           school_id: activeStudent?.school_id || "school-default",
+          student_id: activeStudent?.id || "",
           student_name: activeStudent?.name || "",
           parent_name: parentNameInput.trim() || undefined,
-          parent_phone: phoneNumber || "",
+          parent_phone: activeStudent?.phone || phoneNumber || "",
           category: feedbackCategory,
           rating: feedbackRating,
           content: feedbackContent.trim(),
         }),
       });
+      if (handleParentUnauthorized(res)) return;
       const data = await res.json();
       if (data.success) {
         showToast(
@@ -698,7 +728,10 @@ export default function ParentPortal() {
                   <button
                     key={st.id}
                     type="button"
-                    onClick={() => setActiveStudentIndex(idx)}
+                    onClick={() => {
+                      setActiveStudentIndex(idx);
+                      localStorage.setItem("parent_active_student_id", st.id);
+                    }}
                     className={`min-h-[44px] px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap transition cursor-pointer ${
                       activeStudentIndex === idx
                         ? "bg-indigo-600 text-white shadow-xs"
@@ -737,21 +770,21 @@ export default function ParentPortal() {
                   >
                     <p
                       className={`text-xs sm:text-sm font-bold tabular-nums leading-tight ${
-                        activeStudent.is_paid
+                        isActiveStudentFullyPaid
                           ? "text-emerald-600 dark:text-emerald-400"
                           : activeStudent.is_overdue
                             ? "text-rose-600 dark:text-rose-400"
                             : "text-amber-600 dark:text-amber-400"
                       }`}
                     >
-                      {activeStudent.is_paid
+                      {isActiveStudentFullyPaid
                         ? "Đã thanh toán"
                         : activeStudent.is_overdue && activeStudent.total_tuition_due
                           ? formatVND(activeStudent.total_tuition_due)
                           : formatVND(activeStudent.current_tuition)}
                     </p>
                     <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400 block">
-                      {activeStudent.is_paid
+                      {isActiveStudentFullyPaid
                         ? formatMonthDisplay(activeStudent.current_month, monthFormat)
                         : activeStudent.is_overdue
                           ? `Quá hạn (${activeStudent.unpaid_months_count}T) · Xem`
@@ -829,9 +862,11 @@ export default function ParentPortal() {
               >
                 <CreditCard className="w-4 h-4 shrink-0" />
                 <span className="truncate">
-                  {bankInfo.account_number && bankInfo.bank_name ? "Học phí & QR" : "Học phí"}
+                  {effectiveBankInfo.account_number && effectiveBankInfo.bank_name
+                    ? "Học phí & QR"
+                    : "Học phí"}
                 </span>
-                {activeStudent && !activeStudent.is_paid && (
+                {activeStudent && !isActiveStudentFullyPaid && (
                   <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
                 )}
               </button>
@@ -875,7 +910,7 @@ export default function ParentPortal() {
               <ParentTuitionTab
                 activeStudent={activeStudent}
                 monthFormat={monthFormat}
-                bankInfo={bankInfo}
+                bankInfo={effectiveBankInfo}
                 onCopyText={handleCopyText}
                 onOpenReceipt={(record) => {
                   setReceiptPaymentRecord(record);
@@ -944,7 +979,7 @@ export default function ParentPortal() {
         onSubmitFeedback={handleSubmitFeedback}
         isZaloModalOpen={isZaloModalOpen}
         onCloseZaloModal={() => setIsZaloModalOpen(false)}
-        zaloBotInfo={zaloBotInfo}
+        zaloBotInfo={effectiveZaloBotInfo}
         studentZaloChatIdInput={studentZaloChatIdInput}
         onStudentZaloChatIdInputChange={setStudentZaloChatIdInput}
         isSubmittingZalo={isSubmittingZalo}

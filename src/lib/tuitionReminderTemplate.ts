@@ -120,8 +120,10 @@ export function buildTuitionReminderMessage(ctx: TuitionReminderContext): {
     breakdownParts.length > 0 ? `\n- Chi tiết cấu thành:\n${breakdownParts.join("\n")}` : "";
 
   const overdueLine =
-    student.is_overdue && student.unpaid_months_count && student.unpaid_months_count > 1
-      ? `\n  (Đã bao gồm nợ cũ ${student.unpaid_months_count - 1} tháng: ${formatVND(student.previous_debt_amount || 0)})`
+    student.is_overdue && student.previous_debt_amount && student.previous_debt_amount > 0
+      ? student.payment_status === "paid"
+        ? `\n  (Khoản nợ cũ ${student.unpaid_months_count || 1} tháng trước: ${formatVND(student.previous_debt_amount)})`
+        : `\n  (Đã bao gồm nợ cũ ${Math.max(1, (student.unpaid_months_count || 1) - 1)} tháng trước: ${formatVND(student.previous_debt_amount)})`
       : "";
 
   let bankBlock = "";

@@ -112,7 +112,8 @@ export function PackageEditorForm({
                   const autoOrig = baseTuition * val;
                   onNewPkgOriginalAmountChange(autoOrig);
                   if (newPkgDiscountType === "percent" && newPkgDiscountValue > 0) {
-                    onNewPkgAmountChange(Math.round(autoOrig * (1 - newPkgDiscountValue / 100)));
+                    const pct = Math.min(100, Math.max(0, newPkgDiscountValue));
+                    onNewPkgAmountChange(Math.max(0, Math.round(autoOrig * (1 - pct / 100))));
                   } else if (newPkgDiscountType === "amount" && newPkgDiscountValue > 0) {
                     onNewPkgAmountChange(Math.max(0, autoOrig - newPkgDiscountValue));
                   } else {
@@ -143,9 +144,10 @@ export function PackageEditorForm({
               min="0"
               step="any"
               required
-              value={newPkgAmount === 0 ? "" : newPkgAmount}
+              value={newPkgAmount}
               onChange={(e) => {
-                const val = e.target.value === "" ? 0 : Number(e.target.value);
+                const raw = e.target.value === "" ? 0 : Number(e.target.value);
+                const val = Number.isFinite(raw) ? Math.max(0, raw) : 0;
                 onNewPkgAmountChange(val);
                 if (!showPromoFields) {
                   onNewPkgOriginalAmountChange(val);
@@ -194,7 +196,8 @@ export function PackageEditorForm({
                 const val = e.target.value === "" ? 0 : Number(e.target.value);
                 onNewPkgOriginalAmountChange(val);
                 if (newPkgDiscountType === "percent" && newPkgDiscountValue > 0) {
-                  onNewPkgAmountChange(Math.round(val * (1 - newPkgDiscountValue / 100)));
+                  const pct = Math.min(100, Math.max(0, newPkgDiscountValue));
+                  onNewPkgAmountChange(Math.max(0, Math.round(val * (1 - pct / 100))));
                 } else if (newPkgDiscountType === "amount" && newPkgDiscountValue > 0) {
                   onNewPkgAmountChange(Math.max(0, val - newPkgDiscountValue));
                 }
@@ -246,10 +249,20 @@ export function PackageEditorForm({
               disabled={newPkgDiscountType === "none"}
               value={newPkgDiscountValue}
               onChange={(e) => {
-                const val = Number(e.target.value) || 0;
+                const raw = Number(e.target.value);
+                const val =
+                  newPkgDiscountType === "percent"
+                    ? Number.isFinite(raw)
+                      ? Math.min(100, Math.max(0, raw))
+                      : 0
+                    : Number.isFinite(raw)
+                      ? Math.max(0, raw)
+                      : 0;
                 onNewPkgDiscountValueChange(val);
                 if (newPkgDiscountType === "percent") {
-                  onNewPkgAmountChange(Math.round(newPkgOriginalAmount * (1 - val / 100)));
+                  onNewPkgAmountChange(
+                    Math.max(0, Math.round(newPkgOriginalAmount * (1 - val / 100)))
+                  );
                 } else if (newPkgDiscountType === "amount") {
                   onNewPkgAmountChange(Math.max(0, newPkgOriginalAmount - val));
                 }

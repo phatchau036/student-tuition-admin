@@ -12,6 +12,7 @@ import { notifyAdminViaZaloBot } from "@/lib/zaloBot";
 import { createLogger } from "@/lib/logger";
 import {
   assertEntityInAdminScope,
+  getParentFromRequest,
   requireAdminPermission,
   resolveSchoolIdByHost,
   resolveSchoolScopeForAdmin,
@@ -59,11 +60,22 @@ export async function handleFeedbacksParentGet(req: Request) {
 export async function handleFeedbacksParentPost(req: Request) {
   try {
     await initDb();
+    const parent = await getParentFromRequest(req);
+    if (!parent) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Vui lòng đăng nhập Cổng Phụ Huynh bằng SĐT trước khi gửi góp ý!",
+        },
+        { status: 401 }
+      );
+    }
+
     const db = getDb();
     const body = await req.json();
 
     const {
-      school_id = "school-default",
+      student_id = "",
       student_name = "",
       parent_name = "",
       parent_phone = "",
@@ -81,7 +93,16 @@ export async function handleFeedbacksParentPost(req: Request) {
 
     const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
     const domainSchoolId = await resolveSchoolIdByHost(rawHost);
-    const targetSchoolId = domainSchoolId || String(school_id || "school-default").trim();
+    let targetSchoolId = domainSchoolId || parent.school_id || "school-default";
+    if (!domainSchoolId && student_id && parent.student_ids.includes(String(student_id))) {
+      const childRes = await db.execute({
+        sql: "SELECT school_id FROM students WHERE id = ? LIMIT 1",
+        args: [String(student_id)],
+      });
+      if (childRes.rows[0]?.school_id) {
+        targetSchoolId = String(childRes.rows[0].school_id);
+      }
+    }
 
     const id = `pfb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     await db.execute({

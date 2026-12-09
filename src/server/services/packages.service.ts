@@ -91,6 +91,9 @@ export async function handlePackagesPost(req: Request) {
           { status: 400 }
         );
       }
+      const safeAmount = Math.max(0, Math.round(Number(amount) || 0));
+      const safeOriginal = Math.max(0, Math.round(Number(original_amount ?? amount) || 0));
+      const safeCycleVal = Math.max(1, Math.round(Number(cycle_value) || 1));
       const newId = id || `pkg-${Date.now()}`;
       await db.execute({
         sql: `INSERT INTO tuition_packages (id, school_id, name, amount, original_amount, cycle_unit, cycle_value, discount_type, discount_value, benefits, is_active)
@@ -99,12 +102,12 @@ export async function handlePackagesPost(req: Request) {
           newId,
           targetSchoolId,
           name.trim(),
-          Number(amount) || 0,
-          Number(original_amount || amount) || 0,
+          safeAmount,
+          safeOriginal,
           cycle_unit || "month",
-          Number(cycle_value) || 1,
+          safeCycleVal,
           discount_type || "none",
-          Number(discount_value) || 0,
+          Math.max(0, Number(discount_value) || 0),
           benefits || "",
           Number(is_active !== undefined ? is_active : 1),
         ],
@@ -125,24 +128,34 @@ export async function handlePackagesPost(req: Request) {
           { status: 400 }
         );
       }
+      const cleanPkgName = typeof name === "string" ? name.trim() : "";
+      if (!cleanPkgName) {
+        return NextResponse.json(
+          { success: false, message: "Vui lòng nhập tên gói học phí!" },
+          { status: 400 }
+        );
+      }
       const scopeCheck = await assertEntityInAdminScope(
         "tuition_packages",
         String(id),
         authCheck.admin!
       );
       if (!scopeCheck.ok) return scopeCheck.errorResponse;
+      const safeAmount = Math.max(0, Math.round(Number(amount) || 0));
+      const safeOriginal = Math.max(0, Math.round(Number(original_amount ?? amount) || 0));
+      const safeCycleVal = Math.max(1, Math.round(Number(cycle_value) || 1));
       await db.execute({
         sql: `UPDATE tuition_packages 
               SET name = ?, amount = ?, original_amount = ?, cycle_unit = ?, cycle_value = ?, discount_type = ?, discount_value = ?, benefits = ?, is_active = ?
               WHERE id = ?`,
         args: [
-          name.trim(),
-          Number(amount) || 0,
-          Number(original_amount || amount) || 0,
+          cleanPkgName,
+          safeAmount,
+          safeOriginal,
           cycle_unit === "week" ? "week" : "month",
-          Number(cycle_value) || 1,
+          safeCycleVal,
           discount_type || "none",
-          Number(discount_value) || 0,
+          Math.max(0, Number(discount_value) || 0),
           benefits?.trim() || "",
           is_active !== undefined ? (Number(is_active) ? 1 : 0) : 1,
           id,

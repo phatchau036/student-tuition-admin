@@ -16,11 +16,15 @@ import {
   resolveSchoolScopeForAdmin,
 } from "@/lib/authHelper";
 import { appendLedger, getWalletBalance, getStudentSessionMinutes } from "@/lib/wallet";
-import { formatMinutes, getDayNameVi } from "@/lib/tuition";
-import { isTimeOverlap } from "@/lib/shiftDetection";
+import { formatMinutes, getDayNameVi, timeToMinutes } from "@/lib/tuition";
+import { parseExplicitTimeRangeMinutes } from "@/lib/scheduleDetailParser";
+import {
+  computePeakConcurrentOccupancy,
+  getStudentShiftIntervalsOnDay,
+} from "@/lib/studentShiftMatcher";
 import { notifyAdminViaZaloBot } from "@/lib/zaloBot";
+import { checkFallbackSlotCapacity } from "@/server/services/makeups-capacity";
 import { createLogger } from "@/lib/logger";
-import type { DbRow } from "@/lib/types";
 
 const log = createLogger("api/makeups");
 
@@ -81,7 +85,10 @@ export async function handleMakeupsGet(req: Request) {
 
       const ledgerRes = await db.execute({
         sql: `SELECT * FROM hour_ledger 
-              WHERE student_id = ? 
+              WHERE student_id = ?
+                AND type != 'GRANT'
+                AND COALESCE(ref_type, '') != 'payment_revoke'
+                AND minutes != 0
               ORDER BY created_at DESC, id DESC LIMIT 50`,
         args: [studentId],
       });
@@ -473,6 +480,12 @@ export async function handleMakeupsPost(req: Request) {
         );
       }
       const mkRecord = mkRes.rows[0];
+      if (String(mkRecord.status) === "completed") {
+        return NextResponse.json(
+          { success: false, message: "Buổi học bù này đã hoàn thành, không thể xếp lại lịch!" },
+          { status: 400 }
+        );
+      }
       const targetStudentId = String(mkRecord.student_id);
       const targetSchoolId = mkRecord.student_school_id
         ? String(mkRecord.student_school_id)
@@ -513,254 +526,143 @@ export async function handleMakeupsPost(req: Request) {
       }
       const makeupTimeLabel = `${sStart} - ${sEnd}`;
 
-      // RÀNG BUỘC (VALIDATION): Kiểm tra quỹ giờ học bù khả dụng
+      // RÀNG BUỘC (VALIDATION): Kiểm tra quỹ giờ học bù khả dụng (cộng hoàn tạm phút đang giữ chỗ của chính phiếu nếu đang reschedule)
       const wallet = await getWalletBalance(targetStudentId);
-      if (wallet.available_minutes < plannedMin) {
+      let currentReservedForThisRecord = 0;
+      if (String(mkRecord.status) === "scheduled") {
+        if (mkRecord.lesson_id) {
+          const curLsRes = await db.execute({
+            sql: "SELECT planned_minutes FROM lessons WHERE id = ? AND status = 'scheduled' LIMIT 1",
+            args: [String(mkRecord.lesson_id)],
+          });
+          currentReservedForThisRecord = Number(curLsRes.rows[0]?.planned_minutes || 0);
+        } else {
+          currentReservedForThisRecord = Number(mkRecord.makeup_minutes || 0);
+        }
+      }
+      const effectiveAvailable = wallet.available_minutes + currentReservedForThisRecord;
+      if (effectiveAvailable < plannedMin) {
         return NextResponse.json(
           {
             success: false,
-            message: `Quỹ giờ học bù không đủ! Hiện còn ${formatMinutes(wallet.available_minutes)}, cần ${formatMinutes(plannedMin)}.`,
+            message: `Quỹ giờ học bù không đủ! Hiện còn ${formatMinutes(effectiveAvailable)}, cần ${formatMinutes(plannedMin)}.`,
           },
           { status: 400 }
         );
       }
 
-      // Kiểm tra sĩ số phòng học: ưu tiên theo Lớp học nếu có targetClassId
+      // Kiểm tra sĩ số phòng học: ưu tiên theo Lớp học nếu có targetClassId (cô lập đúng school_id & sweep-line đồng thời)
       if (targetClassId) {
         const clsRes = await db.execute({
-          sql: "SELECT * FROM classes WHERE id = ?",
-          args: [targetClassId],
+          sql: "SELECT * FROM classes WHERE id = ? AND (school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default')))",
+          args: [targetClassId, targetSchoolId, targetSchoolId],
         });
-        if (clsRes.rows.length > 0) {
-          const cRow = clsRes.rows[0];
-          const classMax = Number(cRow.max_students || 15);
-          const dayName = getDayNameVi(makeup_date);
-
-          // Đếm học sinh chính khóa của lớp học vào ngày này có học giao thoa khung giờ bù
-          const studentsInClassRes = await db.execute({
-            sql: "SELECT id, registered_days, study_time_detail, schedule_details_json FROM students WHERE class_id = ? AND status != 'dropped'",
-            args: [targetClassId],
-          });
-          let classRegularCount = 0;
-          for (const st of studentsInClassRes.rows) {
-            const regDays = String(st.registered_days || "");
-            if (regDays.includes(dayName)) {
-              let stStart = "";
-              let stEnd = "";
-              if (st.schedule_details_json) {
-                try {
-                  const items = JSON.parse(String(st.schedule_details_json));
-                  if (Array.isArray(items)) {
-                    const item = items.find((it: DbRow) => it.day === dayName);
-                    if (item && item.start_time) {
-                      stStart = String(item.start_time).trim();
-                      stEnd = String(item.end_time || "").trim();
-                    }
-                  }
-                } catch (err) {
-                  log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (route)", { error: err });
-                }
-              }
-              if (!stStart && st.study_time_detail) {
-                const m = String(st.study_time_detail).match(
-                  /(\d{1,2})(?::(\d{2})|h(\d{2})?)\s*[-–to~]\s*(\d{1,2})(?::(\d{2})|h(\d{2})?)/i
-                );
-                if (m) {
-                  stStart = `${m[1].padStart(2, "0")}:${(m[2] || m[3] || "00").padStart(2, "0")}`;
-                  stEnd = `${m[4].padStart(2, "0")}:${(m[5] || m[6] || "00").padStart(2, "0")}`;
-                }
-              }
-              if (!stStart || !stEnd || isTimeOverlap(sStart, sEnd, stStart, stEnd)) {
-                classRegularCount++;
-              }
-            }
-          }
-
-          // Đếm các buổi bù đã xếp vào lớp này trong ngày có giao thoa giờ bù
-          const makeupsInClassRes = await db.execute({
-            sql: "SELECT id, makeup_time, makeup_start_time, makeup_end_time FROM makeup_classes WHERE makeup_date = ? AND class_id = ? AND id != ? AND status IN ('scheduled', 'completed')",
-            args: [makeup_date, targetClassId, makeup_id],
-          });
-          let classMakeupCount = 0;
-          for (const mk of makeupsInClassRes.rows) {
-            const mkStart = String(
-              mk.makeup_start_time ||
-                (mk.makeup_time ? String(mk.makeup_time).split("-")[0]?.trim() : "") ||
-                ""
-            );
-            const mkEnd = String(
-              mk.makeup_end_time ||
-                (mk.makeup_time ? String(mk.makeup_time).split("-")[1]?.trim() : "") ||
-                ""
-            );
-            if (!mkStart || !mkEnd || isTimeOverlap(sStart, sEnd, mkStart, mkEnd)) {
-              classMakeupCount++;
-            }
-          }
-
-          if (classRegularCount + classMakeupCount >= classMax) {
-            return NextResponse.json(
-              {
-                success: false,
-                message: `Lớp ${cRow.name} trong khung giờ ${makeupTimeLabel} (${dayName}) đã đủ sĩ số (${classRegularCount + classMakeupCount}/${classMax} học sinh - HẾT CHỖ). Vui lòng chọn ca hoặc ngày khác!`,
-              },
-              { status: 400 }
-            );
-          }
-        }
-      } else if (targetSlotId) {
-        const settingsRes = await db.execute("SELECT key, value FROM settings");
-        const settingsMap: Record<string, string> = {};
-        for (const row of settingsRes.rows) {
-          settingsMap[String(row.key)] = String(row.value);
-        }
-        const defaultMaxCapacity = Number(settingsMap["max_students_per_slot"] || 10);
-        const capacityMode = settingsMap["capacity_mode"] || "by_slot";
-        const dayName = getDayNameVi(makeup_date);
-
-        let maxCapacity = defaultMaxCapacity;
-
-        // Đọc thông tin slot để biết start_time và end_time
-        const slotCheck = await db.execute({
-          sql: "SELECT * FROM time_slots WHERE id = ?",
-          args: [targetSlotId],
-        });
-        const slotStartTime =
-          slotCheck.rows.length > 0 ? String(slotCheck.rows[0].start_time || "17:00") : "17:00";
-        const slotEndTime =
-          slotCheck.rows.length > 0 ? String(slotCheck.rows[0].end_time || "20:00") : "20:00";
-
-        // Tính tổng sức chứa các Lớp học mở cửa trong ca này (cô lập theo targetSchoolId)
-        const classesAllRes = await db.execute({
-          sql: "SELECT * FROM classes WHERE school_id = ? AND (status = 'active' OR status IS NULL OR status = '')",
-          args: [targetSchoolId],
-        });
-        const classesInSlot = classesAllRes.rows.filter((cRow) => {
-          let schedList: DbRow[] = [];
-          try {
-            if (cRow.schedule_json) schedList = JSON.parse(String(cRow.schedule_json));
-          } catch (err) {
-            log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (route)", { error: err });
-          }
-          const dayMatch = schedList.some(
-            (sc) => !sc.day || sc.day === "Tất cả các ngày" || sc.day === dayName
-          );
-          if (!dayMatch && schedList.length > 0) return false;
-          if (schedList.length === 0) return true;
-          return schedList.some((sc) => {
-            if (sc.day && sc.day !== "Tất cả các ngày" && sc.day !== dayName) return false;
-            const cStart = sc.start_time || "17:00";
-            const cEnd = sc.end_time || "20:00";
-            return cStart < slotEndTime && cEnd > slotStartTime;
-          });
-        });
-        const totalClassCap = classesInSlot.reduce(
-          (sum, cRow) => sum + Number(cRow.max_students || defaultMaxCapacity),
-          0
-        );
-
-        if (capacityMode === "by_teacher") {
-          const teachersRes = await db.execute({
-            sql: "SELECT * FROM teachers WHERE is_active = 1 AND school_id = ?",
-            args: [targetSchoolId],
-          });
-          let teacherCapTotal = 0;
-          const countedTids = new Set<string>();
-
-          for (const cRow of classesInSlot) {
-            let assignList: DbRow[] = [];
-            try {
-              if (cRow.teacher_assignments_json)
-                assignList = JSON.parse(String(cRow.teacher_assignments_json));
-            } catch (err) {
-              log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (route)", { error: err });
-            }
-            for (const a of assignList) {
-              if (!a.day || a.day === "Tất cả các ngày" || a.day.includes(dayName)) {
-                if (a.teacher_id && !countedTids.has(String(a.teacher_id))) {
-                  countedTids.add(String(a.teacher_id));
-                  const tc = teachersRes.rows.find((t) => String(t.id) === String(a.teacher_id));
-                  teacherCapTotal += Number(tc?.max_students || defaultMaxCapacity);
-                }
-              }
-            }
-          }
-
-          for (const tc of teachersRes.rows) {
-            const tid = String(tc.id);
-            if (countedTids.has(tid)) continue;
-            let assignedSlots: string[] = [];
-            try {
-              if (tc.assigned_slot_ids) {
-                const parsed = JSON.parse(String(tc.assigned_slot_ids));
-                if (Array.isArray(parsed)) assignedSlots = parsed;
-              }
-            } catch (err) {
-              log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (route)", { error: err });
-            }
-            let shifts: DbRow[] = [];
-            try {
-              if (tc.working_shifts_json) {
-                const parsed = JSON.parse(String(tc.working_shifts_json));
-                if (Array.isArray(parsed)) shifts = parsed;
-              }
-            } catch (err) {
-              log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (route)", { error: err });
-            }
-            const worksOnSlot =
-              assignedSlots.includes(targetSlotId) || shifts.some((s: DbRow) => s.day === dayName);
-            if (worksOnSlot) {
-              countedTids.add(tid);
-              teacherCapTotal += Number(tc.max_students || defaultMaxCapacity);
-            }
-          }
-
-          if (teacherCapTotal > 0) {
-            maxCapacity = teacherCapTotal;
-          }
-        } else {
-          if (slotCheck.rows.length > 0) {
-            maxCapacity = Number(slotCheck.rows[0].max_students || defaultMaxCapacity);
-          }
-        }
-
-        if (totalClassCap > 0) {
-          maxCapacity = Math.max(maxCapacity, totalClassCap);
-        }
-
-        const regularStudentsRes = await db.execute({
-          sql: "SELECT id, registered_days FROM students WHERE time_slot_id = ? AND school_id = ? AND status != 'dropped'",
-          args: [targetSlotId, targetSchoolId],
-        });
-        let regularCount = 0;
-        for (const st of regularStudentsRes.rows) {
-          if (String(st.registered_days || "").includes(dayName)) {
-            regularCount++;
-          }
-        }
-
-        const currentMakeups = await db.execute({
-          sql: `SELECT COUNT(*) as count FROM makeup_classes m
-                JOIN students s ON m.student_id = s.id
-                WHERE m.makeup_date = ? AND s.school_id = ? AND (m.makeup_slot_id = ? OR m.makeup_slot_id IS NULL) AND m.id != ? AND m.status IN ('scheduled', 'completed')`,
-          args: [makeup_date, targetSchoolId, targetSlotId, makeup_id],
-        });
-        const makeupBooked = Number(currentMakeups.rows[0].count || 0);
-
-        const totalOccupied = regularCount + makeupBooked;
-        if (totalOccupied >= maxCapacity) {
+        if (clsRes.rows.length === 0) {
           return NextResponse.json(
             {
               success: false,
-              message: `Khung giờ này trong ngày đã đủ sĩ số (${totalOccupied}/${maxCapacity} học sinh - HẾT SUẤT). Vui lòng chọn ca hoặc ngày khác!`,
+              message: "Lớp học bù không tồn tại hoặc không thuộc cơ sở của học sinh!",
             },
+            { status: 400 }
+          );
+        }
+        const cRow = clsRes.rows[0];
+        const classMax = Number(cRow.max_students || 15);
+        const dayName = getDayNameVi(makeup_date);
+        const candStartMin = timeToMinutes(sStart);
+        const candEndMin = timeToMinutes(sEnd);
+
+        const studentsInClassRes = await db.execute({
+          sql: "SELECT id, registered_days, study_time_detail, schedule_details_json FROM students WHERE class_id = ? AND status != 'dropped'",
+          args: [targetClassId],
+        });
+        const makeupsInClassRes = await db.execute({
+          sql: "SELECT id, makeup_time, makeup_start_time, makeup_end_time FROM makeup_classes WHERE makeup_date = ? AND class_id = ? AND id != ? AND status IN ('scheduled', 'completed')",
+          args: [makeup_date, targetClassId, makeup_id],
+        });
+
+        const occupancyItems: Array<{
+          item: { id: string };
+          intervals: Array<{ startMin: number; endMin: number }>;
+        }> = [];
+        for (const st of studentsInClassRes.rows) {
+          const { intervals } = getStudentShiftIntervalsOnDay(
+            {
+              registered_days: String(st.registered_days || ""),
+              study_time_detail: String(st.study_time_detail || ""),
+              schedule_details_json: String(st.schedule_details_json || "[]"),
+            },
+            dayName,
+            candStartMin,
+            candEndMin,
+            { fallbackToDefaultShift: true }
+          );
+          if (intervals.length > 0) {
+            occupancyItems.push({ item: { id: `reg-${st.id}` }, intervals });
+          }
+        }
+        for (const mk of makeupsInClassRes.rows) {
+          const mkStartStr = String(
+            mk.makeup_start_time ||
+              (mk.makeup_time ? String(mk.makeup_time).split("-")[0]?.trim() : "") ||
+              ""
+          );
+          const mkEndStr = String(
+            mk.makeup_end_time ||
+              (mk.makeup_time ? String(mk.makeup_time).split("-")[1]?.trim() : "") ||
+              ""
+          );
+          const parsedMk = parseExplicitTimeRangeMinutes(
+            mkStartStr && mkEndStr ? `${mkStartStr} - ${mkEndStr}` : String(mk.makeup_time || "")
+          );
+          const ivStart = parsedMk ? parsedMk.startMin : candStartMin;
+          const ivEnd = parsedMk ? parsedMk.endMin : candEndMin;
+          if (Math.max(candStartMin, ivStart) < Math.min(candEndMin, ivEnd)) {
+            occupancyItems.push({
+              item: { id: `mk-${mk.id}` },
+              intervals: [{ startMin: ivStart, endMin: ivEnd }],
+            });
+          }
+        }
+
+        const { peakCount } = computePeakConcurrentOccupancy(
+          candStartMin,
+          candEndMin,
+          occupancyItems
+        );
+        if (peakCount >= classMax) {
+          return NextResponse.json(
+            {
+              success: false,
+              message: `Lớp ${cRow.name} trong khung giờ ${makeupTimeLabel} (${dayName}) đã đủ sĩ số (${peakCount}/${classMax} học sinh - HẾT CHỖ). Vui lòng chọn ca hoặc ngày khác!`,
+            },
+            { status: 400 }
+          );
+        }
+      } else if (targetSlotId) {
+        const slotCapCheck = await checkFallbackSlotCapacity({
+          db,
+          targetSlotId: String(targetSlotId),
+          targetSchoolId,
+          makeupDate: String(makeup_date),
+          excludeMakeupId: String(makeup_id),
+        });
+        if (!slotCapCheck.ok) {
+          return NextResponse.json(
+            { success: false, message: slotCapCheck.message },
             { status: 400 }
           );
         }
       }
 
-      // Tạo/Cập nhật bản ghi trong bảng lessons (để đồng bộ hệ thống lịch học & sĩ số)
+      // Nếu đang đổi lịch bù trên phiếu đã có buổi bù cũ -> xóa lesson scheduled cũ tránh giữ chỗ kẹt giờ
       const lessonId = `ls-mk-${targetStudentId.slice(0, 8)}-${makeup_date}-${sStart.replace(":", "")}`;
+      if (mkRecord.lesson_id && String(mkRecord.lesson_id) !== lessonId) {
+        await db.execute({
+          sql: "DELETE FROM lessons WHERE id = ? AND kind = 'makeup' AND status = 'scheduled'",
+          args: [String(mkRecord.lesson_id)],
+        });
+      }
       await db.execute({
         sql: `INSERT INTO lessons (id, student_id, date, start_time, planned_minutes, slot_id, kind, status, reason, created_by)
               VALUES (?, ?, ?, ?, ?, ?, 'makeup', 'scheduled', ?, 'admin_schedule_makeup')
@@ -788,11 +690,16 @@ export async function handleMakeupsPost(req: Request) {
       const persistedLessonId =
         persistedLessonRes.rows.length > 0 ? String(persistedLessonRes.rows[0].id) : lessonId;
 
-      // Cập nhật bản ghi makeup_classes
+      // Cập nhật bản ghi makeup_classes (nếu chia ca bù nhỏ hơn absence_minutes, tách phần giờ dư thành phiếu pending mới)
+      const origAbsMin = Number(mkRecord.absence_minutes || 0);
+      const splitRemainderMin =
+        String(mkRecord.status) === "pending" && origAbsMin > plannedMin
+          ? origAbsMin - plannedMin
+          : 0;
       await db.execute({
         sql: `UPDATE makeup_classes 
               SET makeup_date = ?, makeup_time = ?, makeup_start_time = ?, makeup_end_time = ?,
-                  makeup_minutes = ?, makeup_slot_id = ?, makeup_teacher_id = ?, class_id = COALESCE(?, class_id), lesson_id = ?,
+                  makeup_minutes = ?, absence_minutes = ?, makeup_slot_id = ?, makeup_teacher_id = ?, class_id = COALESCE(?, class_id), lesson_id = ?,
                   note = ?, status = 'scheduled'
               WHERE id = ?`,
         args: [
@@ -801,6 +708,7 @@ export async function handleMakeupsPost(req: Request) {
           sStart,
           sEnd,
           plannedMin,
+          splitRemainderMin > 0 ? plannedMin : origAbsMin || plannedMin,
           targetSlotId || null,
           makeup_teacher_id || null,
           targetClassId || null,
@@ -809,9 +717,65 @@ export async function handleMakeupsPost(req: Request) {
           makeup_id,
         ],
       });
+      if (splitRemainderMin > 0) {
+        const remId = `mk-rem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        await db.execute({
+          sql: `INSERT INTO makeup_classes (
+                  id, student_id, student_name, student_phone, absence_date, absence_reason,
+                  absence_start_time, absence_end_time, absence_minutes, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+          args: [
+            remId,
+            targetStudentId,
+            String(mkRecord.student_name || ""),
+            String(mkRecord.student_phone || ""),
+            String(mkRecord.absence_date || ""),
+            `Giờ dư chia ca (${formatMinutes(splitRemainderMin)}) từ buổi nghỉ ${mkRecord.absence_date}`,
+            String(mkRecord.absence_start_time || "18:00"),
+            String(mkRecord.absence_end_time || "19:30"),
+            splitRemainderMin,
+          ],
+        });
+        // Tách cân đối bút toán REFUND gốc thành plannedMin (phiếu gốc) + splitRemainderMin (phiếu dư) để tổng sổ cái luôn chuẩn khi xóa từng phiếu
+        const origLedgerRes = await db.execute({
+          sql: `SELECT id, minutes FROM hour_ledger
+                WHERE student_id = ? AND ref_type IN ('absence', 'makeup_absence') AND ref_id = ?
+                LIMIT 1`,
+          args: [targetStudentId, String(makeup_id)],
+        });
+        if (
+          origLedgerRes.rows.length > 0 &&
+          Number(origLedgerRes.rows[0].minutes || 0) >= origAbsMin
+        ) {
+          const updatedOrigMin = Number(origLedgerRes.rows[0].minutes) - splitRemainderMin;
+          await db.execute({
+            sql: "UPDATE hour_ledger SET minutes = ? WHERE id = ?",
+            args: [updatedOrigMin, String(origLedgerRes.rows[0].id)],
+          });
+          await appendLedger({
+            studentId: targetStudentId,
+            type: "REFUND",
+            minutes: splitRemainderMin,
+            refType: "absence",
+            refId: remId,
+            note: `Giờ dư chia ca (${formatMinutes(splitRemainderMin)}) từ buổi nghỉ ${mkRecord.absence_date}`,
+            createdBy: "makeup_split",
+          });
+        } else {
+          await appendLedger({
+            studentId: targetStudentId,
+            type: "ADJUST",
+            minutes: 0,
+            refType: "absence",
+            refId: remId,
+            note: `Tách phần giờ dư (${formatMinutes(splitRemainderMin)}) từ buổi nghỉ ${mkRecord.absence_date}`,
+            createdBy: "makeup_split",
+          });
+        }
+      }
 
       const hoursDisplay = (plannedMin / 60).toFixed(1).replace(".0", "");
-      const remainingAvail = wallet.available_minutes - plannedMin;
+      const remainingAvail = effectiveAvailable - plannedMin;
       const remHours = (remainingAvail / 60).toFixed(1).replace(".0", "");
 
       return NextResponse.json({
@@ -840,6 +804,18 @@ export async function handleMakeupsPost(req: Request) {
         );
       }
       const mk = mkRes.rows[0];
+      if (String(mk.status) !== "scheduled") {
+        return NextResponse.json(
+          {
+            success: false,
+            message:
+              String(mk.status) === "completed"
+                ? "Buổi bù này đã được xác nhận hoàn thành trước đó!"
+                : "Chỉ có thể xác nhận hoàn thành buổi bù đã được xếp lịch!",
+          },
+          { status: 400 }
+        );
+      }
       const sid = String(mk.student_id);
       const usedMin =
         Number(mk.makeup_minutes) ||
@@ -890,19 +866,32 @@ export async function handleMakeupsPost(req: Request) {
         sql: "SELECT * FROM makeup_classes WHERE id = ?",
         args: [makeup_id],
       });
-      if (mkRes.rows.length > 0) {
-        const mk = mkRes.rows[0];
-        if (mk.lesson_id) {
-          await db.execute({
-            sql: "DELETE FROM lessons WHERE id = ?",
-            args: [String(mk.lesson_id)],
-          });
-        } else if (mk.student_id && mk.makeup_date) {
-          await db.execute({
-            sql: "DELETE FROM lessons WHERE student_id = ? AND date = ? AND kind = 'makeup' AND status = 'scheduled'",
-            args: [String(mk.student_id), String(mk.makeup_date)],
-          });
-        }
+      if (mkRes.rows.length === 0) {
+        return NextResponse.json(
+          { success: false, message: "Không tìm thấy phiếu học bù!" },
+          { status: 404 }
+        );
+      }
+      const mk = mkRes.rows[0];
+      if (String(mk.status) !== "scheduled") {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Chỉ có thể hủy lịch xếp bù đối với phiếu đang ở trạng thái Đã xếp lịch!",
+          },
+          { status: 400 }
+        );
+      }
+      if (mk.lesson_id) {
+        await db.execute({
+          sql: "DELETE FROM lessons WHERE id = ? AND kind = 'makeup' AND status = 'scheduled'",
+          args: [String(mk.lesson_id)],
+        });
+      } else if (mk.student_id && mk.makeup_date) {
+        await db.execute({
+          sql: "DELETE FROM lessons WHERE student_id = ? AND date = ? AND kind = 'makeup' AND status = 'scheduled'",
+          args: [String(mk.student_id), String(mk.makeup_date)],
+        });
       }
 
       await db.execute({
@@ -940,6 +929,19 @@ export async function handleMakeupsPost(req: Request) {
             sql: "DELETE FROM lessons WHERE id = ?",
             args: [String(mk.lesson_id)],
           });
+        }
+        // Chỉ dọn điểm danh vắng có phép của ngày nghỉ khi không còn phiếu bù nào khác thuộc cùng ngày nghỉ đó
+        if (mk.student_id && mk.absence_date) {
+          const siblingMkRes = await db.execute({
+            sql: "SELECT 1 FROM makeup_classes WHERE student_id = ? AND absence_date = ? AND id != ? LIMIT 1",
+            args: [String(mk.student_id), String(mk.absence_date), String(makeup_id)],
+          });
+          if (siblingMkRes.rows.length === 0) {
+            await db.execute({
+              sql: "DELETE FROM lessons WHERE student_id = ? AND date = ? AND kind = 'regular' AND status = 'absent_excused'",
+              args: [String(mk.student_id), String(mk.absence_date)],
+            });
+          }
         }
         await db.execute({
           sql: "DELETE FROM hour_ledger WHERE (ref_type IN ('makeup_absence', 'absence') AND ref_id = ?) OR (ref_type IN ('makeup_completed', 'makeup') AND ref_id = ?)",

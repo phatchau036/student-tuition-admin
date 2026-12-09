@@ -1,15 +1,16 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import MaintenancePage from "@/app/maintenance/page";
 
 export function MaintenanceGuard({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
   const [isMaintenance, setIsMaintenance] = useState(false);
 
   useEffect(() => {
     const isExemptPath = () => {
-      if (typeof window === "undefined") return false;
-      const path = window.location.pathname;
+      const path = pathname || (typeof window !== "undefined" ? window.location.pathname : "");
       return (
         path.startsWith("/he-thong") ||
         path.startsWith("/api/system") ||
@@ -18,6 +19,8 @@ export function MaintenanceGuard({ children }: { children: React.ReactNode }) {
     };
 
     if (isExemptPath()) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Tắt màn bảo trì ngay khi chuyển sang tuyến quản trị nội bộ.
+      setIsMaintenance(false);
       return;
     }
 
@@ -55,7 +58,7 @@ export function MaintenanceGuard({ children }: { children: React.ReactNode }) {
       clearInterval(interval);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, []);
+  }, [pathname]);
 
   if (isMaintenance) {
     return <MaintenancePage />;

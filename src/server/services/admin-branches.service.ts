@@ -9,6 +9,7 @@
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import { getAdminFromRequest } from "@/lib/authHelper";
+import { seedNewBranchCatalogs } from "@/server/settings/schoolCatalogSync";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/admin/branches");
@@ -111,14 +112,27 @@ export async function handleAdminBranchesPost(req: Request) {
       );
     }
 
+    // Xác định cơ sở gốc (parent_school_id) để gắn kết chi nhánh mới vào đúng cơ sở cha
+    const currentSchoolRes = await db.execute({
+      sql: "SELECT id, parent_school_id FROM schools WHERE id = ?",
+      args: [admin.school_id],
+    });
+    const rootSchoolId = currentSchoolRes.rows[0]?.parent_school_id
+      ? String(currentSchoolRes.rows[0].parent_school_id)
+      : String(admin.school_id);
+
     const cleanName = name.trim();
     let cleanCode = (code ? code.trim() : "").toUpperCase();
 
-    // Tự động sinh mã chi nhánh nếu người dùng để trống
+    // Tự động sinh mã chi nhánh chưa trùng nếu người dùng để trống
     if (!cleanCode) {
-      const existingSchools = await db.execute("SELECT COUNT(*) as count FROM schools");
-      const nextNum = Number(existingSchools.rows[0]?.count || 1) + 1;
-      cleanCode = `CN-${nextNum < 10 ? "0" + nextNum : nextNum}`;
+      const existingCodesRes = await db.execute("SELECT UPPER(code) as code FROM schools");
+      const usedCodes = new Set(existingCodesRes.rows.map((r) => String(r.code || "").trim()));
+      let nextNum = Math.max(1, existingCodesRes.rows.length + 1);
+      do {
+        cleanCode = `CN-${nextNum < 10 ? "0" + nextNum : nextNum}`;
+        nextNum += 1;
+      } while (usedCodes.has(cleanCode));
     }
 
     // Kiểm tra trùng mã code
@@ -136,29 +150,20 @@ export async function handleAdminBranchesPost(req: Request) {
       );
     }
 
-    // Kiểm tra trùng tên
+    // Kiểm tra trùng tên trong cùng tổ chức
     const checkName = await db.execute({
-      sql: "SELECT id FROM schools WHERE LOWER(name) = ?",
-      args: [cleanName.toLowerCase()],
+      sql: "SELECT id FROM schools WHERE LOWER(name) = ? AND (id = ? OR parent_school_id = ?)",
+      args: [cleanName.toLowerCase(), rootSchoolId, rootSchoolId],
     });
     if (checkName.rows.length > 0) {
       return NextResponse.json(
         {
           success: false,
-          message: `Tên chi nhánh "${cleanName}" đã tồn tại! Vui lòng chọn tên khác.`,
+          message: `Tên chi nhánh "${cleanName}" đã tồn tại trong tổ chức! Vui lòng chọn tên khác.`,
         },
         { status: 400 }
       );
     }
-
-    // Xác định cơ sở gốc (parent_school_id) để gắn kết chi nhánh mới vào đúng cơ sở cha
-    const currentSchoolRes = await db.execute({
-      sql: "SELECT id, parent_school_id FROM schools WHERE id = ?",
-      args: [admin.school_id],
-    });
-    const rootSchoolId = currentSchoolRes.rows[0]?.parent_school_id
-      ? String(currentSchoolRes.rows[0].parent_school_id)
-      : String(admin.school_id);
 
     const newSchoolId = `school-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
     await db.execute({
@@ -234,6 +239,13 @@ export async function handleAdminBranchesPost(req: Request) {
       } catch (err) {
         log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (route)", { error: err });
       }
+    }
+
+    // Khởi tạo danh mục mẫu (trình độ, khung giờ, mức chiết khấu) cho chi nhánh mới
+    try {
+      await seedNewBranchCatalogs(db, newSchoolId, rootSchoolId);
+    } catch (seedErr) {
+      log.warn("Không thể khởi tạo danh mục mẫu cho chi nhánh mới:", { error: seedErr });
     }
 
     const newBranch = {

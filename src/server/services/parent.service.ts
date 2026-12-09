@@ -10,6 +10,7 @@ import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import {
   calculateStudentTuition,
+  getPackageCycleMonths,
   getPreviousMonthStr,
   resolveStudentTeachers,
 } from "@/lib/tuition";
@@ -55,6 +56,11 @@ export async function handleParentPost(req: Request) {
       }
 
       const cleanPhone = inputIdentifier.replace(/\D/g, "");
+      const normPhone =
+        cleanPhone.startsWith("84") && cleanPhone.length >= 10
+          ? "0" + cleanPhone.slice(2)
+          : cleanPhone;
+      const altPhone = normPhone.startsWith("0") ? "84" + normPhone.slice(1) : normPhone;
       const isStudentCodeCandidate = /^HS[-_]?\d+/i.test(inputIdentifier) || cleanPhone.length < 8;
 
       // Cô lập tên miền (Domain Isolation): không fallback chéo sang school-default
@@ -75,7 +81,8 @@ export async function handleParentPost(req: Request) {
                  tc.name as teacher_name, tc.phone as teacher_phone, tc.color as teacher_color,
                  c.name as class_name, c.room as class_room, c.teacher_assignments_json as class_teacher_assignments_json,
                  sub.name as subject_name,
-                 pkg.name as tuition_package_name, pkg.amount as tuition_package_amount
+                 pkg.name as tuition_package_name, pkg.amount as tuition_package_amount,
+                 pkg.cycle_unit as tuition_package_cycle_unit, pkg.cycle_value as tuition_package_cycle_value
           FROM students s
           LEFT JOIN schools sc ON s.school_id = sc.id
           LEFT JOIN level_surcharges l ON s.level_id = l.id
@@ -91,7 +98,7 @@ export async function handleParentPost(req: Request) {
           ? [inputIdentifier, inputIdentifier, domainSchoolId]
           : [inputIdentifier, inputIdentifier];
       } else {
-        // Tìm theo Số Điện Thoại HOẶC Mã Học Viên
+        // Tìm chính xác theo Số Điện Thoại chuẩn hóa HOẶC Mã Học Viên (tránh khớp chuỗi con LIKE)
         sql = `
           SELECT s.*, 
                  COALESCE(sc.name, (SELECT name FROM schools LIMIT 1), 'Trung Tâm Đào Tạo') as school_name,
@@ -101,7 +108,8 @@ export async function handleParentPost(req: Request) {
                  tc.name as teacher_name, tc.phone as teacher_phone, tc.color as teacher_color,
                  c.name as class_name, c.room as class_room, c.teacher_assignments_json as class_teacher_assignments_json,
                  sub.name as subject_name,
-                 pkg.name as tuition_package_name, pkg.amount as tuition_package_amount
+                 pkg.name as tuition_package_name, pkg.amount as tuition_package_amount,
+                 pkg.cycle_unit as tuition_package_cycle_unit, pkg.cycle_value as tuition_package_cycle_value
           FROM students s
           LEFT JOIN schools sc ON s.school_id = sc.id
           LEFT JOIN level_surcharges l ON s.level_id = l.id
@@ -109,14 +117,14 @@ export async function handleParentPost(req: Request) {
           LEFT JOIN classes c ON s.class_id = c.id
           LEFT JOIN subjects sub ON s.subject_id = sub.id
           LEFT JOIN tuition_packages pkg ON s.tuition_package_id = pkg.id
-          WHERE ((replace(replace(replace(s.phone, ' ', ''), '.', ''), '-', '') LIKE ? AND ? != '')
+          WHERE ((replace(replace(replace(replace(s.phone, ' ', ''), '.', ''), '-', ''), '+', '') IN (?, ?) AND ? != '')
              OR UPPER(s.student_code) = UPPER(?))
              ${domainSchoolId ? "AND s.school_id = ?" : ""}
           ORDER BY s.created_at DESC
         `;
         args = domainSchoolId
-          ? [`%${cleanPhone}%`, cleanPhone, inputIdentifier, domainSchoolId]
-          : [`%${cleanPhone}%`, cleanPhone, inputIdentifier];
+          ? [normPhone, altPhone, normPhone, inputIdentifier, domainSchoolId]
+          : [normPhone, altPhone, normPhone, inputIdentifier];
       }
 
       // Find students matching this phone or student_code
@@ -151,7 +159,6 @@ export async function handleParentPost(req: Request) {
         studentsRes.rows[0]?.school_id || domainSchoolId || "school-default"
       );
       const schoolCfg = await getSchoolSettings(resolvedSchoolId);
-      const baseTuition = schoolCfg.base_tuition;
       const sepayBankName = schoolCfg.sepay_bank_name;
       const sepayAccountNumber = schoolCfg.sepay_account_number;
       const sepayPrefix = schoolCfg.sepay_prefix;
@@ -179,7 +186,9 @@ export async function handleParentPost(req: Request) {
 
         const placeholders = allStudentIds.map(() => "?").join(",");
         const walletRes = await db.execute({
-          sql: `SELECT student_id, COALESCE(SUM(minutes), 0) as balance FROM hour_ledger WHERE student_id IN (${placeholders}) GROUP BY student_id`,
+          sql: `SELECT student_id, COALESCE(SUM(minutes), 0) as balance FROM hour_ledger
+                WHERE student_id IN (${placeholders}) AND type != 'GRANT' AND COALESCE(ref_type, '') != 'payment_revoke'
+                GROUP BY student_id`,
           args: allStudentIds,
         });
         for (const row of walletRes.rows) {
@@ -197,12 +206,16 @@ export async function handleParentPost(req: Request) {
         const ledgerRes = await db.execute({
           sql: `SELECT student_id, type, minutes, note, created_at FROM hour_ledger
                 WHERE student_id IN (${placeholders})
-                ORDER BY created_at DESC LIMIT 30`,
-          args: allStudentIds,
+                  AND type != 'GRANT'
+                  AND COALESCE(ref_type, '') != 'payment_revoke'
+                  AND minutes != 0
+                ORDER BY created_at DESC LIMIT ?`,
+          args: [...allStudentIds, Math.min(300, allStudentIds.length * 30)],
         });
         for (const row of ledgerRes.rows) {
           const sid = String(row.student_id);
           if (!walletLedgerMap[sid]) walletLedgerMap[sid] = [];
+          if (walletLedgerMap[sid].length >= 30) continue;
           walletLedgerMap[sid].push({
             type: String(row.type),
             minutes: Number(row.minutes),
@@ -215,17 +228,29 @@ export async function handleParentPost(req: Request) {
       const distinctSchoolIds = Array.from(
         new Set(studentsRes.rows.map((r) => String(r.school_id || resolvedSchoolId)))
       );
-      const teachersBySchoolMap = new Map<string, Array<{ id: string; name: string }>>();
+      const schoolCfgMap = new Map<string, Awaited<ReturnType<typeof getSchoolSettings>>>();
+      await Promise.all(
+        distinctSchoolIds.map(async (scId) => {
+          schoolCfgMap.set(
+            scId,
+            scId === resolvedSchoolId ? schoolCfg : await getSchoolSettings(scId)
+          );
+        })
+      );
+      const teachersBySchoolMap = new Map<
+        string,
+        Array<{ id: string; name: string; phone: string }>
+      >();
       if (distinctSchoolIds.length > 0) {
         const scPlaceholders = distinctSchoolIds.map(() => "?").join(",");
         const tcRes = await db.execute({
-          sql: `SELECT id, name, school_id FROM teachers WHERE is_active = 1 AND school_id IN (${scPlaceholders})`,
+          sql: `SELECT id, name, phone, school_id FROM teachers WHERE is_active = 1 AND school_id IN (${scPlaceholders})`,
           args: distinctSchoolIds,
         });
         for (const t of tcRes.rows) {
           const sid = String(t.school_id || resolvedSchoolId);
           const list = teachersBySchoolMap.get(sid) || [];
-          list.push({ id: String(t.id), name: String(t.name) });
+          list.push({ id: String(t.id), name: String(t.name), phone: String(t.phone || "") });
           teachersBySchoolMap.set(sid, list);
         }
       }
@@ -235,6 +260,8 @@ export async function handleParentPost(req: Request) {
       for (const st of studentsRes.rows) {
         const studentId = String(st.id);
         const stSchoolId = String(st.school_id || resolvedSchoolId);
+        const stSchoolCfg = schoolCfgMap.get(stSchoolId) || schoolCfg;
+        const schoolTeachers = teachersBySchoolMap.get(stSchoolId) || [];
         const teacherResolved = resolveStudentTeachers(
           {
             teacher_id: st.teacher_id ? String(st.teacher_id) : undefined,
@@ -247,7 +274,7 @@ export async function handleParentPost(req: Request) {
             schedule_details_json: String(st.schedule_details_json || "[]"),
             registered_days: String(st.registered_days || ""),
           },
-          teachersBySchoolMap.get(stSchoolId) || []
+          schoolTeachers
         );
         const resolvedTeacherName =
           teacherResolved.teacherDisplay && teacherResolved.teacherDisplay !== "Chưa gán GV"
@@ -255,6 +282,11 @@ export async function handleParentPost(req: Request) {
             : st.teacher_name
               ? String(st.teacher_name)
               : "Chưa phân công";
+        const primaryTeacherObj = teacherResolved.primaryTeacherId
+          ? schoolTeachers.find((t) => t.id === teacherResolved.primaryTeacherId)
+          : undefined;
+        const resolvedTeacherPhone =
+          primaryTeacherObj?.phone || (st.teacher_phone ? String(st.teacher_phone) : "");
 
         // Fetch makeups for this student
         const makeupsRes = await db.execute({
@@ -284,10 +316,17 @@ export async function handleParentPost(req: Request) {
         });
 
         const pkgAmount = Number(st.tuition_package_amount || 0);
+        const pkgCycleMonths =
+          st.tuition_package_id && pkgAmount > 0
+            ? getPackageCycleMonths(
+                st.tuition_package_cycle_unit ? String(st.tuition_package_cycle_unit) : "month",
+                Number(st.tuition_package_cycle_value || 1)
+              )
+            : 1;
         const breakdown = calculateStudentTuition({
           packageAmount: st.tuition_package_id && pkgAmount > 0 ? pkgAmount : null,
           packageName: st.tuition_package_name ? String(st.tuition_package_name) : null,
-          baseTuition,
+          baseTuition: stSchoolCfg.base_tuition,
           levelSurcharge: Number(st.level_surcharge || 0),
           levelSurchargeType: (st.level_surcharge_type as "fixed" | "percent") || "fixed",
           levelName: st.level_name ? String(st.level_name) : null,
@@ -295,6 +334,8 @@ export async function handleParentPost(req: Request) {
           discountPercent: Number(st.discount_percent || 0),
         });
         const stdTuition = breakdown.finalTuition;
+        const monthlyStdTuition =
+          pkgCycleMonths > 1 ? Math.round(stdTuition / pkgCycleMonths) : stdTuition;
 
         const override = overrideRes.rows.length > 0 ? overrideRes.rows[0] : null;
         const currentTuition = override ? Number(override.amount) : stdTuition;
@@ -308,13 +349,17 @@ export async function handleParentPost(req: Request) {
         const currentPaymentRecord = isPaidThisMonth ? curPaymentRes.rows[0] : null;
 
         // Check historical unpaid months & overdue debt
-        let unpaidCount = isPaidThisMonth ? 0 : 1;
+        const stStatus = String(st.status || "studying");
+        let unpaidCount = isPaidThisMonth || stStatus !== "studying" ? 0 : 1;
         let pastDebt = 0;
-        const stStart = st.start_date ? String(st.start_date).slice(0, 7) : "";
+        const stStart =
+          (st.start_date ? String(st.start_date).slice(0, 7) : "") ||
+          (st.created_at ? String(st.created_at).slice(0, 7) : "") ||
+          currentMonth;
         let cursor = getPreviousMonthStr(currentMonth);
         let lookback = 0;
 
-        while (cursor && lookback < 6) {
+        while (stStatus === "studying" && cursor && lookback < 6) {
           if (stStart && cursor < stStart) break;
 
           const pastPayCheck = await db.execute({
@@ -328,7 +373,8 @@ export async function handleParentPost(req: Request) {
               sql: "SELECT amount FROM student_monthly_tuitions WHERE student_id = ? AND month = ?",
               args: [studentId, cursor],
             });
-            pastDebt += pastOvr.rows.length > 0 ? Number(pastOvr.rows[0].amount) : stdTuition;
+            pastDebt +=
+              pastOvr.rows.length > 0 ? Number(pastOvr.rows[0].amount) : monthlyStdTuition;
           } else {
             break;
           }
@@ -337,8 +383,8 @@ export async function handleParentPost(req: Request) {
           lookback++;
         }
 
-        const isOverdue = unpaidCount > 1;
-        const totalDue = isPaidThisMonth ? 0 : currentTuition + pastDebt;
+        const isOverdue = isPaidThisMonth ? pastDebt > 0 : unpaidCount > 1;
+        const totalDue = isPaidThisMonth ? pastDebt : currentTuition + pastDebt;
 
         studentsData.push({
           id: studentId,
@@ -356,8 +402,19 @@ export async function handleParentPost(req: Request) {
           subject_name: st.subject_name ? String(st.subject_name) : "",
           level_name: String(st.level_name || "Chưa phân loại"),
           teacher_name: resolvedTeacherName,
-          teacher_phone: st.teacher_phone ? String(st.teacher_phone) : "",
+          teacher_phone: resolvedTeacherPhone,
           teacher_color: String(st.teacher_color || "indigo"),
+          bank_info: {
+            bank_name: stSchoolCfg.sepay_bank_name,
+            account_number: stSchoolCfg.sepay_account_number,
+            prefix: stSchoolCfg.sepay_prefix,
+            is_configured: Boolean(stSchoolCfg.sepay_bank_name && stSchoolCfg.sepay_account_number),
+            reconciliation_mode: stSchoolCfg.reconciliation_mode,
+          },
+          zalo_bot: {
+            name: stSchoolCfg.zalo_bot_name,
+            is_configured: Boolean(stSchoolCfg.zalo_bot_token),
+          },
           duration_mode: String(st.duration_mode || "by_hours"),
           sessions_per_week:
             st.sessions_per_week === null || st.sessions_per_week === undefined

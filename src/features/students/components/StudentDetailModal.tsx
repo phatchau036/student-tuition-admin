@@ -500,7 +500,10 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                         <div className="flex items-center justify-between py-0.5 text-rose-600 dark:text-rose-400 pt-1 border-t border-dashed border-rose-200 dark:border-rose-900/60">
                           <span className="flex items-center gap-1 font-extrabold">
                             <AlertCircle className="w-3 h-3" /> Nợ cũ tích lũy (
-                            {student.unpaid_months_count} tháng):
+                            {student.payment_status === "paid"
+                              ? student.unpaid_months_count || 1
+                              : Math.max(1, (student.unpaid_months_count || 1) - 1)}{" "}
+                            tháng):
                           </span>
                           <span className="font-mono font-black">
                             +{formatVND(student.previous_debt_amount)}

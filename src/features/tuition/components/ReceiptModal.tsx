@@ -61,6 +61,79 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         scale: 2, // High resolution
         useCORS: true,
         backgroundColor: "#ffffff",
+        onclone: (clonedDoc, clonedEl) => {
+          // Chuyển các màu CSS Color 4 (oklch/oklab/lch/lab/color-mix của Tailwind v4) sang rgb/rgba để html2canvas@1.4.1 render ổn định 100%
+          const UNSUPPORTED_COLOR_RE = /(?:oklch|oklab|lch|lab|color-mix|color)\(/i;
+
+          // html2canvas parse backgroundColor trên <html> và <body> trước cả backgroundColorOverride
+          clonedDoc.documentElement.style.backgroundColor = "#ffffff";
+          clonedDoc.documentElement.style.color = "#0f172a";
+          clonedDoc.body.style.backgroundColor = "#ffffff";
+          clonedDoc.body.style.color = "#0f172a";
+
+          const probeCanvas = clonedDoc.createElement("canvas");
+          probeCanvas.width = 1;
+          probeCanvas.height = 1;
+          const ctx = probeCanvas.getContext("2d", { willReadFrequently: true });
+          if (!ctx) return;
+
+          const toRgba = (cssColor: string): string => {
+            if (!cssColor || !UNSUPPORTED_COLOR_RE.test(cssColor)) return cssColor;
+            try {
+              ctx.clearRect(0, 0, 1, 1);
+              ctx.fillStyle = "rgba(0,0,0,0)";
+              ctx.fillStyle = cssColor;
+              ctx.fillRect(0, 0, 1, 1);
+              const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+              return a === 255
+                ? `rgb(${r}, ${g}, ${b})`
+                : `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`;
+            } catch {
+              return "#0f172a";
+            }
+          };
+
+          const colorProps = [
+            "color",
+            "backgroundColor",
+            "borderTopColor",
+            "borderRightColor",
+            "borderBottomColor",
+            "borderLeftColor",
+            "outlineColor",
+            "textDecorationColor",
+            "fill",
+            "stroke",
+          ] as const;
+
+          const targets = [clonedEl, ...Array.from(clonedEl.querySelectorAll<HTMLElement>("*"))];
+          const view = clonedDoc.defaultView;
+          if (!view) return;
+          for (const node of targets) {
+            const cs = view.getComputedStyle(node);
+            for (const prop of colorProps) {
+              const val = cs[prop];
+              if (val && UNSUPPORTED_COLOR_RE.test(val)) {
+                node.style[prop] = toRgba(val);
+              }
+            }
+            if (cs.backgroundImage && UNSUPPORTED_COLOR_RE.test(cs.backgroundImage)) {
+              node.style.backgroundImage = "none";
+              if (
+                !node.style.backgroundColor ||
+                node.style.backgroundColor === "rgba(0, 0, 0, 0)"
+              ) {
+                node.style.backgroundColor = "#4f46e5";
+              }
+            }
+            if (cs.boxShadow && UNSUPPORTED_COLOR_RE.test(cs.boxShadow)) {
+              node.style.boxShadow = "none";
+            }
+            if (cs.textShadow && UNSUPPORTED_COLOR_RE.test(cs.textShadow)) {
+              node.style.textShadow = "none";
+            }
+          }
+        },
       });
 
       const image = canvas.toDataURL("image/jpeg", 1.0);

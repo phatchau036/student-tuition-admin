@@ -386,8 +386,9 @@ export async function executeAiQueryTool(
         teachers_count: teachersCount,
         classes_count: classesCount,
         revenue: financeAccess.canViewRevenue ? totalRevenue : null,
-        paid_count: paidCount,
-        unpaid_count: unpaidCount,
+        paid_count: financeAccess.canViewTuition || financeAccess.canViewRevenue ? paidCount : null,
+        unpaid_count:
+          financeAccess.canViewTuition || financeAccess.canViewRevenue ? unpaidCount : null,
         pending_leaves: pendingLeaves,
         pending_makeups: pendingMakeups,
         pending_feedbacks: pendingFeedbacks,
@@ -522,13 +523,15 @@ export async function executeAiQueryTool(
             args: [st.teacher_id],
           })
         : Promise.resolve({ rows: [] as DbRow[] }),
-      db.execute({
-        sql: `SELECT amount, start_period, end_period, paid_date
-              FROM student_payments
-              WHERE student_id = ? AND ? >= start_period AND ? <= end_period AND status = 'paid'
-              LIMIT 1`,
-        args: [st.id, month, month],
-      }),
+      financeAccess.canViewTuition
+        ? db.execute({
+            sql: `SELECT amount, start_period, end_period, paid_date
+                  FROM student_payments
+                  WHERE student_id = ? AND ? >= start_period AND ? <= end_period AND status = 'paid'
+                  LIMIT 1`,
+            args: [st.id, month, month],
+          })
+        : Promise.resolve({ rows: [] as DbRow[] }),
       getWalletBalance(st.id),
       db.execute({
         sql: `SELECT date, start_time, status, rating, teacher_notes
@@ -596,7 +599,7 @@ export async function executeAiQueryTool(
         level_name: levelName,
         zalo_chat_id: st.zalo_chat_id || null,
         available_minutes: wallet.available_minutes,
-        is_paid_current_month: payRes.rows.length > 0,
+        ...(financeAccess.canViewTuition ? { is_paid_current_month: payRes.rows.length > 0 } : {}),
       },
     };
   }

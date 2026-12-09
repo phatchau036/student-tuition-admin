@@ -14,6 +14,11 @@ import {
   resolveSchoolScopeForAdmin,
 } from "@/lib/authHelper";
 import { createLogger } from "@/lib/logger";
+import { ADMIN_PERMISSION_GROUPS } from "@/lib/types";
+
+const VALID_ADMIN_PERMISSION_IDS = new Set(
+  ADMIN_PERMISSION_GROUPS.flatMap((g) => g.items.map((i) => i.id))
+);
 
 const log = createLogger("api/admin/roles");
 
@@ -130,10 +135,52 @@ export async function handleAdminRolesPost(req: Request) {
       );
     }
 
-    const permsJson =
-      typeof permissions_json === "string"
-        ? permissions_json
-        : JSON.stringify(Array.isArray(permissions) ? permissions : []);
+    let rawPerms: unknown[] = [];
+    if (typeof permissions_json === "string") {
+      try {
+        const parsed = JSON.parse(permissions_json);
+        if (Array.isArray(parsed)) rawPerms = parsed;
+      } catch {
+        return NextResponse.json(
+          { success: false, message: "Danh sách quyền không hợp lệ!" },
+          { status: 400 }
+        );
+      }
+    } else if (Array.isArray(permissions)) {
+      rawPerms = permissions;
+    }
+
+    // Chống leo thang đặc quyền RBAC: cấm lưu wildcard "*" và chỉ cho phép mã quyền hợp lệ;
+    // nhân viên không phải Chủ cơ sở không thể cấp quyền mà chính họ không sở hữu.
+    const caller = authCheck.admin!;
+    const isCallerOwner = caller.is_owner === 1 || caller.permissions.includes("*");
+    const sanitizedPerms: string[] = [];
+    for (const p of rawPerms) {
+      const key = String(p || "").trim();
+      if (!key || key === "*" || !VALID_ADMIN_PERMISSION_IDS.has(key)) {
+        if (key === "*") {
+          return NextResponse.json(
+            {
+              success: false,
+              message: "Không được gán quyền toàn quyền (*) vào nhóm quyền nhân viên!",
+            },
+            { status: 403 }
+          );
+        }
+        continue;
+      }
+      if (!isCallerOwner && !caller.permissions.includes(key)) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Bạn không thể cấp quyền "${key}" vượt quá phạm vi quyền hiện tại của mình!`,
+          },
+          { status: 403 }
+        );
+      }
+      if (!sanitizedPerms.includes(key)) sanitizedPerms.push(key);
+    }
+    const permsJson = JSON.stringify(sanitizedPerms);
 
     // Cập nhật vai trò cũ
     if (id) {
@@ -151,6 +198,29 @@ export async function handleAdminRolesPost(req: Request) {
       );
       if (!scopeCheck.ok) {
         return scopeCheck.errorResponse;
+      }
+
+      if (!isCallerOwner) {
+        const curRoleRes = await db.execute({
+          sql: "SELECT permissions_json FROM admin_roles WHERE id = ? LIMIT 1",
+          args: [id],
+        });
+        let curPerms: string[] = [];
+        try {
+          const parsed = JSON.parse(String(curRoleRes.rows[0]?.permissions_json || "[]"));
+          if (Array.isArray(parsed)) curPerms = parsed.map((p) => String(p));
+        } catch {
+          curPerms = [];
+        }
+        if (curPerms.some((p) => p === "*" || !caller.permissions.includes(p))) {
+          return NextResponse.json(
+            {
+              success: false,
+              message: "Không thể chỉnh sửa nhóm quyền có quyền hạn vượt quá tài khoản hiện tại!",
+            },
+            { status: 403 }
+          );
+        }
       }
 
       await db.execute({
@@ -219,6 +289,31 @@ export async function handleAdminRolesDelete(req: Request) {
     const scopeCheck = await assertEntityInAdminScope("admin_roles", String(id), authCheck.admin!);
     if (!scopeCheck.ok) {
       return scopeCheck.errorResponse;
+    }
+
+    const delCaller = authCheck.admin!;
+    const isDelCallerOwner = delCaller.is_owner === 1 || delCaller.permissions.includes("*");
+    if (!isDelCallerOwner) {
+      const curRoleRes = await db.execute({
+        sql: "SELECT permissions_json FROM admin_roles WHERE id = ? LIMIT 1",
+        args: [id],
+      });
+      let curPerms: string[] = [];
+      try {
+        const parsed = JSON.parse(String(curRoleRes.rows[0]?.permissions_json || "[]"));
+        if (Array.isArray(parsed)) curPerms = parsed.map((p) => String(p));
+      } catch {
+        curPerms = [];
+      }
+      if (curPerms.some((p) => p === "*" || !delCaller.permissions.includes(p))) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Không thể xóa nhóm quyền có quyền hạn vượt quá tài khoản hiện tại!",
+          },
+          { status: 403 }
+        );
+      }
     }
 
     // Kiểm tra xem có nhân viên nào đang thuộc vai trò này không

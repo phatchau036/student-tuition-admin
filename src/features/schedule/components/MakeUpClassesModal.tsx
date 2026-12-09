@@ -1,10 +1,16 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { Student, MakeUpClass } from "@/lib/types";
+import { MakeUpClass } from "@/lib/types";
 import { useToast } from "@/components/ui/Toast";
-import { detectShiftTeachers } from "@/lib/shiftDetection";
+import { detectShiftTeachers, parseExplicitTimeRangeMinutes } from "@/lib/shiftDetection";
 import { createLogger } from "@/lib/logger";
+import type {
+  ClassOccupancyInfo,
+  LedgerHistoryItem,
+  MakeUpClassesModalProps,
+  SlotOccupancyInfo,
+} from "./makeupModalTypes";
 
 const log = createLogger("ui/MakeUpClassesModal");
 import {
@@ -26,63 +32,6 @@ import {
   TrendingUp,
   GraduationCap,
 } from "lucide-react";
-
-interface SlotOccupancyInfo {
-  slot_id: string;
-  slot_name: string;
-  days: string;
-  start_time: string;
-  end_time: string;
-  time_range: string;
-  regular_count: number;
-  makeup_count: number;
-  total_count: number;
-  max_capacity: number;
-  occupancy_rate: number;
-  is_crowded: boolean;
-  is_full: boolean;
-  is_day_supported: boolean;
-}
-
-interface ClassOccupancyInfo {
-  class_id: string;
-  class_name: string;
-  subject_name: string;
-  room?: string;
-  max_capacity: number;
-  student_count: number;
-  remaining_slots: number;
-  occupancy_rate?: number;
-  is_crowded?: boolean;
-  is_full: boolean;
-  shifts: Array<{
-    teacher_id: string;
-    teacher_name: string;
-    start_time: string;
-    end_time: string;
-    role?: string;
-  }>;
-}
-
-interface LedgerHistoryItem {
-  id: string;
-  type: string;
-  minutes: number;
-  ref_type: string;
-  note: string;
-  created_at: string;
-}
-
-interface MakeUpClassesModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  inlineMode?: boolean;
-  students: Student[];
-  initialStudentId?: string;
-  schoolId?: string;
-  refreshVersion?: number;
-  onRefresh: () => void;
-}
 
 export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
   isOpen,
@@ -227,9 +176,12 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component, chỉ gọi khi mở modal/mount; thêm vào deps sẽ gây gọi lại vô hạn. Sẽ chuyển sang useCallback ở Giai đoạn 2.
   }, [activeTab, selectedStudentFilter]);
 
+  // Tự đồng bộ reportStudentId nếu students mới tải về sau khi mount
+  const effectiveReportStudentId = reportStudentId || initialStudentId || (students[0]?.id ?? "");
+
   // Khi chọn học sinh ở form báo nghỉ: tự động đọc lịch ca học của em để điền sẵn giờ bắt đầu/kết thúc
   useEffect(() => {
-    const student = students.find((s) => s.id === reportStudentId);
+    const student = students.find((s) => s.id === effectiveReportStudentId);
     if (!student) return;
 
     // Tìm trong schedule_details_json trước
@@ -242,42 +194,35 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
           parsed[0].start_time &&
           parsed[0].end_time
         ) {
-          const item = parsed[0];
-          // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo/tải dữ liệu một lần khi mount; modal remount bằng `key` mỗi lần mở nên không đồng bộ theo prop.
-          setAbsenceStartTime(item.start_time);
-          setAbsenceEndTime(item.end_time);
-          const [sh, sm] = item.start_time.split(":").map(Number);
-          const [eh, em] = item.end_time.split(":").map(Number);
-          const diff = Math.max(30, eh * 60 + (em || 0) - (sh * 60 + (sm || 0)));
-          setAbsenceMinutes(diff);
-          return;
+          const parsedItem = parseExplicitTimeRangeMinutes(
+            `${parsed[0].start_time} - ${parsed[0].end_time}`
+          );
+          if (parsedItem) {
+            // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo giờ mặc định khi đổi học sinh báo nghỉ.
+            setAbsenceStartTime(parsedItem.startTime);
+            setAbsenceEndTime(parsedItem.endTime);
+            setAbsenceMinutes(Math.max(30, parsedItem.endMin - parsedItem.startMin));
+            return;
+          }
         }
       }
     } catch (err) {
       log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (MakeUpClassesModal)", { error: err });
     }
 
-    // Fallback qua study_time_detail hoặc 18:00 - 19:30
-    if (student.study_time_detail && student.study_time_detail.includes("-")) {
-      const parts = student.study_time_detail.split("-");
-      const s = parts[0]?.trim();
-      const e = parts[1]?.trim();
-      if (s && e) {
-        setAbsenceStartTime(s);
-        setAbsenceEndTime(e);
-        const [sh, sm] = s.split(":").map(Number);
-        const [eh, em] = e.split(":").map(Number);
-        if (!isNaN(sh) && !isNaN(eh)) {
-          setAbsenceMinutes(Math.max(30, eh * 60 + (em || 0) - (sh * 60 + (sm || 0))));
-          return;
-        }
-      }
+    // Fallback qua study_time_detail dùng parser chuẩn HH:MM hợp lệ cho <input type="time">
+    const parsedDetail = parseExplicitTimeRangeMinutes(student.study_time_detail);
+    if (parsedDetail) {
+      setAbsenceStartTime(parsedDetail.startTime);
+      setAbsenceEndTime(parsedDetail.endTime);
+      setAbsenceMinutes(Math.max(30, parsedDetail.endMin - parsedDetail.startMin));
+      return;
     }
 
     setAbsenceStartTime("17:00");
     setAbsenceEndTime("18:30");
     setAbsenceMinutes(90);
-  }, [reportStudentId, students]);
+  }, [effectiveReportStudentId, students]);
 
   // Cập nhật số phút vắng khi thay đổi giờ bắt đầu/kết thúc
   const handleUpdateAbsenceTimes = (start: string, end: string) => {
@@ -333,9 +278,10 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
           const firstClassAvail = classesList.find((c) => !c.is_full);
           if (firstClassAvail) {
             setSelectedClassId(firstClassAvail.class_id);
-            if (firstClassAvail.shifts?.[0]?.start_time) {
-              handleUpdateMakeupTimes(firstClassAvail.shifts[0].start_time, makeupMinutes);
-            }
+            const firstShift =
+              firstClassAvail.shifts?.find((s) => !s.is_full) || firstClassAvail.shifts?.[0];
+            if (firstShift?.start_time)
+              handleUpdateMakeupTimes(firstShift.start_time, makeupMinutes);
           } else if (classesList.length > 0) {
             setSelectedClassId(classesList[0].class_id);
           } else {
@@ -373,7 +319,7 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
     setSelectedSlotId("");
     setMakeupNote("");
     // Mặc định thời lượng bù = thời lượng buổi nghỉ (hoặc 60 phút)
-    const initialMin = item.absence_minutes ? Math.min(item.absence_minutes, 90) : 60;
+    const initialMin = item.absence_minutes ? Math.min(item.absence_minutes, 120) : 60;
     setMakeupMinutes(initialMin);
     handleUpdateMakeupTimes("18:00", initialMin);
 
@@ -393,12 +339,18 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
   // Submit Báo Nghỉ (Tích Lũy Giờ Bù)
   const handleReportAbsence = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!reportStudentId) {
+    if (!effectiveReportStudentId) {
       showToast("Vui lòng chọn học sinh!", "error");
       return;
     }
     if (!absenceDate) {
       showToast("Vui lòng chọn ngày báo nghỉ!", "error");
+      return;
+    }
+    const [sh, sm] = absenceStartTime.split(":").map(Number);
+    const [eh, em] = absenceEndTime.split(":").map(Number);
+    if ((eh || 0) * 60 + (em || 0) <= (sh || 0) * 60 + (sm || 0)) {
+      showToast("Giờ kết thúc ca nghỉ phải lớn hơn giờ bắt đầu!", "error");
       return;
     }
 
@@ -409,7 +361,7 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
         headers: getHeaders(),
         body: JSON.stringify({
           action: "report_absence",
-          student_id: reportStudentId,
+          student_id: effectiveReportStudentId,
           absence_date: absenceDate,
           absence_start_time: absenceStartTime,
           absence_end_time: absenceEndTime,
@@ -477,6 +429,10 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
           makeup_date: makeupDate,
           makeup_slot_id: selectedSlotId || null,
           class_id: selectedClassId || null,
+          makeup_teacher_id:
+            makeupTeacherDetection?.overlappingTeachers?.length === 1
+              ? makeupTeacherDetection.overlappingTeachers[0].teacher_id
+              : null,
           makeup_start_time: makeupStartTime,
           makeup_end_time: makeupEndTime,
           makeup_minutes: makeupMinutes,
@@ -704,7 +660,11 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
               <span className="text-xs font-bold text-slate-500 hidden sm:inline">Học sinh:</span>
               <select
                 value={selectedStudentFilter}
-                onChange={(e) => setSelectedStudentFilter(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setSelectedStudentFilter(next);
+                  if (next === "all" && activeTab === "history") setActiveTab("list");
+                }}
                 className="px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 outline-none cursor-pointer max-w-[200px] truncate"
               >
                 <option value="all">Tất cả học sinh ({students.length})</option>
@@ -957,7 +917,7 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
                 </label>
                 <select
                   required
-                  value={reportStudentId}
+                  value={effectiveReportStudentId}
                   onChange={(e) => setReportStudentId(e.target.value)}
                   className="w-full px-3.5 py-2.5 text-xs font-bold rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/50 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
                 >
@@ -1005,7 +965,7 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
                       required
                       value={absenceStartTime}
                       onChange={(e) => handleUpdateAbsenceTimes(e.target.value, absenceEndTime)}
-                      className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 outline-none"
+                      className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none"
                     />
                   </div>
 
@@ -1018,7 +978,7 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
                       required
                       value={absenceEndTime}
                       onChange={(e) => handleUpdateAbsenceTimes(absenceStartTime, e.target.value)}
-                      className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 outline-none"
+                      className="w-full px-3 py-2 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none"
                     />
                   </div>
                 </div>
@@ -1079,7 +1039,7 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveTab("list")}
-                  className="px-4 py-2.5 text-xs font-bold text-slate-600 hover:text-slate-800 rounded-xl cursor-pointer"
+                  className="px-4 py-2.5 text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-white rounded-xl cursor-pointer"
                 >
                   Hủy bỏ
                 </button>
@@ -1182,8 +1142,8 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
 
           {/* ================= POPUP: XẾP LỊCH HỌC BÙ & KHẤU TRỪ QUỸ GIỜ ================= */}
           {schedulingItem && (
-            <div className="fixed inset-0 z-60 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-              <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4.5 animate-in fade-in zoom-in-95">
+            <div className="fixed inset-0 z-60 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+              <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4.5 animate-in fade-in zoom-in-95">
                 {/* Header Popup */}
                 <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
                   <div>
@@ -1229,7 +1189,7 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
                       required
                       value={makeupDate}
                       onChange={(e) => setMakeupDate(e.target.value)}
-                      className="w-full px-3.5 py-2.5 text-xs font-bold rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 outline-none focus:ring-2 focus:ring-indigo-500"
+                      className="w-full px-3.5 py-2.5 text-xs font-bold rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
 
@@ -1262,12 +1222,10 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
                                 onClick={() => {
                                   if (!cls.is_full) {
                                     setSelectedClassId(cls.class_id);
-                                    if (cls.shifts?.[0]?.start_time) {
-                                      handleUpdateMakeupTimes(
-                                        cls.shifts[0].start_time,
-                                        makeupMinutes
-                                      );
-                                    }
+                                    const availSh =
+                                      cls.shifts?.find((s) => !s.is_full) || cls.shifts?.[0];
+                                    if (availSh?.start_time)
+                                      handleUpdateMakeupTimes(availSh.start_time, makeupMinutes);
                                   }
                                 }}
                                 className={`p-2.5 rounded-2xl border transition cursor-pointer flex flex-col gap-1.5 ${
@@ -1372,12 +1330,19 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
                                   <button
                                     key={idx}
                                     type="button"
+                                    disabled={Boolean(sh.is_full)}
                                     onClick={() =>
                                       handleUpdateMakeupTimes(sh.start_time, makeupMinutes)
                                     }
-                                    className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-400 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition cursor-pointer"
+                                    className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition ${
+                                      sh.is_full
+                                        ? "border-rose-200 dark:border-rose-900 bg-rose-50/50 dark:bg-rose-950/30 text-rose-400 cursor-not-allowed opacity-60"
+                                        : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-indigo-400 text-slate-700 dark:text-slate-200 cursor-pointer"
+                                    }`}
                                   >
                                     {sh.teacher_name} ({sh.start_time} - {sh.end_time})
+                                    {sh.student_count !== undefined &&
+                                      ` · ${sh.student_count}/${sh.max_capacity || activeMakeupClass.max_capacity}`}
                                   </button>
                                 ))}
                               </div>
@@ -1437,7 +1402,7 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
                             type="time"
                             value={makeupStartTime}
                             onChange={(e) => handleUpdateMakeupTimes(e.target.value, makeupMinutes)}
-                            className="px-2.5 py-1 text-xs font-bold font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 outline-none focus:ring-2 focus:ring-indigo-500"
+                            className="px-2.5 py-1 text-xs font-bold font-mono rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
                           />
                           <span className="text-slate-400 text-xs">đến</span>
                           <span className="text-xs font-bold font-mono text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/50 px-2.5 py-1 rounded-xl border border-indigo-100 dark:border-indigo-900">
@@ -1459,8 +1424,8 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-4 gap-2">
-                      {[30, 60, 90, 120].map((min) => {
+                    <div className="grid grid-cols-5 gap-2">
+                      {[30, 45, 60, 90, 120].map((min) => {
                         const isPicked = makeupMinutes === min;
                         const overBalance = walletData ? walletData.available_minutes < min : false;
                         return (
@@ -1549,7 +1514,7 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
                       value={makeupNote}
                       onChange={(e) => setMakeupNote(e.target.value)}
                       placeholder="VD: Học cùng Thầy Phát, bù đàn Organ..."
-                      className="w-full px-3.5 py-2 text-xs font-semibold rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 outline-none focus:ring-2 focus:ring-indigo-500"
+                      className="w-full px-3.5 py-2 text-xs font-semibold rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
 
@@ -1557,7 +1522,7 @@ export const MakeUpClassesModal: React.FC<MakeUpClassesModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setSchedulingItem(null)}
-                      className="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-800 rounded-xl cursor-pointer"
+                      className="px-4 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-white rounded-xl cursor-pointer"
                     >
                       Hủy bỏ
                     </button>

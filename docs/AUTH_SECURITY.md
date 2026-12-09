@@ -64,3 +64,4 @@
 | 2026-11-28 | Băm mật khẩu `scrypt`, đồng bộ HMAC Bearer trên Parent/Teacher/System portals, tách `src/lib/localhostGuard.ts` & thêm bộ unit test `tests/unit/security.test.js` (23/23 PASS) | Đạt |
 | 2026-11-30 | Mở rộng parity RBAC lên 25 AI tools (`AI_TOOL_PERMISSION_MAP`), xác nhận 2 bước `aiConfirmGuard.ts`, bảo vệ tách bạch SĐT vs Zalo Chat ID & che API Key SePay | Đạt |
 | 2026-12-01 | Siết SePay Webhook Fail-Closed tuyệt đối (`401` khi thiếu key), đối chiếu STK theo cơ sở, idempotent `sepay_transactions`, cô lập `reconciliation_mode` theo trường & bổ sung `sepay-webhook.test.js` | Đạt |
+| 2026-12-09 | Tổng kiểm toán QA 4 vòng (`PASS_ZERO_BUGS`): siết mặc định HMAC strict trên `sessionToken.ts`, kiểm tra IP Whitelist phía server (`schoolIpGuard.ts`), chặn leo thang đặc quyền nhân sự/nhóm quyền (`admin-staff`, `admin-roles`, `aiStaffTool`), khóa `AppInfoModal` theo `settings.manage` & cô lập cấu hình Zalo/vận hành theo `school_id` | Đạt |

@@ -114,11 +114,38 @@ export async function handleTeachersPost(req: Request) {
       typeof school_id === "string" ? school_id : searchParams.get("school_id")
     );
 
-    if (!name || !phone) {
+    const cleanName = typeof name === "string" ? name.trim() : "";
+    const cleanPhone = typeof phone === "string" ? phone.trim() : "";
+    if (!cleanName || !cleanPhone) {
       return NextResponse.json(
         { success: false, message: "Vui lòng nhập họ tên và số điện thoại giáo viên!" },
         { status: 400 }
       );
+    }
+
+    const normalizeTeacherPhone = (raw: string) => {
+      const digits = raw.replace(/[^0-9]/g, "");
+      return digits.startsWith("84") && digits.length >= 10 ? "0" + digits.slice(2) : digits;
+    };
+    const normPhone = normalizeTeacherPhone(cleanPhone);
+    if (normPhone) {
+      const existingRes = await db.execute({
+        sql: `SELECT id, name, phone FROM teachers
+              WHERE school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default'))`,
+        args: [targetSchoolId, targetSchoolId],
+      });
+      const dup = existingRes.rows.find(
+        (r) => normalizeTeacherPhone(String(r.phone || "")) === normPhone
+      );
+      if (dup) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Số điện thoại "${cleanPhone}" đã thuộc về giáo viên ${dup.name} trong cơ sở này!`,
+          },
+          { status: 400 }
+        );
+      }
     }
 
     const id = `tc-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;

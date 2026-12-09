@@ -10,6 +10,7 @@ import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import { assertEntityInAdminScope, requireAdminPermission } from "@/lib/authHelper";
 import { validateStudentCatalogScope } from "@/server/db/migrate-school-catalog";
+import { normalizeDayOfWeek, resolveFormScheduleEntries } from "@/lib/scheduleDetailParser";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/students/id");
@@ -54,6 +55,13 @@ export async function handleStudentsIdPut(
       discount_reason,
     } = body;
 
+    if (!name || !String(name).trim() || !level_id || !String(level_id).trim()) {
+      return NextResponse.json(
+        { success: false, message: "Vui lòng điền đầy đủ họ tên và trình độ (Level) học sinh!" },
+        { status: 400 }
+      );
+    }
+
     const admin = authCheck.admin!;
     const canManageTuition =
       admin.is_owner === 1 ||
@@ -75,7 +83,7 @@ export async function handleStudentsIdPut(
 
     let finalTuitionPkgId = tuition_package_id || null;
     let finalIsDiscountEnabled = is_discount_enabled ? 1 : 0;
-    let finalDiscountPercent = Number(discount_percent) || 0;
+    let finalDiscountPercent = Math.min(100, Math.max(0, Number(discount_percent) || 0));
     let finalDiscountReason = discount_reason ? String(discount_reason).trim() : "";
 
     const existingRes = await db.execute({
@@ -111,6 +119,21 @@ export async function handleStudentsIdPut(
       }
     }
 
+    const parsedSessions =
+      sessions_per_week === undefined ||
+      sessions_per_week === null ||
+      sessions_per_week === "" ||
+      Number.isNaN(Number(sessions_per_week))
+        ? 3
+        : Math.max(0, Number(sessions_per_week));
+    const parsedHours =
+      hours_per_week === undefined ||
+      hours_per_week === null ||
+      hours_per_week === "" ||
+      Number.isNaN(Number(hours_per_week))
+        ? 3
+        : Math.max(0, Number(hours_per_week));
+
     await db.execute({
       sql: `UPDATE students 
             SET name = ?, phone = ?, zalo_link = ?, zalo_chat_id = ?, level_id = ?, subject_id = ?, class_id = ?, time_slot_id = ?, teacher_id = ?, tuition_package_id = ?,
@@ -118,11 +141,11 @@ export async function handleStudentsIdPut(
                 is_discount_enabled = ?, discount_percent = ?, discount_reason = ?
             WHERE id = ?`,
       args: [
-        name.trim(),
-        phone ? phone.trim() : "",
+        String(name).trim(),
+        phone ? String(phone).trim() : "",
         formattedZalo,
         zalo_chat_id ? String(zalo_chat_id).trim() : null,
-        level_id,
+        String(level_id).trim(),
         subject_id || null,
         class_id || null,
         time_slot_id || "",
@@ -130,8 +153,8 @@ export async function handleStudentsIdPut(
         finalTuitionPkgId,
         start_date ? String(start_date).trim() : null,
         duration_mode || "by_hours",
-        Number(sessions_per_week) || 3,
-        Number(hours_per_week) || 3,
+        parsedSessions,
+        parsedHours,
         registered_days || "",
         study_time_detail || "",
         schedule_details_json || "[]",
@@ -169,15 +192,13 @@ function normalizeTimeValue(value: unknown): string {
   return `${String(hour).padStart(2, "0")}:${String(isNaN(minute) ? 0 : minute).padStart(2, "0")}`;
 }
 
-// Chuẩn hóa tên thứ: "Thứ 4", "T4", "thu 4" -> "t4"; "Chủ Nhật", "CN" -> "cn"
+// Chuẩn hóa tên thứ theo quy ước toàn hệ thống ("C7" / "S7" -> Thứ 7, "CN" / "Chủ Nhật" -> Chủ Nhật)
 function normalizeDayValue(value: unknown): string {
-  const text = String(value || "")
-    .trim()
-    .toLowerCase();
-  if (!text) return "";
-  if (text.includes("chủ nhật") || text === "cn" || text === "c7") return "cn";
-  const match = text.match(/([2-7])\s*$/);
-  return match ? `t${match[1]}` : text;
+  const canonical = normalizeDayOfWeek(String(value || ""));
+  if (!canonical) return "";
+  if (canonical === "Chủ Nhật") return "cn";
+  const match = canonical.match(/([2-7])$/);
+  return match ? `t${match[1]}` : canonical.toLowerCase();
 }
 
 function timeValueToMinutes(value: string): number {
@@ -223,7 +244,7 @@ export async function handleStudentsIdPatch(
     }
 
     const studentRes = await db.execute({
-      sql: "SELECT id, name, class_id, schedule_details_json FROM students WHERE id = ?",
+      sql: "SELECT id, name, class_id, registered_days, study_time_detail, schedule_details_json FROM students WHERE id = ?",
       args: [id],
     });
     if (studentRes.rows.length === 0) {
@@ -255,6 +276,24 @@ export async function handleStudentsIdPatch(
       }
     } catch (err) {
       log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (route)", { error: err });
+    }
+
+    if (items.length === 0) {
+      const fallbackDays = String(studentRow.registered_days || "")
+        .split(/[,|;]+/)
+        .map((d) => d.trim())
+        .filter(Boolean);
+      const resolved = resolveFormScheduleEntries({
+        sessionTimeStr: String(studentRow.study_time_detail || ""),
+        fallbackDays,
+      });
+      items = resolved.entries.map((e, idx) => ({
+        id: String(idx + 1),
+        day: e.day,
+        start_time: e.startTime,
+        end_time: e.endTime,
+        hours: e.hours,
+      }));
     }
 
     if (items.length === 0) {

@@ -341,20 +341,22 @@ export const DashboardSidebar: React.FC<DashboardSidebarProps> = ({
             <Users className="w-4 h-4 text-slate-400 shrink-0" />
             {!isCompact && <span className="truncate">Cổng Phụ huynh</span>}
           </Link>
-          <button
-            type="button"
-            title={isCompact ? "Thông tin & Góp ý" : undefined}
-            onClick={() => {
-              onOpenAppInfoModal();
-              if (isMobileDrawer) onCloseMobile();
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer ${
-              isCompact ? "justify-center" : ""
-            }`}
-          >
-            <HelpCircle className="w-4 h-4 text-slate-400 shrink-0" />
-            {!isCompact && <span className="truncate">Thông tin & Hỗ trợ</span>}
-          </button>
+          {hasPerm("settings.manage") && (
+            <button
+              type="button"
+              title={isCompact ? "Thông tin & Góp ý" : undefined}
+              onClick={() => {
+                onOpenAppInfoModal();
+                if (isMobileDrawer) onCloseMobile();
+              }}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer ${
+                isCompact ? "justify-center" : ""
+              }`}
+            >
+              <HelpCircle className="w-4 h-4 text-slate-400 shrink-0" />
+              {!isCompact && <span className="truncate">Thông tin & Hỗ trợ</span>}
+            </button>
+          )}
         </div>
       </div>
     );

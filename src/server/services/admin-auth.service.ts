@@ -8,7 +8,12 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { resolveSchoolIdByHost, getPwdHash } from "@/lib/authHelper";
+import {
+  checkSchoolIpAccess,
+  getPwdHash,
+  isSchoolInAdminScope,
+  resolveSchoolIdByHost,
+} from "@/lib/authHelper";
 import { createLogger } from "@/lib/logger";
 import { hashPassword, isPasswordHashed, verifyPassword } from "@/lib/passwordHash";
 import { createSchoolAdminToken, decodeSchoolAdminToken } from "@/lib/sessionToken";
@@ -78,15 +83,41 @@ export async function handleAdminAuthPost(req: Request) {
     const admin = adminRes.rows[0];
 
     // Kiểm tra cô lập tên miền (Domain Isolation):
-    // Nếu truy cập từ tên miền riêng / subdomain của cơ sở A, tài khoản admin cơ sở B sẽ bị chặn đăng nhập
+    // Cho phép đăng nhập trên tên miền của chính cơ sở hoặc chi nhánh cùng tổ chức
     const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
     const domainSchoolId = await resolveSchoolIdByHost(rawHost);
 
-    if (domainSchoolId && String(admin.school_id) !== String(domainSchoolId)) {
+    if (domainSchoolId) {
+      const inOrg = await isSchoolInAdminScope(
+        {
+          id: String(admin.id),
+          school_id: String(admin.school_id),
+          username: String(admin.username),
+          full_name: String(admin.full_name),
+          is_owner: Number(admin.is_owner ?? 0),
+          role_id: admin.role_id ? String(admin.role_id) : null,
+          permissions: [],
+        },
+        domainSchoolId
+      );
+      if (!inOrg) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Tài khoản này thuộc cơ sở "${admin.school_name}", không thể đăng nhập trên tên miền của cơ sở này! Vui lòng truy cập đúng địa chỉ web của cơ sở bạn.`,
+          },
+          { status: 403 }
+        );
+      }
+    }
+
+    // Kiểm tra IP Whitelist ở tầng server (không thể bypass bằng gọi trực tiếp API)
+    const ipCheck = await checkSchoolIpAccess(req, domainSchoolId || String(admin.school_id));
+    if (!ipCheck.allowed) {
       return NextResponse.json(
         {
           success: false,
-          message: `Tài khoản này thuộc cơ sở "${admin.school_name}", không thể đăng nhập trên tên miền của cơ sở này! Vui lòng truy cập đúng địa chỉ web của cơ sở bạn.`,
+          message: ipCheck.message || "Địa chỉ IP không được phép truy cập trang Quản trị!",
         },
         { status: 403 }
       );
@@ -231,32 +262,60 @@ export async function handleAdminAuthGet(req: Request) {
 
     const admin = adminRes.rows[0];
 
-    // Kiểm tra tính hợp lệ của token theo mật khẩu hiện tại (đá văng phiên khi đổi pass)
-    if (parts.length >= 5) {
-      const tokenPwdHash = parts[3];
-      const currentPwdHash = getPwdHash(String(admin.password || ""));
-      if (tokenPwdHash !== currentPwdHash) {
-        return NextResponse.json(
-          {
-            success: false,
-            authenticated: false,
-            message: "Mật khẩu đã được thay đổi. Vui lòng đăng nhập lại!",
-          },
-          { status: 401 }
-        );
-      }
+    // Bắt buộc token có pwdHash (parts.length >= 5) và khớp mật khẩu hiện tại trong DB
+    if (parts.length < 5) {
+      return NextResponse.json({ success: false, authenticated: false }, { status: 401 });
     }
-
-    // Kiểm tra cô lập tên miền (Domain Isolation) trong phiên làm việc
-    const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
-    const domainSchoolId = await resolveSchoolIdByHost(rawHost);
-
-    if (domainSchoolId && String(admin.school_id) !== String(domainSchoolId)) {
+    const tokenPwdHash = parts[3];
+    const currentPwdHash = getPwdHash(String(admin.password || ""));
+    if (tokenPwdHash !== currentPwdHash) {
       return NextResponse.json(
         {
           success: false,
           authenticated: false,
-          message: "Phiên làm việc không thuộc tên miền cơ sở này!",
+          message: "Mật khẩu đã được thay đổi. Vui lòng đăng nhập lại!",
+        },
+        { status: 401 }
+      );
+    }
+
+    // Kiểm tra cô lập tên miền (Domain Isolation) trong phạm vi cùng tổ chức
+    const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
+    const domainSchoolId = await resolveSchoolIdByHost(rawHost);
+
+    if (domainSchoolId) {
+      const inOrg = await isSchoolInAdminScope(
+        {
+          id: String(admin.id),
+          school_id: String(admin.school_id),
+          username: String(admin.username),
+          full_name: String(admin.full_name),
+          is_owner: Number(admin.is_owner ?? 0),
+          role_id: admin.role_id ? String(admin.role_id) : null,
+          permissions: [],
+        },
+        domainSchoolId
+      );
+      if (!inOrg) {
+        return NextResponse.json(
+          {
+            success: false,
+            authenticated: false,
+            message: "Phiên làm việc không thuộc tên miền cơ sở này!",
+          },
+          { status: 403 }
+        );
+      }
+    }
+
+    // Kiểm tra IP Whitelist ở tầng server trong phiên làm việc
+    const ipCheck = await checkSchoolIpAccess(req, domainSchoolId || String(admin.school_id));
+    if (!ipCheck.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          authenticated: false,
+          message: ipCheck.message || "Địa chỉ IP không được phép truy cập trang Quản trị!",
         },
         { status: 403 }
       );

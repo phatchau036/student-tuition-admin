@@ -81,6 +81,7 @@ export interface Student {
 
   // Giáo viên phụ trách (có thể suy ra từ lớp hoặc nhiều GV cùng ca)
   teacher_id?: string;
+  teacher_ids?: string[];
   teacher_name?: string;
   teacher_phone?: string;
   teacher_color?: string;

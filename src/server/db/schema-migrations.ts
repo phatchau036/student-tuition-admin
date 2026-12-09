@@ -16,6 +16,34 @@ export async function runDataMigrations(db: Client): Promise<void> {
   await safeMigration(db, "ALTER TABLE schools ADD COLUMN allowed_ips TEXT DEFAULT ''");
   await safeMigration(
     db,
+    "ALTER TABLE schools ADD COLUMN default_minutes_per_session INTEGER DEFAULT NULL"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE schools ADD COLUMN crowded_threshold_percent INTEGER DEFAULT NULL"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE schools ADD COLUMN max_students_per_slot INTEGER DEFAULT NULL"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE schools ADD COLUMN zalo_notify_payment INTEGER DEFAULT NULL"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE schools ADD COLUMN zalo_notify_student_absence INTEGER DEFAULT NULL"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE schools ADD COLUMN zalo_notify_teacher_leave INTEGER DEFAULT NULL"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE schools ADD COLUMN zalo_notify_parent_feedback INTEGER DEFAULT NULL"
+  );
+  await safeMigration(
+    db,
     "ALTER TABLE teachers ADD COLUMN school_id TEXT DEFAULT 'school-default'"
   );
   await safeMigration(db, "ALTER TABLE teachers ADD COLUMN assigned_slot_ids TEXT DEFAULT '[]'");

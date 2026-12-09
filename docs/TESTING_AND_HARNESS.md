@@ -13,7 +13,7 @@
 | **2. Format & Types** | Prettier + TypeScript (`strict: true`) | `npm run format:check` · `npm run typecheck` | Sai chuẩn định dạng code, lỗi kiểu dữ liệu, thiếu trường / null-safety |
 | **3. Static Lint** | [eslint.config.mjs](../eslint.config.mjs) | `npm run lint` | `no-console`, `no-debugger`, `no-alert`, `no-empty`, unused imports/vars, React 19 hooks rules |
 | **4. 13 Guardrails** | [scripts/check-guardrails.js](../scripts/check-guardrails.js) | `npm run check:guardrails` | 13 bất biến kiến trúc (xem Bảng Mục 2 bên dưới) |
-| **5. Unit Tests** | Node Test Runner (`node --test tests/`) | `npm test` | Toàn bộ **92/92** test cases (14 files) cho nghiệp vụ, bảo mật, SePay, AI/Zalo, đồng bộ hiển thị, danh mục đa chi nhánh & giao thoa ca/chiết khấu |
+| **5. Unit Tests** | Node Test Runner (`node --test tests/`) | `npm test` | Toàn bộ **106/106** test cases (15 files) cho nghiệp vụ, bảo mật, SePay, AI/Zalo, đồng bộ hiển thị, danh mục đa chi nhánh, giao thoa ca/chiết khấu & hồi quy kiểm toán toàn diện |
 | **6. Build & CI Gate** | Next.js 16 Turbopack + [ci.yml](../.github/workflows/ci.yml) | `npm run build` · Push/PR `main` | Biên dịch đủ 47 routes trên Node 24 LTS trước khi merge |
 
 > **Hai lệnh tổng hợp chuẩn:**
@@ -42,7 +42,7 @@
 
 ---
 
-## 3. Unit Tests (`tests/unit/` — 92 Test Cases trên 14 Files)
+## 3. Unit Tests (`tests/unit/` — 106 Test Cases trên 15 Files)
 
 Dự án dùng **Node.js built-in test runner (`node:test`)**, không phụ thuộc Jest/Vitest (yêu cầu **Node `>= 22.18.0`** dùng native `.ts` type-stripping).
 
@@ -59,7 +59,8 @@ Dự án dùng **Node.js built-in test runner (`node:test`)**, không phụ thu�
 11. **[zalo-bot.test.js](../tests/unit/zalo-bot.test.js) (14 tests):** `extractZaloInboundMessages` (object đơn/lồng/mảng của `getUpdates`, Webhook `body.message`/`sender`, sự kiện `follow`, ảnh/sticker, chuẩn hóa ms), `shouldSendZaloChatIdWelcome` (`follow`/`/start`/nhắn lần đầu/bỏ qua `unfollow`), `dedupeRecentZaloChats`, `isLocalhostUrl`, `buildZaloBotApiUrl`, `truncateZaloText`, `computeZaloWebhookSecret`, nhận diện lỗi `408`/`409`, `formatReplyForZalo`, `splitZaloMessageChunks`, `parseZaloAdminSlashCommand`.
 12. **[display-sync.test.js](../tests/unit/display-sync.test.js) (4 tests):** `resolveStudentTeachers` (ưu tiên tên GV mới nhất & lọc đúng theo Thứ), `parseTeacherAssignments` (fallback `cls.teacher_id`), `calculateStudentTuition` (phụ thu `%`), `buildTuitionReminderMessage` (hiển thị `monthly_override.note`).
 13. **[school-catalog-sync.test.js](../tests/unit/school-catalog-sync.test.js) (3 tests):** `healCrossSchoolStudentCatalogs` (chuẩn hóa danh mục chéo chi nhánh & giữ nguyên `tuition_package_id = NULL` trước `seedDefaults`), `validateStudentCatalogScope` (chặn ID ngoài chi nhánh), `resolveStudentFormCatalogSelection` (khớp tên theo chi nhánh & fallback UI nhất quán DB).
-14. **[discount-and-shift-overlap.test.js](../tests/unit/discount-and-shift-overlap.test.js) (3 tests):** Chiết khấu số thập phân `33.3%`, `checkClassCapacityForSchedule` & `studentOverlapsShiftOnDay` tách chuẩn học viên `17h-18h` khỏi ca `18h-19h30`.
+14. **[discount-and-shift-overlap.test.js](../tests/unit/discount-and-shift-overlap.test.js) (8 tests):** Chiết khấu số thập phân `33.3%`, `checkClassCapacityForSchedule` (sweep-line sĩ số đồng thời, miễn khóa lưu khi HS đã ở sẵn ca đầy) & `studentOverlapsShiftOnDay` tách chuẩn `17h-18h` khỏi `18h-19h30`, cùng `resolveFormScheduleEntries` tự cập nhật Thứ & khung giờ riêng theo từng ngày.
+15. **[qa-full-audit-regressions.test.js](../tests/unit/qa-full-audit-regressions.test.js) (9 tests):** Kiểm thử hồi quy sau tổng kiểm toán QA toàn web: `getPackageCycleMonths` (chu kỳ tháng/tuần), mẫu nhắc phí nợ dồn, sweep-line học bù phụ huynh (`parentMakeupUtils.ts`), phân tách Ví giờ bù, bảo mật IP/RBAC & lọc lịch sử sổ cái.
 
 ---
 
@@ -87,3 +88,5 @@ Dự án dùng **Node.js built-in test runner (`node:test`)**, không phụ thu�
 | 2026-12-05 | Bổ sung `tests/unit/display-sync.test.js` (4 tests) kiểm chứng đồng bộ hiển thị GV/lớp/phụ thu `%`/ghi chú học phí & xác minh toàn bộ `npm run verify` | Đạt (86/86 PASS) | Main Agent |
 | 2026-12-05 | Bổ sung `tests/unit/school-catalog-sync.test.js` (3 tests) kiểm chứng chuẩn hóa danh mục đa chi nhánh, kiểm tra phạm vi ID & đồng bộ dropdown `StudentFormModal` | Đạt (89/89 PASS) | Main Agent |
 | 2026-12-08 | Bổ sung `tests/unit/discount-and-shift-overlap.test.js` (3 tests) kiểm chứng chiết khấu `33.3%` & tách ca `17h-18h` vs `18h-19h30`, xác minh `npm run verify` | Đạt (92/92 PASS) | Main Agent |
+| 2026-12-09 | Mở rộng `tests/unit/discount-and-shift-overlap.test.js` (+5 tests) kiểm chứng `scheduleDetailParser.ts`, sweep-line sĩ số đồng thời & không khóa lưu học phí/chiết khấu khi HS ở sẵn ca đầy, xác minh `npm run verify` | Đạt (97/97 PASS) | Main Agent |
+| 2026-12-09 | Tạo subagent `tester` kiểm toán toàn bộ 4 phân hệ & chạy 4 vòng sửa lỗi + retest liên tục cho tới khi 4/4 phân hệ đạt `PASS_ZERO_BUGS`; bổ sung `tests/unit/qa-full-audit-regressions.test.js` (+9 tests) & xác minh `npm run verify` | Đạt (106/106 PASS) | Main Agent / `tester` |

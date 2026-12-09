@@ -27,6 +27,13 @@ export interface SchoolSettings {
   zalo_bot_token: string;
   zalo_bot_name: string;
   zalo_admin_chat_id: string;
+  default_minutes_per_session: number;
+  crowded_threshold_percent: number;
+  max_students_per_slot: number;
+  zalo_notify_payment: number;
+  zalo_notify_student_absence: number;
+  zalo_notify_teacher_leave: number;
+  zalo_notify_parent_feedback: number;
 }
 
 const DEFAULTS: SchoolSettings = {
@@ -40,6 +47,13 @@ const DEFAULTS: SchoolSettings = {
   zalo_bot_token: "",
   zalo_bot_name: "",
   zalo_admin_chat_id: "",
+  default_minutes_per_session: 90,
+  crowded_threshold_percent: 80,
+  max_students_per_slot: 10,
+  zalo_notify_payment: 1,
+  zalo_notify_student_absence: 1,
+  zalo_notify_teacher_leave: 1,
+  zalo_notify_parent_feedback: 1,
 };
 
 const COLUMNS = Object.keys(DEFAULTS) as (keyof SchoolSettings)[];
@@ -61,6 +75,47 @@ export async function getSchoolSettings(schoolId: string): Promise<SchoolSetting
     if (res.rows.length === 0) return result;
 
     const row = res.rows[0];
+    const isDefaultSchool = schoolId === "school-default";
+    let legacyMap: Record<string, string> = {};
+    if (isDefaultSchool) {
+      try {
+        const legRes = await db.execute(
+          `SELECT key, value FROM settings WHERE key IN (
+            'default_minutes_per_session', 'crowded_threshold_percent', 'max_students_per_slot',
+            'zalo_notify_payment', 'zalo_notify_student_absence', 'zalo_notify_teacher_leave',
+            'zalo_notify_parent_feedback', 'zalo_bot_token', 'zalo_bot_name', 'zalo_admin_chat_id'
+          )`
+        );
+        for (const r of legRes.rows) {
+          legacyMap[String(r.key)] = String(r.value ?? "");
+        }
+      } catch {
+        legacyMap = {};
+      }
+    }
+
+    const readNumCol = (colVal: unknown, legacyKey: string, fallback: number): number => {
+      if (colVal !== null && colVal !== undefined && colVal !== "") {
+        const n = Number(colVal);
+        if (Number.isFinite(n) && n > 0) return n;
+      }
+      if (isDefaultSchool && legacyMap[legacyKey] !== undefined && legacyMap[legacyKey] !== "") {
+        const n = Number(legacyMap[legacyKey]);
+        if (Number.isFinite(n) && n > 0) return n;
+      }
+      return fallback;
+    };
+
+    const readFlagCol = (colVal: unknown, legacyKey: string): number => {
+      if (colVal !== null && colVal !== undefined && colVal !== "") {
+        return Number(colVal) === 0 ? 0 : 1;
+      }
+      if (isDefaultSchool && legacyMap[legacyKey] !== undefined) {
+        return legacyMap[legacyKey] === "0" ? 0 : 1;
+      }
+      return 1;
+    };
+
     result.sepay_bank_name = String(row.sepay_bank_name || "");
     result.sepay_account_number = String(row.sepay_account_number || "");
     result.sepay_api_key = String(row.sepay_api_key || "");
@@ -68,9 +123,43 @@ export async function getSchoolSettings(schoolId: string): Promise<SchoolSetting
     result.reconciliation_mode = row.reconciliation_mode === "auto" ? "auto" : "manual";
     result.base_tuition = Number(row.base_tuition) || 1000000;
     result.schedule_presets = String(row.schedule_presets || "");
-    result.zalo_bot_token = String(row.zalo_bot_token || "");
-    result.zalo_bot_name = String(row.zalo_bot_name || "");
-    result.zalo_admin_chat_id = String(row.zalo_admin_chat_id || "");
+    result.zalo_bot_token = String(
+      row.zalo_bot_token || (isDefaultSchool ? legacyMap.zalo_bot_token || "" : "")
+    );
+    result.zalo_bot_name = String(
+      row.zalo_bot_name || (isDefaultSchool ? legacyMap.zalo_bot_name || "" : "")
+    );
+    result.zalo_admin_chat_id = String(
+      row.zalo_admin_chat_id || (isDefaultSchool ? legacyMap.zalo_admin_chat_id || "" : "")
+    );
+    result.default_minutes_per_session = readNumCol(
+      row.default_minutes_per_session,
+      "default_minutes_per_session",
+      90
+    );
+    result.crowded_threshold_percent = readNumCol(
+      row.crowded_threshold_percent,
+      "crowded_threshold_percent",
+      80
+    );
+    result.max_students_per_slot = readNumCol(
+      row.max_students_per_slot,
+      "max_students_per_slot",
+      10
+    );
+    result.zalo_notify_payment = readFlagCol(row.zalo_notify_payment, "zalo_notify_payment");
+    result.zalo_notify_student_absence = readFlagCol(
+      row.zalo_notify_student_absence,
+      "zalo_notify_student_absence"
+    );
+    result.zalo_notify_teacher_leave = readFlagCol(
+      row.zalo_notify_teacher_leave,
+      "zalo_notify_teacher_leave"
+    );
+    result.zalo_notify_parent_feedback = readFlagCol(
+      row.zalo_notify_parent_feedback,
+      "zalo_notify_parent_feedback"
+    );
   } catch {
     return result;
   }
@@ -136,6 +225,13 @@ export async function syncLegacyDefaultSchoolSettings(schoolId: string): Promise
       ["zalo_bot_token", settings.zalo_bot_token],
       ["zalo_bot_name", settings.zalo_bot_name],
       ["zalo_admin_chat_id", settings.zalo_admin_chat_id],
+      ["default_minutes_per_session", String(settings.default_minutes_per_session)],
+      ["crowded_threshold_percent", String(settings.crowded_threshold_percent)],
+      ["max_students_per_slot", String(settings.max_students_per_slot)],
+      ["zalo_notify_payment", String(settings.zalo_notify_payment)],
+      ["zalo_notify_student_absence", String(settings.zalo_notify_student_absence)],
+      ["zalo_notify_teacher_leave", String(settings.zalo_notify_teacher_leave)],
+      ["zalo_notify_parent_feedback", String(settings.zalo_notify_parent_feedback)],
     ];
 
     for (const [key, value] of pairs) {

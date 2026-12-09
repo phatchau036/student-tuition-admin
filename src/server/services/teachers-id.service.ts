@@ -38,6 +38,40 @@ export async function handleTeachersIdPut(
       working_shifts_json,
       is_active,
     } = body;
+    const cleanName = typeof name === "string" ? name.trim() : "";
+    const cleanPhone = typeof phone === "string" ? phone.trim() : "";
+    if (!cleanName || !cleanPhone) {
+      return NextResponse.json(
+        { success: false, message: "Vui lòng nhập đầy đủ họ tên và số điện thoại giáo viên!" },
+        { status: 400 }
+      );
+    }
+    const normalizeTeacherPhone = (raw: string) => {
+      const digits = raw.replace(/[^0-9]/g, "");
+      return digits.startsWith("84") && digits.length >= 10 ? "0" + digits.slice(2) : digits;
+    };
+    const normPhone = normalizeTeacherPhone(cleanPhone);
+    if (normPhone) {
+      const targetSchoolId = scopeCheck.schoolId || auth.admin!.school_id;
+      const existingRes = await db.execute({
+        sql: `SELECT id, name, phone FROM teachers
+              WHERE id != ?
+                AND (school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default')))`,
+        args: [id, targetSchoolId, targetSchoolId],
+      });
+      const dup = existingRes.rows.find(
+        (r) => normalizeTeacherPhone(String(r.phone || "")) === normPhone
+      );
+      if (dup) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Số điện thoại "${cleanPhone}" đã được dùng bởi giáo viên ${dup.name}!`,
+          },
+          { status: 400 }
+        );
+      }
+    }
     const maxStudentsVal = max_students !== undefined ? Number(max_students) || 10 : null;
     const slotJsonVal =
       assigned_slot_ids !== undefined
@@ -60,8 +94,8 @@ export async function handleTeachersIdPut(
                   is_active = ?
               WHERE id = ?`,
         args: [
-          name.trim(),
-          phone.trim(),
+          cleanName,
+          cleanPhone,
           email?.trim() || "",
           specialty?.trim() || "",
           color || "indigo",
@@ -78,8 +112,8 @@ export async function handleTeachersIdPut(
               SET name = ?, phone = ?, email = ?, specialty = ?, color = ?, is_active = ?
               WHERE id = ?`,
         args: [
-          name.trim(),
-          phone.trim(),
+          cleanName,
+          cleanPhone,
           email?.trim() || "",
           specialty?.trim() || "",
           color || "indigo",

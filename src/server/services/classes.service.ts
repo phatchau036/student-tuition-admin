@@ -50,13 +50,13 @@ export async function handleClassesGet(req: Request) {
       LEFT JOIN subjects sub ON c.subject_id = sub.id
       LEFT JOIN teachers tc ON c.teacher_id = tc.id
       LEFT JOIN students s ON s.class_id = c.id AND s.status != 'dropped'
-      WHERE c.school_id = ? OR (? = 'school-default' AND (c.school_id IS NULL OR c.school_id = '' OR c.school_id = 'school-default'))
+      WHERE (c.school_id = ? OR (? = 'school-default' AND (c.school_id IS NULL OR c.school_id = '' OR c.school_id = 'school-default')))
     `;
     const args: (string | number | null)[] = [schoolId, schoolId];
 
     if (teacherId) {
-      sql += ` AND c.teacher_id = ?`;
-      args.push(teacherId);
+      sql += ` AND (c.teacher_id = ? OR c.teacher_assignments_json LIKE ?)`;
+      args.push(teacherId, `%"teacher_id":"${teacherId}"%`);
     }
 
     sql += ` GROUP BY c.id ORDER BY c.created_at ASC`;

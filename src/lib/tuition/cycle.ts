@@ -2,6 +2,7 @@
  * tuition/cycle.ts — Tính số buổi/phút được cấp trong một chu kỳ (Ví Giờ Học).
  */
 import { DAY_ORDER } from "./constants";
+import { extractDaysFromScheduleClause } from "../scheduleDetailParser";
 
 const DAY_MS = 86400000;
 // weekdays: 2..7 = Thứ 2..Thứ 7, 8 = Chủ Nhật. Ngày xử lý theo UTC 00:00 để tránh lệch múi giờ.
@@ -57,13 +58,17 @@ export function calcCycleGrant(p: {
   };
 }
 
-// Chuyển chuỗi thứ "Thứ 2, Thứ 4, Chủ Nhật" -> [2, 4, 8]
+// Chuyển chuỗi thứ ("Thứ 2, Thứ 4, Chủ Nhật", "T2, T4", "Thứ 2, 4, 6") -> [2, 4, 8]
 export function parseRegisteredDaysToWeekdays(registeredDays: string): number[] {
   const result: number[] = [];
   const trimmed = (registeredDays || "").trim();
   if (!trimmed) return result;
-  if (/T2[-_ ]*4[-_ ]*6/i.test(trimmed)) return [2, 4, 6];
-  if (/T3[-_ ]*5[-_ ]*7/i.test(trimmed)) return [3, 5, 7];
+  const extracted = extractDaysFromScheduleClause(trimmed);
+  for (const dayName of extracted) {
+    const num = (DAY_ORDER as Record<string, number>)[dayName];
+    if (num && !result.includes(num)) result.push(num);
+  }
+  if (result.length > 0) return result.sort((a, b) => a - b);
   for (const [dayName, num] of Object.entries(DAY_ORDER as Record<string, number>)) {
     if (trimmed.includes(dayName) && !result.includes(num)) result.push(num);
   }

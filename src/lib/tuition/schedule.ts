@@ -2,6 +2,7 @@
  * tuition/schedule.ts — Phân tích lịch học của học sinh.
  */
 import type { DbRow } from "@/types/common";
+import { resolveFormScheduleEntries } from "../scheduleDetailParser";
 
 // Model một buổi học đã phân tích của học sinh để hiển thị lên Sơ đồ ma trận lớp
 export interface ParsedStudentSchedule {
@@ -83,19 +84,30 @@ export function parseStudentScheduleSlots(
     return undefined;
   };
 
-  // Helper tìm tất cả GV trong lớp phụ trách ca/giờ này từ teacher_assignments_json
-  const findClassTeachersForSlot = (day: string, startH: number): string[] => {
+  // Helper tìm tất cả GV trong lớp phụ trách ca/giờ này từ teacher_assignments_json (so sánh giao thoa theo phút)
+  const findClassTeachersForSlot = (
+    day: string,
+    slotStartMin: number,
+    slotEndMin: number
+  ): string[] => {
     if (!student.class_teacher_assignments_json) return [];
     try {
       const assignments = JSON.parse(student.class_teacher_assignments_json);
       if (!Array.isArray(assignments)) return [];
+      const toMin = (t: string) => {
+        const [h, m] = String(t || "0:0")
+          .split(":")
+          .map(Number);
+        return (h || 0) * 60 + (m || 0);
+      };
+      const effectiveEnd = slotEndMin > slotStartMin ? slotEndMin : slotStartMin + 60;
       const matched = assignments.filter((a: DbRow) => {
         const matchDay = !a.day || a.day === "Tất cả các ngày" || a.day.includes(day);
         if (!matchDay) return false;
         if (!a.start_time || !a.end_time) return true;
-        const [sh] = a.start_time.split(":").map(Number);
-        const [eh] = a.end_time.split(":").map(Number);
-        return startH >= sh && startH < eh;
+        return (
+          Math.max(slotStartMin, toMin(a.start_time)) < Math.min(effectiveEnd, toMin(a.end_time))
+        );
       });
       return matched.map((m: DbRow) => m.teacher_id).filter(Boolean);
     } catch {
@@ -164,7 +176,11 @@ export function parseStudentScheduleSlots(
             }
 
             const slotHourStr = `${String(startH).padStart(2, "0")}h`;
-            const classTeachers = findClassTeachersForSlot(item.day, startH);
+            const classTeachers = findClassTeachersForSlot(
+              item.day,
+              startH * 60 + startM,
+              endH * 60 + endM
+            );
             const covered = calculateCoveredHourSlots(startH, startM, endH, endM);
             const durMin = endH * 60 + endM - (startH * 60 + startM);
 
@@ -306,8 +322,11 @@ export function parseStudentScheduleSlots(
 
       if (daysFound.length > 0) {
         for (const d of daysFound) {
-          const startH = parseInt(detectedHourSlot.replace("h", ""), 10) || 18;
-          const classTeachers = findClassTeachersForSlot(d, startH);
+          const classTeachers = findClassTeachersForSlot(
+            d,
+            clauseStartH * 60 + clauseStartM,
+            clauseEndH * 60 + clauseEndM
+          );
 
           results.push({
             day: d,
@@ -380,118 +399,21 @@ export function parseStudyTimeToSchedule(raw?: string): {
   const str = raw.trim();
   if (!str || str.toLowerCase().includes("linh hoạt")) return null;
 
-  let rawClauses: string[] = [];
-  if (/[|;]/.test(str)) {
-    rawClauses = str
-      .split(/[|;]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-  } else if (/\)\s*,\s*(?=[A-Za-zÀ-ỹ0-9])/.test(str)) {
-    rawClauses = str
-      .split(/\)\s*,\s*(?=[A-Za-zÀ-ỹ0-9])/)
-      .map((s, idx, arr) => {
-        let res = s.trim();
-        if (idx < arr.length - 1 && !res.endsWith(")")) res += ")";
-        return res;
-      })
-      .filter(Boolean);
-  } else {
-    rawClauses = [str.trim()];
-  }
+  const resolved = resolveFormScheduleEntries({ sessionTimeStr: str, fallbackDays: [] });
+  if (!resolved.hasExplicitDays || resolved.entries.length === 0) return null;
 
-  const scheduleItems: Array<{
-    id: string;
-    day: string;
-    start_time: string;
-    end_time: string;
-    hours: number;
-  }> = [];
-  const daysSet = new Set<string>();
-  let totalHours = 0;
-
-  for (const seg of rawClauses) {
-    const days: string[] = [];
-    if (/T2[-_ ]*4[-_ ]*6/i.test(seg) || /T2,?\s*4,?\s*6/i.test(seg)) {
-      days.push("Thứ 2", "Thứ 4", "Thứ 6");
-    } else if (/T3[-_ ]*5[-_ ]*7/i.test(seg) || /T3,?\s*5,?\s*7/i.test(seg)) {
-      days.push("Thứ 3", "Thứ 5", "Thứ 7");
-    } else if (/T2[-_ ]*4/i.test(seg) || /T2,?\s*4\b/i.test(seg)) {
-      days.push("Thứ 2", "Thứ 4");
-    } else if (/T3[-_ ]*5/i.test(seg) || /T3,?\s*5\b/i.test(seg)) {
-      days.push("Thứ 3", "Thứ 5");
-    } else {
-      if (/(?:T2|Thứ\s*2)\b/i.test(seg)) days.push("Thứ 2");
-      if (/(?:T3|Thứ\s*3)\b/i.test(seg)) days.push("Thứ 3");
-      if (/(?:T4|Thứ\s*4)\b/i.test(seg)) days.push("Thứ 4");
-      if (/(?:T5|Thứ\s*5)\b/i.test(seg)) days.push("Thứ 5");
-      if (/(?:T6|Thứ\s*6)\b/i.test(seg)) days.push("Thứ 6");
-      if (/(?:T7|Thứ\s*7|S7|C7)\b/i.test(seg)) days.push("Thứ 7");
-      if (/(?:CN|Chủ\s*Nhật)\b/i.test(seg)) days.push("Chủ Nhật");
-    }
-
-    let cleanTime = seg.replace(/T[2-7][-_ ]*[2-7][-_ ]*[2-7]?/gi, " ");
-    cleanTime = cleanTime.replace(/(?:Thứ\s*[2-7]|Chủ\s*Nhật|CN|T[2-7]|S7|C7)\s*[:\s-]*/gi, " ");
-    cleanTime = cleanTime.replace(/\(\s*\d+(?:\.\d+)?\s*(?:h|tiếng|phút|p)\s*\)/gi, " ");
-
-    let start_time = "18:00";
-    let end_time = "19:30";
-    let hours = 1.5;
-
-    const rangeMatch = cleanTime.match(
-      /(\d{1,2})(?:\s*h\s*(\d{2})?|\s*:\s*(\d{2}))?\s*[-–to~]\s*(\d{1,2})(?:\s*h\s*(\d{2})?|\s*:\s*(\d{2}))?/i
-    );
-
-    if (rangeMatch) {
-      const startH = parseInt(rangeMatch[1], 10);
-      const startM = rangeMatch[2] || rangeMatch[3] || "00";
-      const endH = parseInt(rangeMatch[4], 10);
-      const endM = rangeMatch[5] || rangeMatch[6] || "00";
-
-      let endHourVal = endH;
-      if (endHourVal < startH) {
-        if (startH >= 8 && startH <= 11 && endHourVal === 1) {
-          endHourVal = 11;
-        } else if (endHourVal <= 5) {
-          endHourVal += 12;
-        }
-      }
-
-      start_time = `${String(startH).padStart(2, "0")}:${String(startM).padStart(2, "0")}`;
-      end_time = `${String(endHourVal).padStart(2, "0")}:${String(endM).padStart(2, "0")}`;
-
-      const diffMin = endHourVal * 60 + parseInt(endM, 10) - (startH * 60 + parseInt(startM, 10));
-      hours = Math.max(0.5, Math.round((diffMin / 60) * 10) / 10);
-    } else {
-      const singleMatch = cleanTime.match(/(\d{1,2})(?:\s*h\s*(\d{2})?|\s*:\s*(\d{2}))/i);
-      if (singleMatch) {
-        const startH = parseInt(singleMatch[1], 10);
-        const startM = singleMatch[2] || singleMatch[3] || "00";
-        const endH = startH + 1;
-        start_time = `${String(startH).padStart(2, "0")}:${String(startM).padStart(2, "0")}`;
-        end_time = `${String(endH).padStart(2, "0")}:${String(startM).padStart(2, "0")}`;
-        hours = 1;
-      }
-    }
-
-    for (const d of days) {
-      daysSet.add(d);
-      scheduleItems.push({
-        id: String(scheduleItems.length + 1),
-        day: d,
-        start_time,
-        end_time,
-        hours,
-      });
-      totalHours += hours;
-    }
-  }
-
-  if (scheduleItems.length === 0) return null;
+  const scheduleItems = resolved.entries.map((entry, idx) => ({
+    id: String(idx + 1),
+    day: entry.day,
+    start_time: entry.startTime,
+    end_time: entry.endTime,
+    hours: entry.hours,
+  }));
 
   return {
-    registered_days: Array.from(daysSet).join(", "),
-    sessions_per_week: scheduleItems.length,
-    hours_per_week: Math.round(totalHours * 10) / 10,
+    registered_days: resolved.effectiveDays.join(", "),
+    sessions_per_week: resolved.totalSessions,
+    hours_per_week: resolved.totalHoursPerWeek,
     schedule_details_json: JSON.stringify(scheduleItems),
   };
 }

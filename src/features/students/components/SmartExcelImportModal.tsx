@@ -71,13 +71,16 @@ export const SmartExcelImportModal: React.FC<SmartExcelImportModalProps> = ({
 
   if (!isOpen) return null;
 
-  // 1. Handle File Upload
+  // 1. Handle File Upload (dùng ArrayBuffer + codepage 65001 để giữ đúng UTF-8 tiếng Việt cho cả .xlsx và .csv)
   const processExcelFile = (file: File) => {
     const reader = new FileReader();
     reader.onload = (evt) => {
       try {
-        const bstr = evt.target?.result;
-        const wb = XLSX.read(bstr, { type: "binary" });
+        const buf = evt.target?.result;
+        if (!(buf instanceof ArrayBuffer)) {
+          throw new Error("Invalid file buffer");
+        }
+        const wb = XLSX.read(new Uint8Array(buf), { type: "array", codepage: 65001 });
         setWorkbook(wb);
         setSheetNames(wb.SheetNames);
         const firstSheet = wb.SheetNames[0] || "";
@@ -85,10 +88,13 @@ export const SmartExcelImportModal: React.FC<SmartExcelImportModalProps> = ({
         parseSheet(wb, firstSheet);
       } catch {
         log.warn("Không thể đọc file Excel người dùng tải lên");
-        showToast("Không thể đọc file Excel! Vui lòng kiểm tra định dạng .xlsx hoặc .xls", "error");
+        showToast(
+          "Không thể đọc file Excel/CSV! Vui lòng kiểm tra định dạng .xlsx, .xls hoặc .csv",
+          "error"
+        );
       }
     };
-    reader.readAsBinaryString(file);
+    reader.readAsArrayBuffer(file);
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {

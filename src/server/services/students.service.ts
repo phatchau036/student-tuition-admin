@@ -11,6 +11,7 @@ import { getDb, initDb } from "@/lib/db";
 import {
   calculateStudentTuition,
   countCoveredMonths,
+  getPackageCycleMonths,
   getPreviousMonthStr,
   resolveStudentTeachers,
 } from "@/lib/tuition";
@@ -217,10 +218,11 @@ export async function handleStudentsGet(req: Request) {
     // ⭐ VÍ GIỜ HỌC: Tự động đồng bộ các buổi báo nghỉ chưa có trong sổ cái
     await syncPendingMakeupsToWallet();
 
-    // Số dư ví giờ từ sổ cái hour_ledger (nguồn sự thật duy nhất)
+    // Số dư quỹ giờ học bù từ sổ cái hour_ledger (tách khỏi GRANT chu kỳ học phí)
     const walletRes = await db.execute(`
       SELECT student_id, COALESCE(SUM(minutes), 0) as balance
       FROM hour_ledger
+      WHERE type != 'GRANT' AND COALESCE(ref_type, '') != 'payment_revoke'
       GROUP BY student_id
     `);
     const walletMap: Record<string, number> = {};
@@ -301,12 +303,26 @@ export async function handleStudentsGet(req: Request) {
       }
 
       // TÍNH TOÁN CÔNG NỢ QUÁ HẠN & CỘNG DỒN SANG THÁNG TIẾP THEO:
-      // Duyệt lùi các tháng trước tháng đang chọn (tối đa 6 tháng) dựa theo ngày bắt đầu học
-      let unpaidMonthsCount = paymentStatus === "unpaid" ? 1 : 0;
-      let previousDebtAmount = 0;
-      const stStartDate = row.start_date ? String(row.start_date).slice(0, 7) : "";
+      // Chỉ cộng dồn nợ cho học sinh ĐANG HỌC; quy đổi gói nhiều tháng về đơn giá 1 tháng cho từng tháng nợ.
+      const studentStatus = (row.status as "studying" | "reserved" | "dropped") || "studying";
+      const pkgCycleMonths =
+        row.tuition_package_id && pkgAmount > 0
+          ? getPackageCycleMonths(
+              row.tuition_package_cycle_unit ? String(row.tuition_package_cycle_unit) : "month",
+              Number(row.tuition_package_cycle_value || 1)
+            )
+          : 1;
+      const monthlyStdTuition = Math.round(stdTuition / pkgCycleMonths);
 
-      if (month) {
+      let unpaidMonthsCount = studentStatus === "studying" && paymentStatus === "unpaid" ? 1 : 0;
+      let previousDebtAmount = 0;
+      const stStartDate = row.start_date
+        ? String(row.start_date).slice(0, 7)
+        : row.created_at
+          ? String(row.created_at).slice(0, 7)
+          : "";
+
+      if (month && studentStatus === "studying") {
         let cursorMonth = getPreviousMonthStr(month);
         let lookback = 0;
         while (cursorMonth && lookback < 6) {
@@ -316,9 +332,8 @@ export async function handleStudentsGet(req: Request) {
           const isPaidInCursor = isStudentPaidForMonth(String(row.id), cursorMonth);
           if (!isPaidInCursor) {
             unpaidMonthsCount += 1;
-            // Tiền tháng lùi đó (nếu có override thì lấy override, không thì stdTuition)
             const pastOverride = allOverridesMap[`${row.id}_${cursorMonth}`];
-            const pastMonthTuition = pastOverride !== undefined ? pastOverride : stdTuition;
+            const pastMonthTuition = pastOverride !== undefined ? pastOverride : monthlyStdTuition;
             previousDebtAmount += pastMonthTuition;
           } else {
             // Đã trả tháng này thì ngắt chuỗi nợ liên tiếp
@@ -330,9 +345,13 @@ export async function handleStudentsGet(req: Request) {
         }
       }
 
-      // Đánh dấu đỏ nợ quá 1 tháng (nghĩa là nợ từ 2 tháng trở lên hoặc tháng này chưa đóng và tháng trước cũng chưa đóng)
-      const isOverdue = unpaidMonthsCount > 1;
-      const totalTuitionDue = paymentStatus === "paid" ? 0 : currentTuition + previousDebtAmount;
+      // Đánh dấu đỏ khi có nợ quá hạn (từ 2 tháng trở lên hoặc còn nợ tháng cũ dù đã đóng tháng hiện tại)
+      const isOverdue =
+        studentStatus === "studying" && (unpaidMonthsCount > 1 || previousDebtAmount > 0);
+      const totalTuitionDue =
+        studentStatus !== "studying"
+          ? 0
+          : (paymentStatus === "paid" ? 0 : currentTuition) + previousDebtAmount;
       const coveredMonths = paymentInfo
         ? Math.max(1, countCoveredMonths(paymentInfo.start_period, paymentInfo.end_period))
         : 1;
@@ -361,6 +380,12 @@ export async function handleStudentsGet(req: Request) {
         time_slot_desc: row.time_slot_desc ? String(row.time_slot_desc) : "",
         teacher_id:
           teacherResolved.primaryTeacherId || (row.teacher_id ? String(row.teacher_id) : undefined),
+        teacher_ids:
+          teacherResolved.allTeacherIds.length > 0
+            ? teacherResolved.allTeacherIds
+            : row.teacher_id
+              ? [String(row.teacher_id)]
+              : [],
         teacher_name:
           teacherResolved.teacherDisplay ||
           (row.teacher_name ? String(row.teacher_name) : "Chưa gán GV"),
@@ -489,17 +514,32 @@ export async function handleStudentsPost(req: Request) {
     // Ghi dữ liệu vào phạm vi cơ sở đáng tin cậy của tài khoản đang đăng nhập.
     const targetSchoolId = await resolveSchoolScopeForAdmin(req, scopeAdmin, school_id);
 
-    if (!name || !level_id) {
+    if (!name || !String(name).trim() || !level_id || !String(level_id).trim()) {
       return NextResponse.json(
         { success: false, message: "Vui lòng điền đầy đủ tên học sinh và level!" },
         { status: 400 }
       );
     }
 
+    const canManageTuition =
+      scopeAdmin.is_owner === 1 ||
+      scopeAdmin.permissions.includes("*") ||
+      scopeAdmin.permissions.includes("tuition.view") ||
+      scopeAdmin.permissions.includes("tuition.override");
+
+    const finalTuitionPkgId =
+      canManageTuition && tuition_package_id ? String(tuition_package_id).trim() : null;
+    const finalIsDiscountEnabled = canManageTuition && is_discount_enabled ? 1 : 0;
+    const finalDiscountPercent = canManageTuition
+      ? Math.min(100, Math.max(0, Number(discount_percent) || 0))
+      : 0;
+    const finalDiscountReason =
+      canManageTuition && discount_reason ? String(discount_reason).trim() : "";
+
     const catalogError = await validateStudentCatalogScope(db, targetSchoolId, {
       levelId: String(level_id),
       subjectId: subject_id ? String(subject_id) : null,
-      tuitionPackageId: tuition_package_id ? String(tuition_package_id) : null,
+      tuitionPackageId: finalTuitionPkgId,
     });
     if (catalogError) {
       return NextResponse.json({ success: false, message: catalogError }, { status: 400 });
@@ -541,6 +581,21 @@ export async function handleStudentsPost(req: Request) {
           ? `https://zalo.me/${phone.replace(/\D/g, "")}`
           : "";
 
+    const parsedSessions =
+      sessions_per_week === undefined ||
+      sessions_per_week === null ||
+      sessions_per_week === "" ||
+      Number.isNaN(Number(sessions_per_week))
+        ? 3
+        : Math.max(0, Number(sessions_per_week));
+    const parsedHours =
+      hours_per_week === undefined ||
+      hours_per_week === null ||
+      hours_per_week === "" ||
+      Number.isNaN(Number(hours_per_week))
+        ? 3
+        : Math.max(0, Number(hours_per_week));
+
     await db.execute({
       sql: `INSERT INTO students (
               id, school_id, student_code, name, phone, zalo_link, zalo_chat_id, level_id, subject_id, class_id, time_slot_id, teacher_id, tuition_package_id,
@@ -552,27 +607,27 @@ export async function handleStudentsPost(req: Request) {
         id,
         targetSchoolId,
         studentCode,
-        name.trim(),
-        phone ? phone.trim() : "",
+        String(name).trim(),
+        phone ? String(phone).trim() : "",
         formattedZalo,
         zalo_chat_id ? String(zalo_chat_id).trim() : null,
-        level_id,
+        String(level_id).trim(),
         subject_id || null,
         class_id || null,
         time_slot_id || "",
         teacher_id || null,
-        tuition_package_id || null,
+        finalTuitionPkgId,
         start_date ? String(start_date).trim() : null,
         duration_mode || "by_hours",
-        Number(sessions_per_week) || 3,
-        Number(hours_per_week) || 3,
+        parsedSessions,
+        parsedHours,
         registered_days || "",
         study_time_detail || "",
         schedule_details_json || "[]",
         schedule_preset_name ? String(schedule_preset_name).trim() : "",
-        is_discount_enabled ? 1 : 0,
-        Number(discount_percent) || 0,
-        discount_reason ? String(discount_reason).trim() : "",
+        finalIsDiscountEnabled,
+        finalDiscountPercent,
+        finalDiscountReason,
       ],
     });
 

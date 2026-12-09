@@ -6,6 +6,7 @@ import {
   calculateStudentTuition,
   formatVND,
   formatMonthDisplay,
+  getPackageCycleMonths,
   getPreviousMonthStr,
   getNextMonthStr,
   getTodayDateStr,
@@ -161,8 +162,21 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
 
   const isCurrentPaid = student.payment_status === "paid";
 
+  // Đơn giá 1 tháng chuẩn (chia tỷ lệ nếu học sinh đang gắn gói nhiều tháng/nhiều tuần, giữ nguyên nếu có điều chỉnh tháng riêng)
+  const studentAssignedPkg = tuitionPackages.find((p) => p.id === student.tuition_package_id);
+  const studentPkgMonths = studentAssignedPkg
+    ? getPackageCycleMonths(studentAssignedPkg.cycle_unit, studentAssignedPkg.cycle_value)
+    : 1;
+  const standardOneMonthAmount = student.monthly_override
+    ? student.monthly_override.amount
+    : Math.round((student.standard_tuition || student.current_tuition || 0) / studentPkgMonths);
+
   // Thao tác 1: Chọn trực tiếp Đã đóng (hỗ trợ theo gói/khóa hoặc tháng đơn)
   const handleConfirmPaid = async () => {
+    if (!Number.isFinite(customAmount) || customAmount < 0) {
+      showToast("Số tiền thực thu không được nhỏ hơn 0!", "error");
+      return;
+    }
     try {
       setIsSubmitting(true);
       const res = await fetch("/api/payments", {
@@ -172,7 +186,7 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
           action: "mark_paid",
           student_id: student.id,
           month: selectedMonth,
-          package_id: selectedPackageId || undefined,
+          package_id: selectedPackageId || "__standard_1m__",
           amount: customAmount,
           note: auditNote.trim(),
           receipt_number: receiptNumber.trim() || undefined,
@@ -338,7 +352,7 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
             className={`flex-1 py-2 rounded-xl transition flex items-center justify-center gap-1.5 ${
               auditMode === "quick_choice"
                 ? "bg-indigo-600 text-white shadow-xs"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200"
+                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
@@ -351,7 +365,7 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
             className={`flex-1 py-2 rounded-xl transition flex items-center justify-center gap-1.5 ${
               auditMode === "matrix"
                 ? "bg-indigo-600 text-white shadow-xs"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200"
+                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
             }`}
           >
             <Calendar className="w-3.5 h-3.5" />
@@ -495,13 +509,13 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
                               });
                               setCustomAmount(calc.finalTuition);
                             } else {
-                              setCustomAmount(student.current_tuition || 0);
+                              setCustomAmount(standardOneMonthAmount);
                             }
                           }}
                           className="w-full px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none"
                         >
                           <option value="">
-                            -- Gói 1 tháng chuẩn ({formatVND(student.current_tuition)}) --
+                            -- Gói 1 tháng chuẩn ({formatVND(standardOneMonthAmount)}) --
                           </option>
                           {tuitionPackages.map((pkg) => (
                             <option key={pkg.id} value={pkg.id}>
@@ -523,7 +537,7 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
                           value={customAmount === 0 ? "" : customAmount}
                           onChange={(e) => {
                             const val = e.target.value;
-                            setCustomAmount(val === "" ? 0 : Number(val));
+                            setCustomAmount(val === "" ? 0 : Math.max(0, Number(val) || 0));
                           }}
                           className="w-full px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none"
                         />
@@ -662,7 +676,7 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setMonthStatusMap(originalMonthStatusMap)}
-                  className="px-3.5 py-2 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 transition flex items-center gap-1.5"
+                  className="px-3.5 py-2 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition flex items-center gap-1.5"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Hoàn tác thay đổi</span>

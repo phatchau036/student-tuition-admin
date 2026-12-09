@@ -150,19 +150,21 @@ export const DashboardHeader: React.FC<DashboardHeaderProps> = ({
             <span className="hidden xl:inline">Trợ lý AI</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onOpenParentInbox}
-            title="Hộp thư góp ý từ Phụ huynh"
-            className="relative p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-200 transition cursor-pointer"
-          >
-            <Inbox className="w-4 h-4" />
-            {parentFeedbackUnreadCount > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
-                {parentFeedbackUnreadCount > 9 ? "9+" : parentFeedbackUnreadCount}
-              </span>
-            )}
-          </button>
+          {hasPerm("settings.manage") && (
+            <button
+              type="button"
+              onClick={onOpenParentInbox}
+              title="Hộp thư góp ý từ Phụ huynh"
+              className="relative p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-200 transition cursor-pointer"
+            >
+              <Inbox className="w-4 h-4" />
+              {parentFeedbackUnreadCount > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                  {parentFeedbackUnreadCount > 9 ? "9+" : parentFeedbackUnreadCount}
+                </span>
+              )}
+            </button>
+          )}
 
           {/* Account Menu */}
           <div className="relative" ref={accountRef}>

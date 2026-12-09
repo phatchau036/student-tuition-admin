@@ -8,7 +8,14 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { calculateStudentTuition, computeEndMonth } from "@/lib/tuition";
+import {
+  calculateStudentTuition,
+  computeEndMonth,
+  countCoveredMonths,
+  getNextMonthStr,
+  getPackageCycleMonths,
+} from "@/lib/tuition";
+import { revokePaidMonth } from "@/server/services/payments.service";
 import { grantHoursForPeriodUtil } from "@/lib/wallet";
 import { getVietnamNowParts } from "@/lib/sepayWebhookParser";
 import { requireAdminPermission, resolveSchoolScopeForAdmin } from "@/lib/authHelper";
@@ -58,7 +65,9 @@ export async function handleReconciliationSummaryGet(req: Request) {
           l.surcharge_amount as level_surcharge,
           l.surcharge_type as level_surcharge_type,
           pkg.name as package_name,
-          pkg.amount as package_amount
+          pkg.amount as package_amount,
+          pkg.cycle_unit as package_cycle_unit,
+          pkg.cycle_value as package_cycle_value
         FROM students s
         LEFT JOIN level_surcharges l ON s.level_id = l.id
         LEFT JOIN tuition_packages pkg ON s.tuition_package_id = pkg.id
@@ -126,8 +135,16 @@ export async function handleReconciliationSummaryGet(req: Request) {
         discountPercent: Number(row.discount_percent || 0),
       });
       const stdTuition = breakdown.finalTuition;
+      const pkgCycleMonths =
+        row.tuition_package_id && pkgAmount > 0
+          ? getPackageCycleMonths(
+              row.package_cycle_unit ? String(row.package_cycle_unit) : "month",
+              Number(row.package_cycle_value || 1)
+            )
+          : 1;
+      const monthlyStdTuition = Math.round(stdTuition / pkgCycleMonths);
       const studentFee =
-        overridesMap[studentId] !== undefined ? overridesMap[studentId] : stdTuition;
+        overridesMap[studentId] !== undefined ? overridesMap[studentId] : monthlyStdTuition;
 
       // Học sinh nghỉ học hoặc bảo lưu có thể không tính dự thu nếu muốn, nhưng ở đây tính cho các học sinh đang học
       if (status === "studying") {
@@ -138,9 +155,16 @@ export async function handleReconciliationSummaryGet(req: Request) {
       if (isPaid) {
         paidCount++;
         const payRecord = paidRecordsMap[studentId];
+        const coveredMonths =
+          payRecord && payRecord.start_period && payRecord.end_period
+            ? Math.max(
+                1,
+                countCoveredMonths(String(payRecord.start_period), String(payRecord.end_period))
+              )
+            : 1;
         const actualPaid =
           payRecord && payRecord.amount !== undefined && payRecord.amount !== null
-            ? Number(payRecord.amount)
+            ? Math.round(Number(payRecord.amount) / coveredMonths)
             : studentFee;
         totalActualRevenue += actualPaid;
       } else {
@@ -163,14 +187,17 @@ export async function handleReconciliationSummaryGet(req: Request) {
       });
     }
 
-    // 6. Get SePay Transactions in this month (scoped to current school)
+    // 6. Get SePay Transactions in this month (giao dịch đã khớp neo theo matched_period để không cộng đúp sang tháng khác)
     const sepayTxRes = await db.execute({
       sql: `SELECT tx.* FROM sepay_transactions tx
             LEFT JOIN students s ON tx.student_id = s.id
-            WHERE (tx.matched_period = ? OR tx.transaction_date LIKE ?)
+            WHERE (
+              (tx.status = 'matched' AND tx.matched_period = ?)
+              OR (tx.status != 'matched' AND (tx.matched_period = ? OR tx.transaction_date LIKE ?))
+            )
               AND COALESCE(NULLIF(s.school_id, ''), NULLIF(tx.school_id, ''), 'school-default') = ?
             ORDER BY tx.transaction_date DESC, tx.created_at DESC`,
-      args: [month, `${month}%`, schoolId],
+      args: [month, month, `${month}%`, schoolId],
     });
 
     let sepayMatchedCount = 0;
@@ -370,10 +397,15 @@ export async function handleReconciliationSummaryPost(req: Request) {
       }
 
       if (forceOverwrite && existingPaidRes.rows.length > 0) {
-        await db.execute({
-          sql: "DELETE FROM student_payments WHERE student_id = ? AND status = 'paid' AND start_period <= ? AND end_period >= ?",
-          args: [studentId, endPeriod, targetMonth],
-        });
+        // Co ngắn chu kỳ và thu hồi Ví giờ cho đúng các tháng bị ghi đè, không xóa mất các tháng khác trong gói nhiều tháng
+        let revCursor = targetMonth;
+        let revSafety = 0;
+        while (revSafety < 24 && revCursor <= endPeriod) {
+          await revokePaidMonth(studentId, revCursor, "sepay_manual_overwrite");
+          if (revCursor === endPeriod) break;
+          revCursor = getNextMonthStr(revCursor);
+          revSafety++;
+        }
       }
 
       const rawTxDate = String(tx.transaction_date || "").trim();

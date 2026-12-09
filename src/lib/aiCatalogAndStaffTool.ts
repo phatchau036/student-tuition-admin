@@ -209,6 +209,14 @@ export async function manageCatalogAction(
     }
 
     const hasPkgActive = typeof args.is_active === "boolean";
+    const parsedPkgAmount = args.amount !== undefined ? Number(args.amount) : null;
+    if (parsedPkgAmount !== null && !Number.isFinite(parsedPkgAmount)) {
+      return { success: false, message: "Số tiền gói học phí không hợp lệ!" };
+    }
+    const parsedCycleValue = args.cycle_value !== undefined ? Number(args.cycle_value) : null;
+    if (parsedCycleValue !== null && !Number.isFinite(parsedCycleValue)) {
+      return { success: false, message: "Giá trị chu kỳ gói học phí không hợp lệ!" };
+    }
     await db.execute({
       sql: `UPDATE tuition_packages
             SET name = COALESCE(?, name), amount = COALESCE(?, amount),
@@ -217,9 +225,9 @@ export async function manageCatalogAction(
             WHERE id = ?`,
       args: [
         args.new_name ? String(args.new_name).trim() : null,
-        args.amount !== undefined ? Math.max(0, Math.round(Number(args.amount))) : null,
+        parsedPkgAmount !== null ? Math.max(0, Math.round(parsedPkgAmount)) : null,
         args.cycle_unit === "week" || args.cycle_unit === "month" ? args.cycle_unit : null,
-        args.cycle_value !== undefined ? Math.max(1, Math.round(Number(args.cycle_value))) : null,
+        parsedCycleValue !== null ? Math.max(1, Math.round(parsedCycleValue)) : null,
         args.benefits !== undefined ? String(args.benefits).trim() : null,
         hasPkgActive ? (args.is_active ? 1 : 0) : null,
         pkgId,
@@ -236,14 +244,21 @@ export async function manageCatalogAction(
     const cleanName = String(args.name || "").trim();
     const targetKey = String(args.target_name_or_id || cleanName).trim();
     const res = await db.execute({
-      sql: `SELECT id, level_name, sort_order FROM level_surcharges WHERE ${STRICT_SCHOOL_SCOPE} ORDER BY sort_order ASC`,
+      sql: `SELECT id, level_name, surcharge_type, sort_order FROM level_surcharges WHERE ${STRICT_SCHOOL_SCOPE} ORDER BY sort_order ASC`,
       args: [schoolId, schoolId],
     });
 
     if (action === "create") {
       if (!cleanName) return { success: false, message: "Thiếu tên trình độ mới!" };
-      const amt = Math.max(0, Math.round(Number(args.surcharge_amount) || 0));
       const stype = args.surcharge_type === "percent" ? "percent" : "fixed";
+      const rawSurcharge = Number(args.surcharge_amount ?? 0);
+      if (!Number.isFinite(rawSurcharge)) {
+        return { success: false, message: "Mức phụ thu trình độ không hợp lệ!" };
+      }
+      const amt =
+        stype === "percent"
+          ? Math.max(0, Math.round(rawSurcharge * 100) / 100)
+          : Math.max(0, Math.round(rawSurcharge));
       const nextSort = res.rows.reduce((m, r) => Math.max(m, Number(r.sort_order || 0)), 0) + 1;
       const id = `lvl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       await db.execute({
@@ -313,13 +328,28 @@ export async function manageCatalogAction(
       };
     }
 
+    const effectiveSurchargeType =
+      args.surcharge_type === "percent" || args.surcharge_type === "fixed"
+        ? args.surcharge_type
+        : String(matched.surcharge_type || "fixed") === "percent"
+          ? "percent"
+          : "fixed";
+    const parsedSurcharge =
+      args.surcharge_amount !== undefined ? Number(args.surcharge_amount) : null;
+    if (parsedSurcharge !== null && !Number.isFinite(parsedSurcharge)) {
+      return { success: false, message: "Mức phụ thu trình độ không hợp lệ!" };
+    }
+    const nextSurchargeAmount =
+      parsedSurcharge !== null
+        ? effectiveSurchargeType === "percent"
+          ? Math.max(0, Math.round(parsedSurcharge * 100) / 100)
+          : Math.max(0, Math.round(parsedSurcharge))
+        : null;
     await db.execute({
       sql: `UPDATE level_surcharges SET level_name = COALESCE(?, level_name), surcharge_amount = COALESCE(?, surcharge_amount), surcharge_type = COALESCE(?, surcharge_type) WHERE id = ?`,
       args: [
         args.new_name ? String(args.new_name).trim() : null,
-        args.surcharge_amount !== undefined
-          ? Math.max(0, Math.round(Number(args.surcharge_amount)))
-          : null,
+        nextSurchargeAmount,
         args.surcharge_type === "percent" || args.surcharge_type === "fixed"
           ? args.surcharge_type
           : null,
@@ -356,20 +386,22 @@ export async function manageCatalogAction(
       sql: `SELECT id, label, percentage FROM discount_presets WHERE ${STRICT_SCHOOL_SCOPE}`,
       args: [schoolId, schoolId],
     });
-    const normalizedTargetNum = targetKey.replace(",", ".").replace(/[^0-9.]/g, "");
+    const pureNumericTarget = /^\d+(?:[.,]\d+)?\s*%?$/.test(targetKey);
+    const normalizedTargetNum = pureNumericTarget
+      ? targetKey.replace(",", ".").replace(/[^0-9.]/g, "")
+      : "";
     const matched =
-      res.rows.find(
-        (r) =>
-          String(r.id) === targetKey ||
-          (normalizedTargetNum !== "" && Number(r.percentage) === Number(normalizedTargetNum))
-      ) ||
+      res.rows.find((r) => String(r.id) === targetKey) ||
       (() => {
         const m = matchCatalogItem(
           res.rows.map((r) => ({ id: String(r.id), label: String(r.label || "") })),
           targetKey
         );
         return m ? res.rows.find((r) => String(r.id) === m.id) : undefined;
-      })();
+      })() ||
+      (normalizedTargetNum !== ""
+        ? res.rows.find((r) => Number(r.percentage) === Number(normalizedTargetNum))
+        : undefined);
     if (!matched)
       return { success: false, message: `Không tìm thấy mức chiết khấu "${targetKey}".` };
     if (action === "delete") {

@@ -115,6 +115,18 @@ export default function TeacherPortal() {
     }
   };
 
+  const handleTeacherUnauthorized = (res: Response): boolean => {
+    if (res.status === 401) {
+      clearTeacherSessionStorage();
+      hasLoadedTeachersRef.current = false;
+      setIsLoggedIn(false);
+      setActiveTeacher(null);
+      showToast("Phiên đăng nhập giáo viên đã hết hạn! Vui lòng đăng nhập lại.", "error");
+      return true;
+    }
+    return false;
+  };
+
   const applyTeacherPayload = (data: {
     teacher: TeacherProfile;
     students?: TeacherStudent[];
@@ -141,6 +153,7 @@ export default function TeacherPortal() {
   const loadAllSchoolTeachers = async () => {
     try {
       const res = await fetch("/api/teacher", { headers: getTeacherHeaders(false) });
+      if (handleTeacherUnauthorized(res)) return;
       const json = await res.json();
       if (json.success && json.data?.teachers) {
         hasLoadedTeachersRef.current = true;
@@ -272,6 +285,7 @@ export default function TeacherPortal() {
           confirm_password: newPassword,
         }),
       });
+      if (handleTeacherUnauthorized(res)) return false;
       const data = await res.json();
       if (data.success) {
         if (data.token && typeof window !== "undefined") {
@@ -342,6 +356,7 @@ export default function TeacherPortal() {
         `/api/teacher?teacher_id=${encodeURIComponent(teacherId)}&date=${encodeURIComponent(dateStr)}`,
         { headers: getTeacherHeaders(false) }
       );
+      if (handleTeacherUnauthorized(res)) return;
       const json = await res.json();
       if (json.success && json.data) {
         if (Array.isArray(json.data.students)) setStudents(json.data.students);
@@ -413,6 +428,7 @@ export default function TeacherPortal() {
           keywords: current.teacher_notes,
         }),
       });
+      if (handleTeacherUnauthorized(res)) return;
       const data = await res.json();
       if (data.success) {
         setAttendanceRecords((prev) => ({
@@ -449,7 +465,8 @@ export default function TeacherPortal() {
     try {
       setIsSavingAttendance(true);
       const recordsToSave = shiftStudents.map((st) => {
-        const key = `${st.id}_${shiftStartTime}`;
+        const effectiveStartTime = st.start_time || shiftStartTime;
+        const key = `${st.id}_${effectiveStartTime}`;
         const rec = attendanceRecords[key] || {
           status: "attended",
           teacher_notes: "",
@@ -459,12 +476,14 @@ export default function TeacherPortal() {
         return {
           student_id: st.id,
           class_id: shiftClassId || null,
-          start_time: shiftStartTime,
+          start_time: effectiveStartTime,
           planned_minutes: DEFAULT_MINUTES_PER_SESSION,
           status: rec.status,
           teacher_notes: rec.teacher_notes,
           homework: rec.homework,
           rating: rec.rating,
+          is_makeup: Boolean(st.is_makeup),
+          makeup_id: st.makeup_id || null,
         };
       });
 
@@ -478,18 +497,20 @@ export default function TeacherPortal() {
           records: recordsToSave,
         }),
       });
+      if (handleTeacherUnauthorized(res)) return;
 
       const data = await res.json();
       if (data.success) {
         showToast(data.message, "success");
         setSavedRecordKeys((prev) => {
           const next = new Set(prev);
-          for (const st of shiftStudents) next.add(`${st.id}_${shiftStartTime}`);
+          for (const st of shiftStudents) next.add(`${st.id}_${st.start_time || shiftStartTime}`);
           return next;
         });
         setDirtyRecordKeys((prev) => {
           const next = new Set(prev);
-          for (const st of shiftStudents) next.delete(`${st.id}_${shiftStartTime}`);
+          for (const st of shiftStudents)
+            next.delete(`${st.id}_${st.start_time || shiftStartTime}`);
           return next;
         });
         setSavedSuccessShiftId(shiftId);
@@ -506,8 +527,9 @@ export default function TeacherPortal() {
   };
 
   const handleShiftDate = (offsetDays: number) => {
-    const cur = new Date(selectedAttendanceDate);
-    cur.setDate(cur.getDate() + offsetDays);
+    const base = selectedAttendanceDate || todayDateStr || getTodayDateStr();
+    const [cy, cm, cd] = base.split("-").map(Number);
+    const cur = new Date(cy, (cm || 1) - 1, (cd || 1) + offsetDays);
     const y = cur.getFullYear();
     const m = String(cur.getMonth() + 1).padStart(2, "0");
     const d = String(cur.getDate()).padStart(2, "0");
@@ -535,6 +557,7 @@ export default function TeacherPortal() {
           substitute_teacher_id: leaveSubstituteTeacherId || null,
         }),
       });
+      if (handleTeacherUnauthorized(res)) return;
 
       const data = await res.json();
       if (data.success) {
@@ -564,6 +587,7 @@ export default function TeacherPortal() {
           teacher_id: activeTeacher.id,
         }),
       });
+      if (handleTeacherUnauthorized(res)) return;
       const data = await res.json();
       if (data.success) {
         showToast(data.message, "success");
@@ -598,6 +622,7 @@ export default function TeacherPortal() {
           new_level_id: newLevelId,
         }),
       });
+      if (handleTeacherUnauthorized(res)) return;
       const data = await res.json();
       if (data.success) {
         showToast(data.message, "success");
@@ -626,6 +651,7 @@ export default function TeacherPortal() {
           zalo_chat_id: newId,
         }),
       });
+      if (handleTeacherUnauthorized(res)) return;
       const data = await res.json();
       if (data.success) {
         showToast(data.message, "success");

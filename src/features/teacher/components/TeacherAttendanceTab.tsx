@@ -124,7 +124,9 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
           phone: m.student_phone,
           level_name: m.level_name,
           time_label: m.makeup_time || "Học bù",
+          start_time: parseMakeupTimeBounds(m)?.start || shift.start_time,
           is_makeup: true,
+          makeup_id: m.id,
         })),
       ];
 
@@ -154,7 +156,9 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
         phone: m.student_phone,
         level_name: m.level_name,
         time_label: timeLabel,
+        start_time: startTime,
         is_makeup: true,
+        makeup_id: m.id,
       };
       if (existing) {
         if (!existing.students.some((s) => s.id === entry.id)) {
@@ -187,7 +191,8 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
     shiftStartTime: string,
     subjectName?: string
   ) => {
-    const recordKey = `${st.id}_${shiftStartTime}`;
+    const effectiveStartTime = st.start_time || shiftStartTime;
+    const recordKey = `${st.id}_${effectiveStartTime}`;
     const currentRecord = attendanceRecords[recordKey] || {
       status: "attended",
       teacher_notes: "",

@@ -3,7 +3,8 @@
 import React, { useState, useEffect } from "react";
 import { Student, Teacher, ClassRoom, AttendanceRecordInput, DbRow } from "@/lib/types";
 import { getDayNameVi, getTodayDateStr } from "@/lib/tuition";
-import { isTimeOverlap, studentOverlapsShiftOnDay } from "@/lib/shiftDetection";
+import { isTimeOverlap, studentOverlapsShiftOnDay, timeToMinutes } from "@/lib/shiftDetection";
+import { getStudentShiftIntervalsOnDay } from "@/lib/studentShiftMatcher";
 import { useToast } from "@/components/ui/Toast";
 import {
   CheckCircle2,
@@ -132,8 +133,8 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
   const isToday = Boolean(todayDateStr && dateToUse === todayDateStr);
 
   const handleShiftDate = (offsetDays: number) => {
-    const cur = new Date(dateToUse);
-    cur.setDate(cur.getDate() + offsetDays);
+    const [cy, cm, cd] = dateToUse.split("-").map(Number);
+    const cur = new Date(cy, (cm || 1) - 1, (cd || 1) + offsetDays);
     const ny = cur.getFullYear();
     const nm = String(cur.getMonth() + 1).padStart(2, "0");
     const nd = String(cur.getDate()).padStart(2, "0");
@@ -171,7 +172,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
       setLoadingAiKey(recordKey);
       const res = await fetch("/api/ai/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
         body: JSON.stringify({
           action: "suggest_feedback",
           student_name: studentName,
@@ -201,9 +202,11 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
     }
   };
 
-  // Lọc ra các ca học mở trong ngày hôm nay theo các lớp
-  const shiftsToday = (classes || [])
-    .filter((cls) => cls && (selectedClassFilter === "all" || cls.id === selectedClassFilter))
+  const activeClasses = (classes || []).filter((cls) => cls && cls.status !== "closed");
+
+  // Lọc ra các ca học mở trong ngày hôm nay theo các lớp đang hoạt động
+  const shiftsToday = activeClasses
+    .filter((cls) => selectedClassFilter === "all" || cls.id === selectedClassFilter)
     .flatMap((cls) => {
       let schList: Array<{ day: string; start_time: string; end_time: string }> = [];
       try {
@@ -231,43 +234,67 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
         /* Bỏ qua có chủ đích: lỗi không ảnh hưởng luồng chính. */
       }
 
-      // Lọc các ca trong ngày hôm nay
-      const matchingSchedules = schList.filter(
-        (sc) =>
-          sc &&
-          (!sc.day ||
-            sc.day === "Tất cả các ngày" ||
-            sc.day === dayName ||
-            (typeof sc.day === "string" && sc.day.includes(dayName)))
+      const matchesToday = (d?: string) =>
+        !d ||
+        d === "Tất cả các ngày" ||
+        d === dayName ||
+        (typeof d === "string" && d.includes(dayName));
+
+      const matchingSchedules = schList.filter((sc) => sc && matchesToday(sc.day));
+      if (schList.length > 0 && matchingSchedules.length === 0) return [];
+
+      const matchingAssignments = assList.filter(
+        (a) =>
+          a &&
+          a.start_time &&
+          a.end_time &&
+          matchesToday(a.day) &&
+          (matchingSchedules.length === 0 ||
+            matchingSchedules.some((sc) =>
+              isTimeOverlap(sc.start_time, sc.end_time, a.start_time, a.end_time)
+            ))
       );
 
-      return matchingSchedules.map((sc) => {
-        // Tìm giáo viên phụ trách ca này
-        const matchedAss = assList.find(
-          (a) =>
-            a &&
-            (!a.day ||
-              a.day === "Tất cả các ngày" ||
-              (typeof a.day === "string" && a.day.includes(dayName))) &&
-            isTimeOverlap(sc.start_time, sc.end_time, a.start_time, a.end_time)
-        );
+      const effectiveSlots: Array<{
+        start_time: string;
+        end_time: string;
+        teacher_id?: string;
+      }> =
+        matchingAssignments.length > 0
+          ? matchingAssignments.map((a) => ({
+              start_time: a.start_time,
+              end_time: a.end_time,
+              teacher_id: a.teacher_id || cls.teacher_id,
+            }))
+          : matchingSchedules.map((sc) => {
+              const matchedAss = assList.find(
+                (a) =>
+                  a &&
+                  matchesToday(a.day) &&
+                  isTimeOverlap(sc.start_time, sc.end_time, a.start_time, a.end_time)
+              );
+              return {
+                start_time: sc.start_time,
+                end_time: sc.end_time,
+                teacher_id: matchedAss?.teacher_id || cls.teacher_id,
+              };
+            });
+
+      return effectiveSlots.map((sc, slotIdx) => {
+        const teacherId = sc.teacher_id || cls.teacher_id;
         let teacherName = cls.teacher_name || "Chưa phân công";
-        let teacherId = cls.teacher_id;
-        if (matchedAss && matchedAss.teacher_id) {
-          const tc = (teachers || []).find((t) => t && t.id === matchedAss.teacher_id);
-          if (tc) {
-            teacherName = tc.name;
-            teacherId = tc.id;
-          }
-        } else if (cls.teacher_id) {
-          const tc = (teachers || []).find((t) => t && t.id === cls.teacher_id);
+        if (teacherId) {
+          const tc = (teachers || []).find((t) => t && t.id === teacherId);
           if (tc) teacherName = tc.name;
         }
 
         // Lọc học sinh trong lớp học khớp đúng Thứ và giao thoa khung giờ ca học
         const classStudents = (students || []).filter((st) => {
           if (!st) return false;
-          if (st.class_id !== cls.id && (!cls.teacher_id || st.teacher_id !== cls.teacher_id))
+          if (
+            st.class_id !== cls.id &&
+            (Boolean(st.class_id) || !teacherId || st.teacher_id !== teacherId)
+          )
             return false;
           if (st.status === "dropped") return false;
 
@@ -287,7 +314,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
         });
 
         return {
-          id: `shift-${cls.id}-${dayName}-${sc.start_time}-${sc.end_time}`,
+          id: `shift-${cls.id}-${dayName}-${sc.start_time}-${sc.end_time}-${teacherId || slotIdx}`,
           class_id: cls.id,
           class_name: cls.name,
           room: cls.room,
@@ -300,11 +327,46 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
       });
     });
 
+  const resolvePlannedMinutesForStudent = (
+    st: Student,
+    shiftStart: string,
+    shiftEnd: string
+  ): number => {
+    const { intervals, hasExplicitSchedule } = getStudentShiftIntervalsOnDay(
+      st,
+      dayName,
+      0,
+      24 * 60,
+      { fallbackToDefaultShift: false }
+    );
+    if (hasExplicitSchedule && intervals.length > 0) {
+      const sMin = timeToMinutes(shiftStart);
+      const eMin = timeToMinutes(shiftEnd);
+      const overlapping = intervals.filter(
+        (iv) => Math.max(iv.startMin, sMin) < Math.min(iv.endMin, eMin)
+      );
+      if (overlapping.length > 0) {
+        const total = overlapping.reduce(
+          (sum, iv) => sum + Math.max(0, iv.endMin - iv.startMin),
+          0
+        );
+        if (total > 0) return total;
+      }
+    }
+    const hrs = Number(st.hours_per_week || 0);
+    const sess = Number(st.sessions_per_week || 0);
+    if (hrs > 0 && sess > 0) {
+      return Math.round((hrs / sess) * 60);
+    }
+    return defaultMinutesPerSession;
+  };
+
   const handleSaveShiftAttendance = async (
     shiftId: string,
     shiftClassId: string,
     shiftTeacherId: string | undefined,
     shiftStartTime: string,
+    shiftEndTime: string,
     shiftStudents: Student[]
   ) => {
     if (shiftStudents.length === 0) return;
@@ -323,7 +385,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
           class_id: shiftClassId,
           teacher_id: shiftTeacherId || undefined,
           start_time: shiftStartTime,
-          planned_minutes: defaultMinutesPerSession,
+          planned_minutes: resolvePlannedMinutesForStudent(st, shiftStartTime, shiftEndTime),
           status: rec.status,
           teacher_notes: rec.teacher_notes,
           homework: rec.homework,
@@ -406,7 +468,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
             <button
               type="button"
               onClick={() => handleShiftDate(-1)}
-              className="p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 transition cursor-pointer"
+              className="p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer"
               title="Lùi 1 ngày"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -424,7 +486,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
             <button
               type="button"
               onClick={() => handleShiftDate(1)}
-              className="p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 transition cursor-pointer"
+              className="p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition cursor-pointer"
               title="Tiến 1 ngày"
             >
               <ChevronRight className="w-4 h-4" />
@@ -434,7 +496,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedDate(todayDateStr)}
-                className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 text-xs font-bold border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 transition cursor-pointer"
+                className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 text-xs font-bold border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition cursor-pointer"
               >
                 Hôm nay
               </button>
@@ -453,8 +515,8 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
               onChange={(e) => setSelectedClassFilter(e.target.value)}
               className="px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 outline-none cursor-pointer"
             >
-              <option value="all">-- Tất cả các lớp ({classes.length}) --</option>
-              {classes.map((c) => (
+              <option value="all">-- Tất cả các lớp ({activeClasses.length}) --</option>
+              {activeClasses.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
@@ -617,7 +679,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
                                   className={`py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 border cursor-pointer ${
                                     currentRec.status === "attended"
                                       ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
-                                      : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-emerald-50"
+                                      : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
                                   }`}
                                 >
                                   <CheckCircle2 className="w-3.5 h-3.5" />
@@ -632,7 +694,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
                                   className={`py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 border cursor-pointer ${
                                     currentRec.status === "absent_excused"
                                       ? "bg-amber-500 text-white border-amber-500 shadow-sm"
-                                      : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-amber-50"
+                                      : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-amber-50 dark:hover:bg-amber-950/40"
                                   }`}
                                 >
                                   <Clock className="w-3.5 h-3.5" />
@@ -647,7 +709,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
                                   className={`py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 border cursor-pointer ${
                                     currentRec.status === "absent_unexcused"
                                       ? "bg-rose-600 text-white border-rose-600 shadow-sm"
-                                      : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-rose-50"
+                                      : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                                   }`}
                                 >
                                   <X className="w-3.5 h-3.5" />
@@ -680,7 +742,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
                                       st.subject_name || shift.class_name
                                     )
                                   }
-                                  className="flex items-center gap-1 px-2.5 py-0.5 text-[10.5px] font-bold rounded-lg bg-gradient-to-r from-purple-50 to-indigo-50 dark:from-purple-950/40 dark:to-indigo-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800/80 hover:from-purple-100 hover:to-indigo-100 transition shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
+                                  className="flex items-center gap-1 px-2.5 py-0.5 text-[10.5px] font-bold rounded-lg bg-gradient-to-r from-purple-50 to-indigo-50 dark:from-purple-950/40 dark:to-indigo-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800/80 hover:from-purple-100 hover:to-indigo-100 dark:hover:from-purple-900/50 dark:hover:to-indigo-900/50 transition shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
                                   title="Bấm để AI tự động soạn nhận xét sư phạm và dặn dò bài tập về nhà"
                                 >
                                   <Sparkles
@@ -742,6 +804,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
                               shift.class_id,
                               shift.teacher_id,
                               shift.start_time,
+                              shift.end_time,
                               shift.students
                             )
                           }
@@ -767,7 +830,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-5 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-xs hover:bg-slate-300 transition cursor-pointer"
+              className="px-5 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-xs hover:bg-slate-300 dark:hover:bg-slate-700 transition cursor-pointer"
             >
               Đóng
             </button>

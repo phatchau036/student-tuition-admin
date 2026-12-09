@@ -79,6 +79,19 @@ export function countCoveredMonths(startPeriod: string, endPeriod: string): numb
   return Math.max(1, (y2 - y1) * 12 + (m2 - m1) + 1);
 }
 
+/** Quy đổi chu kỳ gói học phí (`month` hoặc `week`) về số tháng tương đương (tối thiểu 1). */
+export function getPackageCycleMonths(
+  cycleUnit?: string | null,
+  cycleValue?: number | null
+): number {
+  const val = Number(cycleValue || 0);
+  if (!Number.isFinite(val) || val <= 1) return 1;
+  if (String(cycleUnit || "month") === "week") {
+    return Math.max(1, Math.round(val / 4));
+  }
+  return Math.max(1, Math.round(val));
+}
+
 /** Tính số tiền tương ứng theo tỷ lệ tháng khi co ngắn hoặc tách chu kỳ thanh toán. */
 export function proRatePaymentAmount(
   totalAmount: number,

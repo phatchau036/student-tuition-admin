@@ -68,7 +68,8 @@ export function decodeSchoolAdminToken(token: string): DecodedSchoolAdminToken |
   if (!token) return null;
 
   const isSigned = token.includes(".");
-  const strict = (process.env.SESSION_STRICT || "").toLowerCase() === "on";
+  // Mặc định bắt buộc chữ ký HMAC; chỉ chấp nhận legacy unsigned khi chủ động đặt SESSION_STRICT=off
+  const strict = (process.env.SESSION_STRICT || "on").toLowerCase() !== "off";
   if (!isSigned && strict) return null;
 
   let payload: string;

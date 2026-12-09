@@ -96,3 +96,4 @@ Toàn hệ thống: settings (Key-Value toàn cục) · system_feedbacks · syst
 | 2026-11-30 | v2.15.0 | Tách bạch giờ mở cửa cơ sở (`time_slots`) khỏi sĩ số lớp (`classes.max_students` SSOT + `crowded_threshold_percent`) và đồng bộ cấu hình 4 phân nhóm tại `schoolSettings.ts` |
 | 2026-12-01 | v2.15.1 | Thêm `schools.reconciliation_mode` (cô lập theo cơ sở), `sepay_transactions.match_note` và migration backfill `students.student_code` cho học sinh cũ |
 | 2026-12-05 | v2.15.2 | Gỡ tự gán gói học phí toàn cục trong `seed.ts`; bổ sung `migrate-school-catalog.ts` (`healCrossSchoolStudentCatalogs` + `validateStudentCatalogScope`) chuẩn hóa `subject_id`/`level_id`/`tuition_package_id` đa chi nhánh & dọn FK khi xóa danh mục |
+| 2026-12-09 | v2.15.3 | Bổ sung 7 cột cấu hình vận hành & thông báo Zalo cô lập theo từng cơ sở trên bảng `schools` (`safeMigration` tại `schema-migrations.ts`, đồng bộ qua `schoolSettings.ts` & `schoolCatalogSync.ts`) |

@@ -39,6 +39,8 @@ export const ParentFeedbackInboxModal: React.FC<ParentFeedbackInboxModalProps> =
         const list = json.data as ParentFeedback[];
         setFeedbacks(list);
         onUnreadCountChange?.(list.filter((f) => f.status === "pending").length);
+      } else {
+        showToast(json.message || "Không có quyền xem hộp thư phụ huynh!", "error");
       }
     } catch {
       showToast("Không thể tải hộp thư phụ huynh!", "error");
