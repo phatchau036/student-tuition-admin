@@ -19,7 +19,7 @@ import { revokePaidMonth } from "@/server/services/payments.service";
 import { grantHoursForPeriodUtil } from "@/lib/wallet";
 import { getVietnamNowParts } from "@/lib/sepayWebhookParser";
 import { requireAdminPermission, resolveSchoolScopeForAdmin } from "@/lib/authHelper";
-import { getSchoolSettings } from "@/server/settings/schoolSettings";
+import { resolveEffectiveBaseTuition } from "@/server/settings/schoolSettings";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/reconciliation/summary");
@@ -42,19 +42,8 @@ export async function handleReconciliationSummaryGet(req: Request) {
       url.searchParams.get("school_id")
     );
 
-    // 1. Get Base Tuition theo cơ sở (Nếu <= 0 thì tự động lấy từ gói tháng 1m hoặc 1.000.000đ)
-    const schoolSettings = await getSchoolSettings(schoolId);
-    let baseTuition = schoolSettings.base_tuition;
-    if (baseTuition <= 0) {
-      const defaultPkgRes = await db.execute({
-        sql: `SELECT amount FROM tuition_packages
-              WHERE cycle_unit = 'month' AND cycle_value = 1
-                AND (school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default')))
-              LIMIT 1`,
-        args: [schoolId, schoolId],
-      });
-      baseTuition = defaultPkgRes.rows.length > 0 ? Number(defaultPkgRes.rows[0].amount) : 1000000;
-    }
+    // 1. Get Base Tuition theo cơ sở (ưu tiên cấu hình cơ sở -> gói 1 tháng đang bật -> 1.000.000đ)
+    const baseTuition = await resolveEffectiveBaseTuition(schoolId);
 
     // 2. Get All Students for this school
     const studentsRes = await db.execute({
@@ -97,9 +86,21 @@ export async function handleReconciliationSummaryGet(req: Request) {
     });
     const paidStudentIds = new Set<string>();
     const paidRecordsMap: Record<string, Record<string, unknown>> = {};
+    const paidAmountByStudent: Record<string, number> = {};
     for (const row of paymentsRes.rows) {
-      paidStudentIds.add(String(row.student_id));
-      paidRecordsMap[String(row.student_id)] = row as unknown as Record<string, unknown>;
+      const sid = String(row.student_id);
+      paidStudentIds.add(sid);
+      if (!paidRecordsMap[sid]) {
+        paidRecordsMap[sid] = row as unknown as Record<string, unknown>;
+      }
+      if (row.amount !== undefined && row.amount !== null) {
+        const covered =
+          row.start_period && row.end_period
+            ? Math.max(1, countCoveredMonths(String(row.start_period), String(row.end_period)))
+            : 1;
+        paidAmountByStudent[sid] =
+          (paidAmountByStudent[sid] || 0) + Math.round(Number(row.amount) / covered);
+      }
     }
 
     // 5. Calculate statistics
@@ -107,6 +108,7 @@ export async function handleReconciliationSummaryGet(req: Request) {
     let totalActualRevenue = 0;
     let totalUnpaidRevenue = 0;
     let paidCount = 0;
+    let paidStudyingCount = 0;
     let unpaidCount = 0;
     let studyingCount = 0;
     let reservedCount = 0;
@@ -122,10 +124,15 @@ export async function handleReconciliationSummaryGet(req: Request) {
       else if (status === "reserved") reservedCount++;
       else if (status === "dropped") droppedCount++;
 
-      // Tiền học phí phải đóng của tháng (tính theo gói hoặc học phí chuẩn, kèm chiết khấu nếu có)
-      const pkgAmount = Number(row.package_amount || 0);
+      // Tiền học phí phải đóng của tháng (hỗ trợ gói học bổng 0đ, kèm phụ thu level & chiết khấu)
+      const hasPkg =
+        Boolean(row.tuition_package_id) &&
+        row.package_amount !== null &&
+        row.package_amount !== undefined &&
+        Number(row.package_amount) >= 0;
+      const pkgAmount = hasPkg ? Number(row.package_amount) : 0;
       const breakdown = calculateStudentTuition({
-        packageAmount: row.tuition_package_id && pkgAmount > 0 ? pkgAmount : null,
+        packageAmount: hasPkg ? pkgAmount : null,
         packageName: row.package_name ? String(row.package_name) : null,
         baseTuition,
         levelSurcharge: Number(row.level_surcharge || 0),
@@ -135,13 +142,12 @@ export async function handleReconciliationSummaryGet(req: Request) {
         discountPercent: Number(row.discount_percent || 0),
       });
       const stdTuition = breakdown.finalTuition;
-      const pkgCycleMonths =
-        row.tuition_package_id && pkgAmount > 0
-          ? getPackageCycleMonths(
-              row.package_cycle_unit ? String(row.package_cycle_unit) : "month",
-              Number(row.package_cycle_value || 1)
-            )
-          : 1;
+      const pkgCycleMonths = hasPkg
+        ? getPackageCycleMonths(
+            row.package_cycle_unit ? String(row.package_cycle_unit) : "month",
+            Number(row.package_cycle_value || 1)
+          )
+        : 1;
       const monthlyStdTuition = Math.round(stdTuition / pkgCycleMonths);
       const studentFee =
         overridesMap[studentId] !== undefined ? overridesMap[studentId] : monthlyStdTuition;
@@ -154,17 +160,10 @@ export async function handleReconciliationSummaryGet(req: Request) {
       const isPaid = paidStudentIds.has(studentId);
       if (isPaid) {
         paidCount++;
-        const payRecord = paidRecordsMap[studentId];
-        const coveredMonths =
-          payRecord && payRecord.start_period && payRecord.end_period
-            ? Math.max(
-                1,
-                countCoveredMonths(String(payRecord.start_period), String(payRecord.end_period))
-              )
-            : 1;
+        if (status === "studying") paidStudyingCount++;
         const actualPaid =
-          payRecord && payRecord.amount !== undefined && payRecord.amount !== null
-            ? Math.round(Number(payRecord.amount) / coveredMonths)
+          paidAmountByStudent[studentId] !== undefined
+            ? paidAmountByStudent[studentId]
             : studentFee;
         totalActualRevenue += actualPaid;
       } else {
@@ -222,6 +221,7 @@ export async function handleReconciliationSummaryGet(req: Request) {
           reserved_students: reservedCount,
           dropped_students: droppedCount,
           paid_count: paidCount,
+          paid_studying_count: paidStudyingCount,
           unpaid_count: unpaidCount,
           total_expected_revenue: totalExpectedRevenue,
           total_actual_revenue: totalActualRevenue,
@@ -349,9 +349,11 @@ export async function handleReconciliationSummaryPost(req: Request) {
       }
 
       const stRes = await db.execute({
-        sql: `SELECT s.*, p.name AS package_name, p.cycle_unit, p.cycle_value
+        sql: `SELECT s.*, p.name AS package_name, p.amount AS package_amount, p.cycle_unit, p.cycle_value,
+                     l.level_name, l.surcharge_amount AS level_surcharge, l.surcharge_type AS level_surcharge_type
               FROM students s
               LEFT JOIN tuition_packages p ON s.tuition_package_id = p.id
+              LEFT JOIN level_surcharges l ON s.level_id = l.id
               WHERE s.id = ? LIMIT 1`,
         args: [studentId],
       });
@@ -370,11 +372,38 @@ export async function handleReconciliationSummaryPost(req: Request) {
         );
       }
 
-      let cycleMonths = 1;
-      if (st.cycle_unit === "week") {
-        cycleMonths = Math.max(1, Math.round(Number(st.cycle_value || 4) / 4));
-      } else if (st.cycle_value) {
-        cycleMonths = Math.max(1, Number(st.cycle_value));
+      let cycleMonths = getPackageCycleMonths(
+        st.cycle_unit ? String(st.cycle_unit) : "month",
+        Number(st.cycle_value || 1)
+      );
+      const ovRes = await db.execute({
+        sql: "SELECT amount FROM student_monthly_tuitions WHERE student_id = ? AND month = ? LIMIT 1",
+        args: [studentId, targetMonth],
+      });
+      const transferAmtCheck = Number(tx.transfer_amount || 0);
+      if (ovRes.rows.length > 0) {
+        cycleMonths = 1;
+      } else if (cycleMonths > 1 && transferAmtCheck > 0) {
+        const effBase = await resolveEffectiveBaseTuition(schoolId);
+        const hasPkg =
+          Boolean(st.tuition_package_id) &&
+          st.package_amount !== null &&
+          st.package_amount !== undefined &&
+          Number(st.package_amount) >= 0;
+        const calc = calculateStudentTuition({
+          packageAmount: hasPkg ? Number(st.package_amount) : null,
+          packageName: st.package_name ? String(st.package_name) : null,
+          baseTuition: effBase,
+          levelSurcharge: Number(st.level_surcharge || 0),
+          levelSurchargeType: (st.level_surcharge_type as "fixed" | "percent") || "fixed",
+          levelName: st.level_name ? String(st.level_name) : null,
+          isDiscountEnabled: Number(st.is_discount_enabled || 0),
+          discountPercent: Number(st.discount_percent || 0),
+        });
+        const oneMonthStd = Math.round(calc.finalTuition / cycleMonths);
+        if (oneMonthStd > 0 && transferAmtCheck <= oneMonthStd * 1.35) {
+          cycleMonths = 1;
+        }
       }
       const endPeriod = computeEndMonth(targetMonth, cycleMonths);
 

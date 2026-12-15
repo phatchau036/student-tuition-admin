@@ -1,10 +1,18 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { Student, Teacher, ClassRoom, AttendanceRecordInput, DbRow } from "@/lib/types";
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import { Student, Teacher, ClassRoom, DbRow } from "@/lib/types";
 import { getDayNameVi, getTodayDateStr } from "@/lib/tuition";
-import { isTimeOverlap, studentOverlapsShiftOnDay, timeToMinutes } from "@/lib/shiftDetection";
-import { getStudentShiftIntervalsOnDay } from "@/lib/studentShiftMatcher";
+import {
+  AttendanceEntryState,
+  DailyMakeupAttendanceItem,
+  DailyShiftBlock,
+  LoadedLessonEntry,
+  buildDailyShifts,
+  buildShiftRecordsPayload,
+  hydrateAttendanceMapWithShifts,
+  parseLoadedLessons,
+} from "@/features/schedule/utils/dailyAttendanceUtils";
 import { useToast } from "@/components/ui/Toast";
 import {
   CheckCircle2,
@@ -57,22 +65,14 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [todayDateStr, setTodayDateStr] = useState<string>("");
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>("all");
-  const [attendanceMap, setAttendanceMap] = useState<
-    Record<
-      string,
-      {
-        status: "attended" | "absent_excused" | "absent_unexcused";
-        teacher_notes: string;
-        homework: string;
-        rating: number;
-        isMarked: boolean;
-        created_by?: string;
-      }
-    >
-  >({});
+  const [rawLessonsMap, setRawLessonsMap] = useState<Record<string, AttendanceEntryState>>({});
+  const [lessonsByStudent, setLessonsByStudent] = useState<Record<string, LoadedLessonEntry[]>>({});
+  const [makeupsList, setMakeupsList] = useState<DailyMakeupAttendanceItem[]>([]);
+  const [userEditsMap, setUserEditsMap] = useState<Record<string, AttendanceEntryState>>({});
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccessShiftId, setSavedSuccessShiftId] = useState<string | null>(null);
   const [loadingAiKey, setLoadingAiKey] = useState<string | null>(null);
+  const loadSeqRef = useRef(0);
 
   // Initialize date on mount or when opening modal
   useEffect(() => {
@@ -90,30 +90,36 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
   // Load attendance data from backend when date changes
   const loadAttendance = async (dateStr: string) => {
     if (!dateStr) return;
+    const reqSeq = ++loadSeqRef.current;
+    setUserEditsMap({});
     try {
       const q = schoolId ? `&school_id=${encodeURIComponent(schoolId)}` : "";
       const res = await fetch(`/api/admin/attendance?date=${dateStr}${q}`, {
         headers: getAuthHeaders(),
       });
       const json = await res.json();
-      if (json.success && json.data?.lessons_map) {
-        const nextMap: DbRow = {};
-        for (const [key, lesson] of Object.entries(json.data.lessons_map as DbRow)) {
-          nextMap[key] = {
-            status: lesson.status || "attended",
-            teacher_notes: lesson.teacher_notes || "",
-            homework: lesson.homework || "",
-            rating: lesson.rating || 5,
-            isMarked: true,
-            created_by: lesson.created_by || "teacher",
-          };
-        }
-        setAttendanceMap(nextMap);
+      if (reqSeq !== loadSeqRef.current) return;
+      if (json.success && json.data) {
+        const parsed = parseLoadedLessons((json.data.lessons_map as DbRow) || {});
+        setRawLessonsMap(parsed.initialMap);
+        setLessonsByStudent(parsed.lessonsByStudent);
+        setMakeupsList(
+          Array.isArray(json.data.makeups_list)
+            ? (json.data.makeups_list as DailyMakeupAttendanceItem[])
+            : []
+        );
       } else {
-        setAttendanceMap({});
+        setRawLessonsMap({});
+        setLessonsByStudent({});
+        setMakeupsList([]);
       }
     } catch {
-      showToast("Không thể tải thông tin điểm danh của ngày!", "error");
+      if (reqSeq === loadSeqRef.current) {
+        setRawLessonsMap({});
+        setLessonsByStudent({});
+        setMakeupsList([]);
+        showToast("Không thể tải thông tin điểm danh của ngày!", "error");
+      }
     }
   };
 
@@ -125,12 +131,50 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component, chỉ gọi khi mở modal/đổi ngày hoặc Dashboard làm mới.
   }, [isOpen, inlineMode, selectedDate, schoolId, refreshVersion]);
 
-  if (!isOpen && !inlineMode) return null;
-
   const dateToUse = selectedDate || todayDateStr || getTodayDateStr();
   const dayName = getDayNameVi(dateToUse);
   const [y, m, d] = dateToUse.split("-");
   const isToday = Boolean(todayDateStr && dateToUse === todayDateStr);
+  const activeClasses = useMemo(
+    () => (classes || []).filter((cls) => cls && cls.status !== "closed"),
+    [classes]
+  );
+
+  const shiftsToday = useMemo(
+    () =>
+      buildDailyShifts({
+        activeClasses,
+        selectedClassFilter,
+        teachers,
+        students,
+        lessonsByStudent,
+        makeupsList,
+        dayName,
+        defaultMinutesPerSession,
+      }),
+    [
+      activeClasses,
+      selectedClassFilter,
+      teachers,
+      students,
+      lessonsByStudent,
+      makeupsList,
+      dayName,
+      defaultMinutesPerSession,
+    ]
+  );
+
+  const attendanceMap = useMemo(() => {
+    const hydrated = hydrateAttendanceMapWithShifts(
+      rawLessonsMap,
+      lessonsByStudent,
+      makeupsList,
+      shiftsToday
+    );
+    return { ...hydrated, ...userEditsMap };
+  }, [rawLessonsMap, lessonsByStudent, makeupsList, shiftsToday, userEditsMap]);
+
+  if (!isOpen && !inlineMode) return null;
 
   const handleShiftDate = (offsetDays: number) => {
     const [cy, cm, cd] = dateToUse.split("-").map(Number);
@@ -142,14 +186,15 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
   };
 
   const handleUpdateRecord = (key: string, field: string, value: string | number) => {
-    setAttendanceMap((prev) => {
-      const current = prev[key] || {
-        status: "attended",
-        teacher_notes: "",
-        homework: "",
-        rating: 5,
-        isMarked: false,
-      };
+    setUserEditsMap((prev) => {
+      const current = prev[key] ||
+        attendanceMap[key] || {
+          status: "attended",
+          teacher_notes: "",
+          homework: "",
+          rating: 5,
+          isMarked: false,
+        };
       return {
         ...prev,
         [key]: {
@@ -183,10 +228,10 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
       });
       const data = await res.json();
       if (data.success) {
-        setAttendanceMap((prev) => ({
+        setUserEditsMap((prev) => ({
           ...prev,
           [recordKey]: {
-            ...current,
+            ...(prev[recordKey] || current),
             teacher_notes: data.teacher_notes || current.teacher_notes,
             homework: data.homework || current.homework,
           },
@@ -202,196 +247,11 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
     }
   };
 
-  const activeClasses = (classes || []).filter((cls) => cls && cls.status !== "closed");
-
-  // Lọc ra các ca học mở trong ngày hôm nay theo các lớp đang hoạt động
-  const shiftsToday = activeClasses
-    .filter((cls) => selectedClassFilter === "all" || cls.id === selectedClassFilter)
-    .flatMap((cls) => {
-      let schList: Array<{ day: string; start_time: string; end_time: string }> = [];
-      try {
-        if (cls.schedule_json) {
-          const parsed = JSON.parse(String(cls.schedule_json));
-          if (Array.isArray(parsed)) schList = parsed;
-        }
-      } catch {
-        /* Bỏ qua có chủ đích: lỗi không ảnh hưởng luồng chính. */
-      }
-
-      let assList: Array<{
-        teacher_id: string;
-        day?: string;
-        start_time: string;
-        end_time: string;
-        role?: string;
-      }> = [];
-      try {
-        if (cls.teacher_assignments_json) {
-          const parsed = JSON.parse(String(cls.teacher_assignments_json));
-          if (Array.isArray(parsed)) assList = parsed;
-        }
-      } catch {
-        /* Bỏ qua có chủ đích: lỗi không ảnh hưởng luồng chính. */
-      }
-
-      const matchesToday = (d?: string) =>
-        !d ||
-        d === "Tất cả các ngày" ||
-        d === dayName ||
-        (typeof d === "string" && d.includes(dayName));
-
-      const matchingSchedules = schList.filter((sc) => sc && matchesToday(sc.day));
-      if (schList.length > 0 && matchingSchedules.length === 0) return [];
-
-      const matchingAssignments = assList.filter(
-        (a) =>
-          a &&
-          a.start_time &&
-          a.end_time &&
-          matchesToday(a.day) &&
-          (matchingSchedules.length === 0 ||
-            matchingSchedules.some((sc) =>
-              isTimeOverlap(sc.start_time, sc.end_time, a.start_time, a.end_time)
-            ))
-      );
-
-      const effectiveSlots: Array<{
-        start_time: string;
-        end_time: string;
-        teacher_id?: string;
-      }> =
-        matchingAssignments.length > 0
-          ? matchingAssignments.map((a) => ({
-              start_time: a.start_time,
-              end_time: a.end_time,
-              teacher_id: a.teacher_id || cls.teacher_id,
-            }))
-          : matchingSchedules.map((sc) => {
-              const matchedAss = assList.find(
-                (a) =>
-                  a &&
-                  matchesToday(a.day) &&
-                  isTimeOverlap(sc.start_time, sc.end_time, a.start_time, a.end_time)
-              );
-              return {
-                start_time: sc.start_time,
-                end_time: sc.end_time,
-                teacher_id: matchedAss?.teacher_id || cls.teacher_id,
-              };
-            });
-
-      return effectiveSlots.map((sc, slotIdx) => {
-        const teacherId = sc.teacher_id || cls.teacher_id;
-        let teacherName = cls.teacher_name || "Chưa phân công";
-        if (teacherId) {
-          const tc = (teachers || []).find((t) => t && t.id === teacherId);
-          if (tc) teacherName = tc.name;
-        }
-
-        // Lọc học sinh trong lớp học khớp đúng Thứ và giao thoa khung giờ ca học
-        const classStudents = (students || []).filter((st) => {
-          if (!st) return false;
-          if (
-            st.class_id !== cls.id &&
-            (Boolean(st.class_id) || !teacherId || st.teacher_id !== teacherId)
-          )
-            return false;
-          if (st.status === "dropped") return false;
-
-          const hasCustomSchedule = Boolean(
-            (st.schedule_details_json &&
-              String(st.schedule_details_json).trim() !== "" &&
-              String(st.schedule_details_json).trim() !== "[]") ||
-            (st.study_time_detail &&
-              String(st.study_time_detail).trim() !== "" &&
-              !String(st.study_time_detail).toLowerCase().includes("linh hoạt")) ||
-            (st.registered_days &&
-              typeof st.registered_days === "string" &&
-              st.registered_days.trim() !== "")
-          );
-          if (!hasCustomSchedule) return true;
-          return studentOverlapsShiftOnDay(st, dayName, sc.start_time, sc.end_time);
-        });
-
-        return {
-          id: `shift-${cls.id}-${dayName}-${sc.start_time}-${sc.end_time}-${teacherId || slotIdx}`,
-          class_id: cls.id,
-          class_name: cls.name,
-          room: cls.room,
-          start_time: sc.start_time,
-          end_time: sc.end_time,
-          teacher_name: teacherName,
-          teacher_id: teacherId,
-          students: classStudents,
-        };
-      });
-    });
-
-  const resolvePlannedMinutesForStudent = (
-    st: Student,
-    shiftStart: string,
-    shiftEnd: string
-  ): number => {
-    const { intervals, hasExplicitSchedule } = getStudentShiftIntervalsOnDay(
-      st,
-      dayName,
-      0,
-      24 * 60,
-      { fallbackToDefaultShift: false }
-    );
-    if (hasExplicitSchedule && intervals.length > 0) {
-      const sMin = timeToMinutes(shiftStart);
-      const eMin = timeToMinutes(shiftEnd);
-      const overlapping = intervals.filter(
-        (iv) => Math.max(iv.startMin, sMin) < Math.min(iv.endMin, eMin)
-      );
-      if (overlapping.length > 0) {
-        const total = overlapping.reduce(
-          (sum, iv) => sum + Math.max(0, iv.endMin - iv.startMin),
-          0
-        );
-        if (total > 0) return total;
-      }
-    }
-    const hrs = Number(st.hours_per_week || 0);
-    const sess = Number(st.sessions_per_week || 0);
-    if (hrs > 0 && sess > 0) {
-      return Math.round((hrs / sess) * 60);
-    }
-    return defaultMinutesPerSession;
-  };
-
-  const handleSaveShiftAttendance = async (
-    shiftId: string,
-    shiftClassId: string,
-    shiftTeacherId: string | undefined,
-    shiftStartTime: string,
-    shiftEndTime: string,
-    shiftStudents: Student[]
-  ) => {
-    if (shiftStudents.length === 0) return;
+  const handleSaveShiftAttendance = async (shift: DailyShiftBlock) => {
+    if (shift.rows.length === 0) return;
     try {
       setIsSaving(true);
-      const recordsToSave: AttendanceRecordInput[] = shiftStudents.map((st) => {
-        const key = `${st.id}_${shiftStartTime}`;
-        const rec = attendanceMap[key] || {
-          status: "attended",
-          teacher_notes: "",
-          homework: "",
-          rating: 5,
-        };
-        return {
-          student_id: st.id,
-          class_id: shiftClassId,
-          teacher_id: shiftTeacherId || undefined,
-          start_time: shiftStartTime,
-          planned_minutes: resolvePlannedMinutesForStudent(st, shiftStartTime, shiftEndTime),
-          status: rec.status,
-          teacher_notes: rec.teacher_notes,
-          homework: rec.homework,
-          rating: rec.rating,
-        };
-      });
+      const recordsToSave = buildShiftRecordsPayload(shift, attendanceMap);
 
       const res = await fetch("/api/admin/attendance", {
         method: "POST",
@@ -406,7 +266,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
       const json = await res.json();
       if (json.success) {
         showToast(json.message, "success");
-        setSavedSuccessShiftId(shiftId);
+        setSavedSuccessShiftId(shift.id);
         setTimeout(() => setSavedSuccessShiftId(null), 3000);
         loadAttendance(dateToUse);
         onRefresh?.();
@@ -571,19 +431,20 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
                       </div>
 
                       <span className="text-xs font-bold px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                        {shift.students.length} học viên trong ca
+                        {shift.rows.length} học viên trong ca
                       </span>
                     </div>
 
                     {/* Danh sách học sinh trong ca */}
-                    {shift.students.length === 0 ? (
+                    {shift.rows.length === 0 ? (
                       <p className="text-xs text-slate-400 italic py-2">
                         Chưa có học sinh nào đăng ký ca học này vào {dayName}.
                       </p>
                     ) : (
                       <div className="space-y-3">
-                        {shift.students.map((st) => {
-                          const recordKey = `${st.id}_${shift.start_time}`;
+                        {shift.rows.map((row) => {
+                          const st = row.student;
+                          const recordKey = row.recordKey;
                           const currentRec = attendanceMap[recordKey] || {
                             status: "attended",
                             teacher_notes: "",
@@ -594,7 +455,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
 
                           return (
                             <div
-                              key={st.id}
+                              key={row.rowKey}
                               className="p-4 rounded-2xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70 space-y-3"
                             >
                               {/* Header học sinh & Huy hiệu đã điểm danh */}
@@ -613,6 +474,14 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
                                           {st.student_code}
                                         </code>
                                       )}
+                                      {row.isMakeup && (
+                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-300 border border-purple-300 dark:border-purple-800">
+                                          Học bù
+                                          {row.makeupAbsenceDate
+                                            ? ` (nghỉ ${row.makeupAbsenceDate})`
+                                            : ""}
+                                        </span>
+                                      )}
                                       {/* Huy hiệu thông báo nếu đã điểm danh ngày hôm đó */}
                                       {currentRec.isMarked ? (
                                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300">
@@ -629,7 +498,9 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
                                             (
                                             {currentRec.created_by === "admin"
                                               ? "bởi Quản lý"
-                                              : "bởi Giáo viên"}
+                                              : currentRec.created_by === "parent"
+                                                ? "bởi Phụ huynh"
+                                                : "bởi Giáo viên"}
                                             )
                                           </span>
                                         </span>
@@ -640,7 +511,9 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
                                       )}
                                     </div>
                                     <p className="text-[11px] text-slate-400">
-                                      SĐT: {st.phone} {st.level_name && `• Level: ${st.level_name}`}
+                                      SĐT: {st.phone || "—"}{" "}
+                                      {st.level_name && `• Level: ${st.level_name}`} • Giờ vào:{" "}
+                                      {row.effectiveStartTime} ({row.plannedMinutes}p)
                                     </p>
                                   </div>
                                 </div>
@@ -718,13 +591,19 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
                               </div>
                               <p
                                 className={`text-[10.5px] font-medium mt-1 flex items-center gap-1 ${
-                                  currentRec.status === "absent_excused"
-                                    ? "text-amber-600 dark:text-amber-400"
-                                    : "text-slate-400 dark:text-slate-500"
+                                  row.isMakeup
+                                    ? "text-purple-600 dark:text-purple-400"
+                                    : currentRec.status === "absent_excused"
+                                      ? "text-amber-600 dark:text-amber-400"
+                                      : "text-slate-400 dark:text-slate-500"
                                 }`}
                               >
                                 <Clock className="w-3 h-3 shrink-0" />
-                                <span>Vắng có phép · Tự động cộng quỹ bù khi lưu điểm danh</span>
+                                <span>
+                                  {row.isMakeup
+                                    ? "Học bù · Chọn Có mặt để hoàn thành & khấu trừ quỹ giờ bù"
+                                    : "Vắng có phép · Tự động cộng quỹ bù khi lưu điểm danh"}
+                                </span>
                               </p>
 
                               {/* Tiêu đề & Nút AI Gợi Ý */}
@@ -786,7 +665,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
                     )}
 
                     {/* Nút lưu ca học */}
-                    {shift.students.length > 0 && (
+                    {shift.rows.length > 0 && (
                       <div className="pt-2 flex items-center justify-between border-t border-slate-100 dark:border-slate-800">
                         <div>
                           {isSaved && (
@@ -798,16 +677,7 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
                         <button
                           type="button"
                           disabled={isSaving}
-                          onClick={() =>
-                            handleSaveShiftAttendance(
-                              shift.id,
-                              shift.class_id,
-                              shift.teacher_id,
-                              shift.start_time,
-                              shift.end_time,
-                              shift.students
-                            )
-                          }
+                          onClick={() => handleSaveShiftAttendance(shift)}
                           className="flex items-center gap-1.5 px-4.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 disabled:opacity-50 transition cursor-pointer"
                         >
                           <Save className="w-3.5 h-3.5" />

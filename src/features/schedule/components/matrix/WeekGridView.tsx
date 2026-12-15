@@ -254,7 +254,9 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                             entries.map(
                               ({ student, timeDetail, subjectName, teacherId, isContinuing }) => {
                                 const isUnassigned = teacherId === "unassigned";
-                                const isOverdue = canViewTuition && Boolean(student.is_overdue);
+                                const isReserved = student.status === "reserved";
+                                const isOverdue =
+                                  canViewTuition && !isReserved && Boolean(student.is_overdue);
                                 const isHighlighted =
                                   hoveredStudentId && hoveredStudentId === student.id;
                                 const isDimmed =
@@ -273,6 +275,8 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                                     key={`${student.id}_${hour}_${isContinuing ? "cont" : "start"}`}
                                     onClick={(e) => {
                                       e.stopPropagation();
+                                      onHoverStudentId(null);
+                                      onSetHoveredStudent(null);
                                       onSelectStudent(student);
                                     }}
                                     onMouseEnter={(e) => {
@@ -285,6 +289,7 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                                           : timeDetail,
                                         subjectName,
                                         x: rect.right + 10,
+                                        leftX: rect.left,
                                         y: rect.top,
                                       });
                                     }}
@@ -337,6 +342,11 @@ export const WeekGridView: React.FC<WeekGridViewProps> = ({
                                           {startClock}
                                         </span>
                                       ) : null}
+                                      {isReserved && (
+                                        <span className="text-[8.5px] font-extrabold text-amber-700 dark:text-amber-300 bg-amber-100/80 dark:bg-amber-950/60 border border-amber-300/70 dark:border-amber-700/70 px-1 rounded leading-tight">
+                                          BL
+                                        </span>
+                                      )}
                                       {isUnassigned && (
                                         <span
                                           className="text-[8.5px] font-extrabold text-amber-700 dark:text-amber-300 bg-amber-100/80 dark:bg-amber-950/60 border border-amber-300/70 dark:border-amber-700/70 px-1 rounded leading-tight"

@@ -82,6 +82,7 @@ export default function TeacherPortal() {
   const [allSchoolTeachers, setAllSchoolTeachers] = useState<{ id: string; name: string }[]>([]);
   const [isSubmittingLeave, setIsSubmittingLeave] = useState<boolean>(false);
   const hasLoadedTeachersRef = useRef(false);
+  const attendanceReqSeqRef = useRef(0);
 
   // Level Upgrade Modal
   const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
@@ -145,9 +146,7 @@ export default function TeacherPortal() {
     setZaloBotName(data.zalo_bot_name || "");
     setIsBotConfigured(Boolean(data.is_bot_configured));
     setTeacherLeaves(data.leaves || []);
-    if (data.teacher?.zalo_chat_id) {
-      setZaloChatIdInput(data.teacher.zalo_chat_id);
-    }
+    setZaloChatIdInput(data.teacher?.zalo_chat_id || "");
   };
 
   const loadAllSchoolTeachers = async () => {
@@ -321,6 +320,10 @@ export default function TeacherPortal() {
     setMakeups([]);
     setTeacherLeaves([]);
     setAllSchoolTeachers([]);
+    setAttendanceRecords({});
+    setSavedRecordKeys(new Set());
+    setDirtyRecordKeys(new Set());
+    setZaloChatIdInput("");
     setInputPhone("");
     setInputPassword("");
     showToast("Đã đăng xuất khỏi Cổng Giáo Viên", "success");
@@ -351,13 +354,16 @@ export default function TeacherPortal() {
   };
 
   const loadAttendanceForDate = async (teacherId: string, dateStr: string) => {
+    const reqId = ++attendanceReqSeqRef.current;
     try {
       const res = await fetch(
         `/api/teacher?teacher_id=${encodeURIComponent(teacherId)}&date=${encodeURIComponent(dateStr)}`,
         { headers: getTeacherHeaders(false) }
       );
+      if (reqId !== attendanceReqSeqRef.current) return;
       if (handleTeacherUnauthorized(res)) return;
       const json = await res.json();
+      if (reqId !== attendanceReqSeqRef.current) return;
       if (json.success && json.data) {
         if (Array.isArray(json.data.students)) setStudents(json.data.students);
         if (Array.isArray(json.data.makeups)) setMakeups(json.data.makeups);
@@ -377,6 +383,10 @@ export default function TeacherPortal() {
         setAttendanceRecords(recordsMap);
         setSavedRecordKeys(keys);
         setDirtyRecordKeys(new Set());
+      } else {
+        setAttendanceRecords({});
+        setSavedRecordKeys(new Set());
+        setDirtyRecordKeys(new Set());
       }
     } catch {
       /* Bỏ qua lỗi phụ khi tải điểm danh theo ngày */
@@ -385,7 +395,10 @@ export default function TeacherPortal() {
 
   useEffect(() => {
     if (isLoggedIn && activeTeacher?.id && selectedAttendanceDate) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- Tải danh sách điểm danh mỗi khi đổi ngày hoặc giáo viên đăng nhập.
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Xóa dữ liệu điểm danh ngày cũ trước khi tải ngày mới.
+      setAttendanceRecords({});
+      setSavedRecordKeys(new Set());
+      setDirtyRecordKeys(new Set());
       loadAttendanceForDate("me", selectedAttendanceDate);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Gọi khi phiên đăng nhập & ngày điểm danh thay đổi.
@@ -464,9 +477,15 @@ export default function TeacherPortal() {
     if (!activeTeacher || shiftStudents.length === 0) return;
     try {
       setIsSavingAttendance(true);
+      const getRecordKey = (st: AttendanceShiftStudentInput) => {
+        const effectiveStartTime = st.start_time || shiftStartTime;
+        return st.is_makeup && st.makeup_id
+          ? `mk_${st.makeup_id}`
+          : `${st.id}_${effectiveStartTime}`;
+      };
       const recordsToSave = shiftStudents.map((st) => {
         const effectiveStartTime = st.start_time || shiftStartTime;
-        const key = `${st.id}_${effectiveStartTime}`;
+        const key = getRecordKey(st);
         const rec = attendanceRecords[key] || {
           status: "attended",
           teacher_notes: "",
@@ -477,7 +496,7 @@ export default function TeacherPortal() {
           student_id: st.id,
           class_id: shiftClassId || null,
           start_time: effectiveStartTime,
-          planned_minutes: DEFAULT_MINUTES_PER_SESSION,
+          planned_minutes: st.planned_minutes || DEFAULT_MINUTES_PER_SESSION,
           status: rec.status,
           teacher_notes: rec.teacher_notes,
           homework: rec.homework,
@@ -504,13 +523,12 @@ export default function TeacherPortal() {
         showToast(data.message, "success");
         setSavedRecordKeys((prev) => {
           const next = new Set(prev);
-          for (const st of shiftStudents) next.add(`${st.id}_${st.start_time || shiftStartTime}`);
+          for (const st of shiftStudents) next.add(getRecordKey(st));
           return next;
         });
         setDirtyRecordKeys((prev) => {
           const next = new Set(prev);
-          for (const st of shiftStudents)
-            next.delete(`${st.id}_${st.start_time || shiftStartTime}`);
+          for (const st of shiftStudents) next.delete(getRecordKey(st));
           return next;
         });
         setSavedSuccessShiftId(shiftId);

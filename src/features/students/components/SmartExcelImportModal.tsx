@@ -178,21 +178,39 @@ export const SmartExcelImportModal: React.FC<SmartExcelImportModalProps> = ({
           lower.includes("số đt"))
       ) {
         newMap.phone = col;
+        return;
+      }
+      if (
+        !newMap.studyTime &&
+        (lower.includes("giờ vào") ||
+          lower.includes("lịch học") ||
+          lower.includes("buổi học") ||
+          lower.includes("thời gian") ||
+          lower.includes("ca học") ||
+          lower.includes("giờ học"))
+      ) {
+        newMap.studyTime = col;
+        return;
       }
       if (
         !newMap.level &&
-        (lower.includes("lớp") ||
+        ((lower.includes("lớp") &&
+          !lower.includes("giờ") &&
+          !lower.includes("ca ") &&
+          !lower.includes("lịch")) ||
           lower.includes("level") ||
           lower.includes("trình độ") ||
           lower.includes("grade"))
       ) {
         newMap.level = col;
+        return;
       }
       if (
         !newMap.subject &&
         (lower.includes("môn") || lower.includes("nhạc cụ") || lower.includes("khóa học"))
       ) {
         newMap.subject = col;
+        return;
       }
       if (
         !newMap.teacher &&
@@ -203,6 +221,7 @@ export const SmartExcelImportModal: React.FC<SmartExcelImportModalProps> = ({
           lower.includes("gv"))
       ) {
         newMap.teacher = col;
+        return;
       }
       if (
         !newMap.startDate &&
@@ -212,15 +231,7 @@ export const SmartExcelImportModal: React.FC<SmartExcelImportModalProps> = ({
           lower.includes("ngày học"))
       ) {
         newMap.startDate = col;
-      }
-      if (
-        !newMap.studyTime &&
-        (lower.includes("giờ vào") ||
-          lower.includes("thời gian") ||
-          lower.includes("ca học") ||
-          lower.includes("giờ học"))
-      ) {
-        newMap.studyTime = col;
+        return;
       }
       if (
         !newMap.note &&

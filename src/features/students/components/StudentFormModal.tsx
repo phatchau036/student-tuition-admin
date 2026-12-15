@@ -12,7 +12,6 @@ import {
   Subject,
   SchedulePreset,
   ClassRoom,
-  DbRow,
 } from "@/lib/types";
 import { calculateStudentTuition, formatVND, getTodayDateStr } from "@/lib/tuition";
 import { checkClassCapacityForSchedule } from "@/lib/shiftDetection";
@@ -20,8 +19,16 @@ import {
   normalizeDayOfWeek,
   parseExplicitTimeRangeMinutes,
   resolveFormScheduleEntries,
+  sanitizeStudyTimeDetail,
 } from "@/lib/scheduleDetailParser";
 import { resolveStudentFormCatalogSelection } from "../utils/studentCatalogSelection";
+import {
+  FALLBACK_SCHEDULE_PRESETS,
+  buildCreateScheduleState,
+  buildEditScheduleState,
+  buildTimeRangeWithDuration,
+  extractClassDefaultSchedule,
+} from "../utils/studentFormHelpers";
 import { useToast } from "@/components/ui/Toast";
 import {
   ZaloRecentChatsModal,
@@ -44,6 +51,7 @@ import {
   Sparkles,
   BookOpen,
   Building2,
+  GraduationCap,
   Users,
   ShieldAlert,
   Lock,
@@ -67,20 +75,12 @@ interface StudentFormModalProps {
   schedulePresets?: SchedulePreset[];
   schoolId?: string;
   initialTeacherId?: string;
+  initialSubjectId?: string;
   initialClassId?: string;
   initialDay?: string;
   initialStartTime?: string;
   canManageTuition?: boolean;
   canViewTuition?: boolean;
-}
-
-// Helper to calculate hours between two times "09:00" and "10:30" => 1.5
-function calculateDurationHours(start: string, end: string): number {
-  if (!start || !end) return 1;
-  const [sh, sm] = start.split(":").map(Number);
-  const [eh, em] = end.split(":").map(Number);
-  const diffMinutes = eh * 60 + em - (sh * 60 + sm);
-  return Math.max(0.5, Math.round((diffMinutes / 60) * 10) / 10);
 }
 
 export const StudentFormModal: React.FC<StudentFormModalProps> = ({
@@ -100,6 +100,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
   schedulePresets = [],
   schoolId,
   initialTeacherId,
+  initialSubjectId,
   initialClassId,
   initialDay,
   initialStartTime,
@@ -127,6 +128,13 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
   const [sessionHours, setSessionHours] = useState<number>(1.5); // Thời lượng mỗi buổi theo kiểu lịch
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const [selectedPresetName, setSelectedPresetName] = useState<string>("");
+  const [hasTouchedSchedule, setHasTouchedSchedule] = useState(false);
+  const [allowOverCapacityOverride, setAllowOverCapacityOverride] = useState(false);
+  const [initialScheduleBaseline, setInitialScheduleBaseline] = useState<{
+    classId: string;
+    daysKey: string;
+    sessionTime: string;
+  } | null>(null);
 
   // Discount
   const [isDiscountEnabled, setIsDiscountEnabled] = useState(false);
@@ -204,53 +212,48 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     [studentToEdit, levels, subjects, tuitionPackages, classes]
   );
 
+  const effectivePresets = React.useMemo(
+    () =>
+      schedulePresets && schedulePresets.length > 0 ? schedulePresets : FALLBACK_SCHEDULE_PRESETS,
+    [schedulePresets]
+  );
+
+  const selectablePackages = React.useMemo(
+    () =>
+      tuitionPackages.filter(
+        (pkg) => pkg.is_active !== 0 || (tuitionPackageId && pkg.id === tuitionPackageId)
+      ),
+    [tuitionPackages, tuitionPackageId]
+  );
+
   useEffect(() => {
     if (studentToEdit) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo form một lần khi mount (modal remount bằng `key` mỗi lần mở/đổi học sinh), không đồng bộ theo prop.
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo form một lần khi mount (modal remount bằng `key` mỗi lần mở/đổi học sinh).
       setName(studentToEdit.name || "");
       setPhone(studentToEdit.phone || "");
       setZaloChatId(studentToEdit.zalo_chat_id || "");
       setShowZaloBotSection(Boolean(studentToEdit.zalo_chat_id));
       setLevelId(resolvedCatalog?.levelId || (levels[0]?.id ?? ""));
       setSubjectId(resolvedCatalog?.subjectId || "");
-      setClassId(resolvedCatalog?.classId || "");
+      const effectiveClassId = resolvedCatalog?.classId || "";
+      setClassId(effectiveClassId);
       setTimeSlotId(studentToEdit.time_slot_id || (timeSlots[0]?.id ?? ""));
-      const effectiveClassId = resolvedCatalog?.classId ?? (studentToEdit.class_id || "");
       setTeacherId(effectiveClassId ? "" : studentToEdit.teacher_id || "");
       setTuitionPackageId(resolvedCatalog?.tuitionPackageId || "");
       setStartDate(studentToEdit.start_date || "");
 
-      // sessions_per_week = 0: học viên đã được gỡ khỏi toàn bộ ca học -> không tự gợi ý lịch
-      const regDays =
-        studentToEdit.sessions_per_week === 0
-          ? []
-          : studentToEdit.registered_days
-            ? studentToEdit.registered_days
-                .split(",")
-                .map((d) => d.trim())
-                .filter(Boolean)
-            : ["Thứ 2", "Thứ 4", "Thứ 6"];
-      setSelectedDays(regDays);
+      const sched = buildEditScheduleState(studentToEdit, effectivePresets);
+      setSelectedDays(sched.selectedDays);
+      setSessionHours(sched.sessionHours);
+      setSelectedPresetId(sched.selectedPresetId);
+      setSelectedPresetName(sched.selectedPresetName);
+      setFixedSessionTime(sched.fixedSessionTime);
+      setInitialScheduleBaseline({
+        classId: effectiveClassId,
+        daysKey: sched.selectedDays.join("|"),
+        sessionTime: sched.fixedSessionTime.trim(),
+      });
 
-      const computedSessionH =
-        regDays.length > 0 && studentToEdit.hours_per_week
-          ? Math.round((Number(studentToEdit.hours_per_week) / regDays.length) * 10) / 10
-          : 1.5;
-      setSessionHours(computedSessionH);
-
-      const matchedPreset = schedulePresets.find(
-        (p) =>
-          (studentToEdit.schedule_preset_name && p.name === studentToEdit.schedule_preset_name) ||
-          (p.days.length === regDays.length && p.days.every((d) => regDays.includes(d)))
-      );
-      setSelectedPresetId(matchedPreset?.id || null);
-      setSelectedPresetName(studentToEdit.schedule_preset_name || matchedPreset?.name || "");
-
-      setFixedSessionTime(
-        studentToEdit.sessions_per_week === 0
-          ? studentToEdit.study_time_detail || ""
-          : studentToEdit.study_time_detail || "18:00 - 19:00"
-      );
       setIsDiscountEnabled(Boolean(studentToEdit.is_discount_enabled));
       setDiscountPercentInput(
         studentToEdit.discount_percent ? String(studentToEdit.discount_percent) : ""
@@ -266,129 +269,31 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       setTimeSlotId(timeSlots[0]?.id || "");
 
       let foundTeacher = initialTeacherId || "";
-      let foundSubject = subjects[0]?.id || "";
+      let foundSubject = initialSubjectId || subjects[0]?.id || "";
       if (initialClassObj) {
         if (initialClassObj.subject_id) foundSubject = initialClassObj.subject_id;
         if (initialClassObj.teacher_id) foundTeacher = initialClassObj.teacher_id;
       }
       setSubjectId(foundSubject);
-      setTeacherId(foundTeacher || teachers[0]?.id || "");
-      setTuitionPackageId(canManageTuition ? tuitionPackages[0]?.id || "" : "");
-      setStartDate(getTodayDateStr()); // Mặc định vào ngày hiện tại
+      // Không gán ngầm teachers[0] khi chưa chọn lớp & không truyền initialTeacherId
+      setTeacherId(initialClassId ? "" : foundTeacher);
+      const firstActivePkg = tuitionPackages.find((p) => p.is_active !== 0);
+      setTuitionPackageId(canManageTuition ? firstActivePkg?.id || "" : "");
+      setStartDate(getTodayDateStr());
 
-      const defaultPreset = schedulePresets.find((p) => p.is_default) || schedulePresets[0];
+      const sched = buildCreateScheduleState({
+        initialDay,
+        initialStartTime,
+        initialClassObj,
+        effectivePresets,
+      });
+      setSelectedDays(sched.selectedDays);
+      setSessionHours(sched.sessionHours);
+      setSelectedPresetId(sched.selectedPresetId);
+      setSelectedPresetName(sched.selectedPresetName);
+      setFixedSessionTime(sched.fixedSessionTime);
+      setInitialScheduleBaseline(null);
 
-      if (defaultPreset && !initialDay) {
-        setSelectedPresetId(defaultPreset.id);
-        setSelectedPresetName(defaultPreset.name);
-        const days =
-          defaultPreset.days && defaultPreset.days.length > 0
-            ? defaultPreset.days
-            : ["Thứ 2", "Thứ 4", "Thứ 6"];
-        setSelectedDays(days);
-        const hPerSession = defaultPreset.hours_per_session || 1.5;
-        setSessionHours(hPerSession);
-
-        const startH = defaultPreset.default_start_time || "18:00";
-        const [sH, sM] = startH.split(":").map(Number);
-        const endMinutesTotal = (sH || 18) * 60 + (sM || 0) + Math.round(hPerSession * 60);
-        const eH = Math.floor(endMinutesTotal / 60);
-        const eM = endMinutesTotal % 60;
-        const endH = `${String(eH).padStart(2, "0")}:${String(eM).padStart(2, "0")}`;
-        setFixedSessionTime(`${startH} - ${endH}`);
-      } else {
-        const targetDay = initialDay || "Thứ 2";
-        setSelectedDays([targetDay]);
-
-        const clickedStart = initialStartTime || "";
-
-        // Chuẩn hóa "HH:MM" để so khớp giờ lớp / phân công giáo viên
-        const normalizeHm = (value: unknown): string => {
-          const match = String(value || "").match(/(\d{1,2})\s*:\s*(\d{2})/);
-          if (!match) return "";
-          return `${String(parseInt(match[1], 10)).padStart(2, "0")}:${match[2]}`;
-        };
-        const toMinutes = (value: string): number => {
-          const [h, m] = value.split(":").map(Number);
-          return (h || 0) * 60 + (m || 0);
-        };
-
-        let startH = normalizeHm(clickedStart) || "18:00";
-        let endH = "";
-
-        if (initialClassObj) {
-          // 1) Ưu tiên ca dạy thực tế của lớp (teacher_assignments_json) bao phủ giờ đã bấm.
-          if (clickedStart && initialClassObj.teacher_assignments_json) {
-            try {
-              const parsed: unknown = JSON.parse(initialClassObj.teacher_assignments_json);
-              if (Array.isArray(parsed)) {
-                const clickedMinutes = toMinutes(normalizeHm(clickedStart) || "18:00");
-                const assignment = (parsed as Array<Record<string, unknown>>).find((item) => {
-                  if (!item || typeof item !== "object") return false;
-                  const day = String(item.day || "").trim();
-                  if (day && day !== "Tất cả các ngày" && !day.includes(targetDay)) return false;
-                  const shiftStart = normalizeHm(item.start_time);
-                  const shiftEnd = normalizeHm(item.end_time);
-                  return Boolean(
-                    shiftStart &&
-                    shiftEnd &&
-                    clickedMinutes >= toMinutes(shiftStart) &&
-                    clickedMinutes < toMinutes(shiftEnd)
-                  );
-                });
-                const shiftEnd = normalizeHm(assignment?.end_time);
-                if (shiftEnd) {
-                  startH = normalizeHm(clickedStart) || startH;
-                  endH = shiftEnd;
-                }
-              }
-            } catch {
-              /* Bỏ qua có chủ đích: lỗi không ảnh hưởng luồng chính. */
-            }
-          }
-
-          // 2) Khung giờ mở của lớp: chỉ dùng khi chưa xác định được giờ kết thúc
-          if (!endH && initialClassObj.schedule_json) {
-            try {
-              const parsed: unknown = JSON.parse(initialClassObj.schedule_json);
-              if (Array.isArray(parsed)) {
-                const items = parsed as Array<Record<string, unknown>>;
-                const dayItem = items.find(
-                  (p) => p && typeof p === "object" && p.day === targetDay
-                );
-                if (dayItem) {
-                  const classStart = normalizeHm(dayItem.start_time);
-                  const classEnd = normalizeHm(dayItem.end_time);
-                  if (!clickedStart && classStart && classEnd) {
-                    startH = classStart;
-                    endH = classEnd;
-                  } else if (
-                    clickedStart &&
-                    classStart &&
-                    classEnd &&
-                    classStart === normalizeHm(clickedStart)
-                  ) {
-                    endH = classEnd;
-                  }
-                }
-              }
-            } catch {
-              /* Bỏ qua có chủ đích: lỗi không ảnh hưởng luồng chính. */
-            }
-          }
-        }
-
-        if (!endH) {
-          const startParts = startH.split(":").map(Number);
-          const endHNum = (startParts[0] || 18) + 1;
-          endH = `${String(endHNum).padStart(2, "0")}:${String(startParts[1] || 0).padStart(2, "0")}`;
-        }
-
-        const hours = calculateDurationHours(startH, endH);
-        const defaultTimeStr = `${startH} - ${endH}`;
-        setFixedSessionTime(defaultTimeStr);
-        setSessionHours(hours);
-      }
       setIsDiscountEnabled(false);
       setDiscountPercentInput("");
       setDiscountReason("");
@@ -400,14 +305,14 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     canManageTuition,
     levels,
     timeSlots,
-    teachers,
     subjects,
     tuitionPackages,
     initialTeacherId,
+    initialSubjectId,
     initialClassId,
     initialDay,
     initialStartTime,
-    schedulePresets,
+    effectivePresets,
     initialClassObj,
   ]);
 
@@ -458,16 +363,31 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
 
   // Chỉ đánh dấu kiểu lịch đang chọn nếu các ngày hiệu lực vẫn khớp kiểu lịch đó
   const activePresetId = React.useMemo(() => {
-    if (!selectedPresetId) return null;
-    if (!effectiveSchedule.hasExplicitDays) return selectedPresetId;
-    const matched = schedulePresets.find((p) => p.id === selectedPresetId);
-    if (!matched) return null;
-    const presetDays = (matched.days || []).map((d) => normalizeDayOfWeek(d)).filter(Boolean);
-    const sameDays =
-      presetDays.length === effectiveSchedule.effectiveDays.length &&
-      presetDays.every((d) => effectiveSchedule.effectiveDays.includes(d));
-    return sameDays ? selectedPresetId : null;
-  }, [selectedPresetId, effectiveSchedule, schedulePresets]);
+    const days = effectiveSchedule.effectiveDays;
+    if (days.length === 0) return null;
+    if (selectedPresetId) {
+      const matched = effectivePresets.find((p) => p.id === selectedPresetId);
+      if (matched) {
+        const presetDays = (matched.days || []).map((d) => normalizeDayOfWeek(d)).filter(Boolean);
+        if (presetDays.length === days.length && presetDays.every((d) => days.includes(d))) {
+          return selectedPresetId;
+        }
+      }
+    }
+    const autoMatched = effectivePresets.find((p) => {
+      const presetDays = (p.days || []).map((d) => normalizeDayOfWeek(d)).filter(Boolean);
+      return presetDays.length === days.length && presetDays.every((d) => days.includes(d));
+    });
+    return autoMatched?.id || null;
+  }, [selectedPresetId, effectiveSchedule, effectivePresets]);
+
+  const isScheduleUnchanged = Boolean(
+    studentToEdit?.id &&
+    initialScheduleBaseline &&
+    classId === initialScheduleBaseline.classId &&
+    selectedDays.map((d) => normalizeDayOfWeek(d)).join("|") === initialScheduleBaseline.daysKey &&
+    sanitizeStudyTimeDetail(fixedSessionTime) === initialScheduleBaseline.sessionTime
+  );
 
   // Kiểm tra sĩ số thực tế theo ca & ngày hiệu lực của lớp học được chọn
   const classCapacityCheck = React.useMemo(() => {
@@ -481,25 +401,39 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       allStudents: students,
       excludeStudentId: studentToEdit?.id,
       existingStudent: studentToEdit || undefined,
+      isScheduleUnchanged,
     });
-  }, [classId, selectedDays, fixedSessionTime, sessionHours, classes, students, studentToEdit]);
+  }, [
+    classId,
+    selectedDays,
+    fixedSessionTime,
+    sessionHours,
+    classes,
+    students,
+    studentToEdit,
+    isScheduleUnchanged,
+  ]);
 
   const handleApplyPreset = (preset: SchedulePreset) => {
+    setHasTouchedSchedule(true);
+    setAllowOverCapacityOverride(false);
     setSelectedPresetId(preset.id);
     setSelectedPresetName(preset.name);
-    const days = preset.days && preset.days.length > 0 ? preset.days : ["Thứ 2"];
+    const days =
+      preset.days && preset.days.length > 0
+        ? preset.days.map((d) => normalizeDayOfWeek(d)).filter(Boolean)
+        : ["Thứ 2"];
     setSelectedDays(days);
     const hPerSession = preset.hours_per_session || 1.5;
     setSessionHours(hPerSession);
-
-    const startH = preset.default_start_time || "18:00";
-    const [sH, sM] = startH.split(":").map(Number);
-    const endMinutesTotal = (sH || 18) * 60 + (sM || 0) + Math.round(hPerSession * 60);
-    const eH = Math.floor(endMinutesTotal / 60);
-    const eM = endMinutesTotal % 60;
-    const endH = `${String(eH).padStart(2, "0")}:${String(eM).padStart(2, "0")}`;
-    setFixedSessionTime(`${startH} - ${endH}`);
+    setFixedSessionTime(
+      buildTimeRangeWithDuration(preset.default_start_time || "18:00", hPerSession)
+    );
   };
+
+  const isHardBlockedByCapacity = Boolean(
+    classCapacityCheck && classCapacityCheck.isBlockingOverCapacity && !allowOverCapacityOverride
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -512,34 +446,39 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       return;
     }
 
-    const isUnscheduledExisting =
-      Boolean(studentToEdit?.id) &&
-      studentToEdit?.sessions_per_week === 0 &&
-      effectiveSchedule.effectiveDays.length === 0;
-    if (!isUnscheduledExisting && effectiveSchedule.effectiveDays.length === 0) {
-      showToast("Vui lòng chọn ít nhất 1 ngày học trong tuần!", "error");
+    if (hasTouchedSchedule && effectiveSchedule.hasInvalidTime) {
+      showToast(
+        effectiveSchedule.invalidTimeReason || "Khung giờ học không hợp lệ, vui lòng kiểm tra lại!",
+        "error"
+      );
       return;
     }
 
-    // Chỉ chặn lưu khi học sinh mới hoặc chuyển sang ca mới đã đầy sĩ số;
-    // nếu học sinh đã ở sẵn ca đó thì vẫn cho phép lưu thay đổi học phí, chiết khấu và thông tin.
-    if (classCapacityCheck && classCapacityCheck.isBlockingOverCapacity) {
+    const cleanedTimeStr = sanitizeStudyTimeDetail(fixedSessionTime);
+    const isUnscheduledExisting =
+      Boolean(studentToEdit?.id) &&
+      !classId &&
+      !cleanedTimeStr &&
+      effectiveSchedule.effectiveDays.length === 0;
+    if (!isUnscheduledExisting && effectiveSchedule.effectiveDays.length === 0) {
+      showToast("Vui lòng chọn kiểu lịch hoặc nhập kèm Thứ học (VD: T2, T4 18h-19h30)!", "error");
+      return;
+    }
+
+    if (isHardBlockedByCapacity) {
       showToast(
-        classCapacityCheck.warningMessage ||
+        classCapacityCheck?.warningMessage ||
           "Ca học của lớp đã đạt sĩ số tối đa, không thể lưu thêm học sinh!",
         "error"
       );
       return;
     }
 
-    const finalStudyTimeDetail = isUnscheduledExisting
-      ? fixedSessionTime.trim()
-      : fixedSessionTime.trim() || "18:00 - 19:00";
+    const finalStudyTimeDetail = isUnscheduledExisting ? "" : cleanedTimeStr || "18:00 - 19:00";
     const finalSessions = effectiveSchedule.totalSessions;
     const finalHours = effectiveSchedule.totalHoursPerWeek;
     const finalRegisteredDays = effectiveSchedule.effectiveDays.join(", ");
 
-    // Tự động đồng bộ schedule_details_json theo đúng từng Thứ & khung giờ hiệu lực
     const autoItems: ScheduleItem[] = effectiveSchedule.entries.map((entry, idx) => ({
       id: String(idx + 1),
       day: entry.day,
@@ -549,7 +488,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     }));
 
     const finalPresetName = activePresetId
-      ? selectedPresetName || schedulePresets.find((p) => p.id === activePresetId)?.name || ""
+      ? effectivePresets.find((p) => p.id === activePresetId)?.name || selectedPresetName || ""
       : "";
 
     try {
@@ -771,26 +710,25 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                   onChange={(e) => {
                     const cId = e.target.value;
                     setClassId(cId);
-                    setTeacherId(""); // Hệ thống tự động xếp giáo viên theo khung giờ của lớp
+                    setAllowOverCapacityOverride(false);
+                    if (cId) {
+                      setTeacherId("");
+                    } else if (
+                      studentToEdit &&
+                      !studentToEdit.class_id &&
+                      studentToEdit.teacher_id
+                    ) {
+                      setTeacherId(studentToEdit.teacher_id);
+                    }
                     const matchedClass = classes.find((c) => c.id === cId);
                     if (matchedClass) {
                       if (matchedClass.subject_id) setSubjectId(matchedClass.subject_id);
-                      // Chỉ gợi ý điền lịch mở của lớp khi tạo học sinh mới hoàn toàn và chưa có ngày nào được chọn
-                      if (!studentToEdit && selectedDays.length === 0) {
-                        try {
-                          if (matchedClass.schedule_json) {
-                            const parsed = JSON.parse(matchedClass.schedule_json);
-                            if (Array.isArray(parsed) && parsed.length > 0) {
-                              const days = parsed.map((item: DbRow) => item.day);
-                              setSelectedDays(days);
-                              const first = parsed[0];
-                              if (first.start_time && first.end_time) {
-                                setFixedSessionTime(`${first.start_time} - ${first.end_time}`);
-                              }
-                            }
-                          }
-                        } catch {
-                          /* Bỏ qua có chủ đích: lỗi không ảnh hưởng luồng chính. */
+                      if (!studentToEdit && !hasTouchedSchedule) {
+                        const classSched = extractClassDefaultSchedule(matchedClass);
+                        if (classSched) {
+                          setSelectedDays(classSched.days);
+                          setFixedSessionTime(classSched.timeRange);
+                          setSessionHours(classSched.hours);
                         }
                       }
                     }
@@ -881,6 +819,31 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
             </div>
           </div>
 
+          {!classId && (
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
+                Giáo viên phụ trách (Khi chưa gán lớp)
+              </label>
+              <div className="relative">
+                <GraduationCap className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                <select
+                  value={teacherId}
+                  onChange={(e) => setTeacherId(e.target.value)}
+                  className="w-full pl-10 pr-4 py-2.5 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 outline-none hover:border-slate-300 transition"
+                >
+                  <option value="">-- Chưa phân công giáo viên --</option>
+                  {teachers
+                    .filter((tc) => tc.is_active !== 0 || tc.id === teacherId)
+                    .map((tc) => (
+                      <option key={tc.id} value={tc.id}>
+                        {tc.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+            </div>
+          )}
+
           {/* Gói học phí áp dụng */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
@@ -910,9 +873,10 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                       : ""}
                   </option>
                 )}
-                {tuitionPackages.map((pkg) => (
+                {selectablePackages.map((pkg) => (
                   <option key={pkg.id} value={pkg.id}>
                     {pkg.name}
+                    {pkg.is_active === 0 ? " (Đã tạm tắt)" : ""}
                     {canViewTuition
                       ? ` (${formatVND(pkg.amount)} • ${pkg.cycle_value} ${pkg.cycle_unit === "month" ? "tháng" : "tuần"})`
                       : ""}
@@ -942,35 +906,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
 
             {/* Danh sách các kiểu lịch học dạng Cards để chọn trực tiếp */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
-              {(schedulePresets && schedulePresets.length > 0
-                ? schedulePresets
-                : [
-                    {
-                      id: "preset-even",
-                      name: "Thứ chẵn (2-4-6)",
-                      days: ["Thứ 2", "Thứ 4", "Thứ 6"],
-                      hours_per_session: 1.5,
-                      default_start_time: "18:00",
-                      is_default: true,
-                    },
-                    {
-                      id: "preset-odd",
-                      name: "Thứ lẻ (3-5-7)",
-                      days: ["Thứ 3", "Thứ 5", "Thứ 7"],
-                      hours_per_session: 1.5,
-                      default_start_time: "18:00",
-                      is_default: false,
-                    },
-                    {
-                      id: "preset-weekend",
-                      name: "Cuối tuần (T7-CN)",
-                      days: ["Thứ 7", "Chủ Nhật"],
-                      hours_per_session: 2.0,
-                      default_start_time: "09:00",
-                      is_default: false,
-                    },
-                  ]
-              ).map((preset) => {
+              {effectivePresets.map((preset) => {
                 const isSelected = activePresetId === preset.id;
                 const calcTotalH =
                   Math.round((preset.days?.length || 0) * (preset.hours_per_session || 1.5) * 10) /
@@ -1042,6 +978,8 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                   value={fixedSessionTime}
                   onChange={(e) => {
                     const val = e.target.value;
+                    setHasTouchedSchedule(true);
+                    setAllowOverCapacityOverride(false);
                     setFixedSessionTime(val);
                     const parsedRange = parseExplicitTimeRangeMinutes(val);
                     if (parsedRange) setSessionHours(parsedRange.hours);
@@ -1091,17 +1029,19 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
             {classCapacityCheck && (
               <div
                 className={`p-3.5 rounded-2xl border transition ${
-                  classCapacityCheck.isBlockingOverCapacity
+                  classCapacityCheck.isBlockingOverCapacity && !allowOverCapacityOverride
                     ? "bg-rose-50/90 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800"
-                    : classCapacityCheck.isOverCapacity ||
-                        classCapacityCheck.peakOccupiedCount >= classCapacityCheck.maxCapacity * 0.8
+                    : classCapacityCheck.isInclusiveFull ||
+                        classCapacityCheck.isOverCapacity ||
+                        classCapacityCheck.peakInclusiveCount >=
+                          classCapacityCheck.maxCapacity * 0.8
                       ? "bg-amber-50/90 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800"
                       : "bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60"
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    {classCapacityCheck.isBlockingOverCapacity ? (
+                    {classCapacityCheck.isBlockingOverCapacity && !allowOverCapacityOverride ? (
                       <div className="w-6 h-6 rounded-lg bg-rose-600 text-white flex items-center justify-center shrink-0">
                         <ShieldAlert className="w-3.5 h-3.5 stroke-[2.5]" />
                       </div>
@@ -1128,37 +1068,46 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
 
                   <span
                     className={`text-[10px] font-black uppercase px-2.5 py-1 rounded-lg shrink-0 ${
-                      classCapacityCheck.isBlockingOverCapacity
+                      classCapacityCheck.isBlockingOverCapacity && !allowOverCapacityOverride
                         ? "bg-rose-600 text-white shadow-xs"
-                        : classCapacityCheck.isOverCapacity ||
-                            classCapacityCheck.peakOccupiedCount >=
+                        : classCapacityCheck.isInclusiveFull ||
+                            classCapacityCheck.isOverCapacity ||
+                            classCapacityCheck.peakInclusiveCount >=
                               classCapacityCheck.maxCapacity * 0.8
                           ? "bg-amber-500 text-white"
                           : "bg-emerald-600 text-white"
                     }`}
                   >
-                    {classCapacityCheck.isBlockingOverCapacity
+                    {classCapacityCheck.isBlockingOverCapacity && !allowOverCapacityOverride
                       ? "⚠️ ĐÃ ĐẦY CA"
-                      : classCapacityCheck.isOverCapacity
-                        ? "CA ĐỦ CHỖ • VẪN LƯU ĐƯỢC"
-                        : `SĨ SỐ CA: ${classCapacityCheck.peakOccupiedCount}/${classCapacityCheck.maxCapacity} HS`}
+                      : classCapacityCheck.isBlockingOverCapacity && allowOverCapacityOverride
+                        ? "ĐÃ MỞ KHÓA VƯỢT SĨ SỐ"
+                        : classCapacityCheck.isInclusiveFull || classCapacityCheck.isOverCapacity
+                          ? "CA ĐỦ CHỖ • VẪN LƯU ĐƯỢC"
+                          : `SĨ SỐ CA: ${classCapacityCheck.peakInclusiveCount}/${classCapacityCheck.maxCapacity} HS`}
                   </span>
                 </div>
 
                 {/* Danh sách sĩ số từng ngày đã chọn */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 mt-2.5 pt-2 border-t border-slate-200/60 dark:border-slate-800">
                   {classCapacityCheck.dayDetails.map((dayItem, idx) => {
+                    const displayCount = dayItem.isBlockingOverCapacity
+                      ? dayItem.occupiedCount
+                      : dayItem.inclusiveOccupiedCount;
                     const percent = Math.min(
                       100,
-                      Math.round((dayItem.occupiedCount / (dayItem.maxCapacity || 1)) * 100)
+                      Math.round((displayCount / (dayItem.maxCapacity || 1)) * 100)
                     );
+                    const dayIsFullNonBlocking =
+                      !dayItem.isBlockingOverCapacity &&
+                      (dayItem.isInclusiveFull || dayItem.isOverCapacity);
                     return (
                       <div
                         key={`${dayItem.day}-${dayItem.timeRangeDisplay || idx}`}
                         className={`p-2 rounded-xl border text-[11px] flex flex-col justify-between ${
-                          dayItem.isBlockingOverCapacity
+                          dayItem.isBlockingOverCapacity && !allowOverCapacityOverride
                             ? "bg-rose-100/70 dark:bg-rose-900/50 border-rose-300 dark:border-rose-700 text-rose-900 dark:text-rose-200"
-                            : dayItem.isOverCapacity
+                            : dayIsFullNonBlocking || dayItem.isBlockingOverCapacity
                               ? "bg-amber-100/60 dark:bg-amber-900/40 border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-200"
                               : "bg-white/80 dark:bg-slate-900/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
                         }`}
@@ -1167,14 +1116,14 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                           <span className="truncate">{dayItem.day}</span>
                           <span
                             className={`font-black shrink-0 ${
-                              dayItem.isBlockingOverCapacity
+                              dayItem.isBlockingOverCapacity && !allowOverCapacityOverride
                                 ? "text-rose-600 dark:text-rose-400"
-                                : dayItem.isOverCapacity
+                                : dayIsFullNonBlocking || dayItem.isBlockingOverCapacity
                                   ? "text-amber-600 dark:text-amber-400"
                                   : "text-indigo-600 dark:text-indigo-400"
                             }`}
                           >
-                            {dayItem.occupiedCount}/{dayItem.maxCapacity}
+                            {displayCount}/{dayItem.maxCapacity}
                           </span>
                         </div>
                         {!effectiveSchedule.isUniformTime && dayItem.timeRangeDisplay && (
@@ -1187,9 +1136,11 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                         <div className="w-full bg-slate-200 dark:bg-slate-700 h-1.5 rounded-full overflow-hidden mb-1">
                           <div
                             className={`h-full transition-all duration-300 rounded-full ${
-                              dayItem.isBlockingOverCapacity
+                              dayItem.isBlockingOverCapacity && !allowOverCapacityOverride
                                 ? "bg-rose-600"
-                                : dayItem.isOverCapacity || percent >= 80
+                                : dayIsFullNonBlocking ||
+                                    dayItem.isBlockingOverCapacity ||
+                                    percent >= 80
                                   ? "bg-amber-500"
                                   : "bg-emerald-500"
                             }`}
@@ -1200,7 +1151,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                         <span className="text-[9px] text-slate-500 dark:text-slate-400 truncate">
                           {dayItem.isBlockingOverCapacity
                             ? "Hết chỗ nhận thêm"
-                            : dayItem.isOverCapacity
+                            : dayIsFullNonBlocking
                               ? "HS đang ở sẵn ca này"
                               : `Còn trống ${dayItem.remainingSlots} chỗ`}
                         </span>
@@ -1226,7 +1177,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                 {classCapacityCheck.warningMessage && (
                   <p
                     className={`text-[11px] font-bold mt-2 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border ${
-                      classCapacityCheck.isBlockingOverCapacity
+                      classCapacityCheck.isBlockingOverCapacity && !allowOverCapacityOverride
                         ? "text-rose-600 dark:text-rose-400 bg-rose-100/50 dark:bg-rose-900/30 border-rose-200 dark:border-rose-800/50"
                         : "text-amber-800 dark:text-amber-300 bg-amber-100/60 dark:bg-amber-900/30 border-amber-200 dark:border-amber-800/50"
                     }`}
@@ -1234,6 +1185,18 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                     <span>{classCapacityCheck.warningMessage}</span>
                   </p>
+                )}
+
+                {classCapacityCheck.isBlockingOverCapacity && (
+                  <label className="mt-2 flex items-center gap-2 text-[11px] font-bold text-slate-800 dark:text-slate-200 cursor-pointer select-none px-2.5 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={allowOverCapacityOverride}
+                      onChange={(e) => setAllowOverCapacityOverride(e.target.checked)}
+                      className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                    />
+                    <span>Vẫn cho phép lưu vượt sĩ số tối đa của ca (Quản lý xác nhận)</span>
+                  </label>
                 )}
               </div>
             )}
@@ -1370,15 +1333,13 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={
-                isSaving || Boolean(classCapacityCheck && classCapacityCheck.isBlockingOverCapacity)
-              }
+              disabled={isSaving || isHardBlockedByCapacity}
               className="flex items-center gap-1.5 px-5 py-2.5 text-xs font-black uppercase tracking-wider text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-md shadow-indigo-600/25 transition disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Save className="w-4 h-4 stroke-[2.5]" />
               {isSaving
                 ? "Đang lưu..."
-                : classCapacityCheck?.isBlockingOverCapacity
+                : isHardBlockedByCapacity
                   ? "Ca học đã đầy"
                   : studentToEdit
                     ? "Lưu thay đổi"

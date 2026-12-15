@@ -272,6 +272,8 @@ export async function validateStudentCatalogScope(
     levelId?: string | null;
     subjectId?: string | null;
     tuitionPackageId?: string | null;
+    classId?: string | null;
+    teacherId?: string | null;
   }
 ): Promise<string | null> {
   const cleanSchoolId = String(schoolId || "").trim() || "school-default";
@@ -311,6 +313,30 @@ export async function validateStudentCatalogScope(
     });
     if (res.rows.length === 0) {
       return "Gói học phí được chọn không tồn tại trong danh mục của chi nhánh hiện tại!";
+    }
+  }
+
+  if (refs.classId !== undefined && refs.classId !== null && String(refs.classId).trim() !== "") {
+    const res = await db.execute({
+      sql: "SELECT id FROM classes WHERE id = ? AND school_id = ? LIMIT 1",
+      args: [String(refs.classId).trim(), cleanSchoolId],
+    });
+    if (res.rows.length === 0) {
+      return "Lớp học được chọn không thuộc chi nhánh hiện tại!";
+    }
+  }
+
+  if (
+    refs.teacherId !== undefined &&
+    refs.teacherId !== null &&
+    String(refs.teacherId).trim() !== ""
+  ) {
+    const res = await db.execute({
+      sql: "SELECT id FROM teachers WHERE id = ? AND school_id = ? LIMIT 1",
+      args: [String(refs.teacherId).trim(), cleanSchoolId],
+    });
+    if (res.rows.length === 0) {
+      return "Giáo viên được chọn không thuộc chi nhánh hiện tại!";
     }
   }
 

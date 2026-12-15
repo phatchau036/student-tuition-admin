@@ -66,7 +66,6 @@ export async function handleStudentsIdPut(
     const canManageTuition =
       admin.is_owner === 1 ||
       admin.permissions.includes("*") ||
-      admin.permissions.includes("tuition.view") ||
       admin.permissions.includes("tuition.override");
 
     const cleanPhoneDigits = phone ? String(phone).replace(/\D/g, "") : "";
@@ -87,10 +86,11 @@ export async function handleStudentsIdPut(
     let finalDiscountReason = discount_reason ? String(discount_reason).trim() : "";
 
     const existingRes = await db.execute({
-      sql: "SELECT school_id, level_id, subject_id, tuition_package_id, is_discount_enabled, discount_percent, discount_reason FROM students WHERE id = ? LIMIT 1",
+      sql: "SELECT school_id, level_id, subject_id, class_id, teacher_id, tuition_package_id, registered_days, study_time_detail, schedule_details_json, is_discount_enabled, discount_percent, discount_reason FROM students WHERE id = ? LIMIT 1",
       args: [id],
     });
     const cur = existingRes.rows[0];
+    let scheduleChanged = false;
     if (cur) {
       if (!canManageTuition || tuition_package_id === undefined) {
         finalTuitionPkgId = cur.tuition_package_id ? String(cur.tuition_package_id) : null;
@@ -108,11 +108,22 @@ export async function handleStudentsIdPut(
       const prevSubjectId = cur.subject_id ? String(cur.subject_id).trim() : null;
       const nextPkgId = finalTuitionPkgId ? String(finalTuitionPkgId).trim() : null;
       const prevPkgId = cur.tuition_package_id ? String(cur.tuition_package_id).trim() : null;
+      const nextClassId = class_id ? String(class_id).trim() : null;
+      const prevClassId = cur.class_id ? String(cur.class_id).trim() : null;
+      const nextTeacherId = teacher_id ? String(teacher_id).trim() : null;
+      const prevTeacherId = cur.teacher_id ? String(cur.teacher_id).trim() : null;
+
+      scheduleChanged =
+        String(registered_days || "") !== String(cur.registered_days || "") ||
+        String(study_time_detail || "") !== String(cur.study_time_detail || "") ||
+        String(schedule_details_json || "[]") !== String(cur.schedule_details_json || "[]");
 
       const catalogError = await validateStudentCatalogScope(db, studentSchoolId, {
         levelId: nextLevelId && nextLevelId !== prevLevelId ? nextLevelId : undefined,
         subjectId: nextSubjectId && nextSubjectId !== prevSubjectId ? nextSubjectId : undefined,
         tuitionPackageId: nextPkgId && nextPkgId !== prevPkgId ? nextPkgId : undefined,
+        classId: nextClassId && nextClassId !== prevClassId ? nextClassId : undefined,
+        teacherId: nextTeacherId && nextTeacherId !== prevTeacherId ? nextTeacherId : undefined,
       });
       if (catalogError) {
         return NextResponse.json({ success: false, message: catalogError }, { status: 400 });
@@ -165,6 +176,13 @@ export async function handleStudentsIdPut(
         id,
       ],
     });
+
+    if (scheduleChanged) {
+      await db.execute({
+        sql: "DELETE FROM student_plans WHERE student_id = ?",
+        args: [id],
+      });
+    }
 
     return NextResponse.json({
       success: true,
@@ -410,7 +428,7 @@ export async function handleStudentsIdPatch(
       sql: `UPDATE students
             SET schedule_details_json = ?, registered_days = ?, study_time_detail = ?,
                 sessions_per_week = ?, hours_per_week = ?, class_id = ?,
-                schedule_preset_name = CASE WHEN ? = 0 THEN '' ELSE schedule_preset_name END
+                schedule_preset_name = ''
             WHERE id = ?`,
       args: [
         JSON.stringify(remaining),
@@ -419,9 +437,12 @@ export async function handleStudentsIdPatch(
         remaining.length,
         totalHours,
         nextClassId,
-        remaining.length,
         id,
       ],
+    });
+    await db.execute({
+      sql: "DELETE FROM student_plans WHERE student_id = ?",
+      args: [id],
     });
 
     const removedStart = normalizeTimeValue(removedItem.start_time) || slotStart;

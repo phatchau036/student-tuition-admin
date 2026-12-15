@@ -391,7 +391,7 @@ export const SepayTransactionsPanel: React.FC<SepayTransactionsPanelProps> = ({
                                     <option key={st.id} value={st.id}>
                                       [{st.student_code}] {st.name}
                                       {st.phone ? ` - ${st.phone}` : ""}
-                                      {st.is_paid ? " (Đã đóng kỳ này)" : ""}
+                                      {st.is_paid ? ` (Đã đóng ${selectedMonth})` : ""}
                                     </option>
                                   ))}
                                 </select>

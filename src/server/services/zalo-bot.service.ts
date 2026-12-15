@@ -11,12 +11,14 @@ import {
 import { createLogger } from "@/lib/logger";
 import { getErrorMessage } from "@/lib/errors";
 import {
+  getSchoolSettings,
   syncLegacyDefaultSchoolSettings,
   updateSchoolSettings,
 } from "@/server/settings/schoolSettings";
 import { sendZaloBotTextMessage } from "@/lib/zaloBot";
 import { computeZaloWebhookSecret } from "@/lib/zaloBotSecret";
 import { getAiConfig } from "@/lib/aiBrain";
+import { processZaloInboundMessage } from "@/server/services/zalo-bot-assistant.service";
 import {
   buildZaloBotApiUrl,
   createLinkedTimeoutSignal,
@@ -120,6 +122,18 @@ async function handleGetUpdatesAction(
     account_name: botAccountName,
     display_name: botDisplayName,
   };
+  const effectiveSchoolId = currentSchoolId || "school-default";
+  const schoolCfg = await getSchoolSettings(effectiveSchoolId);
+  let schoolName = "Trung tâm";
+  try {
+    const scNameRes = await db.execute({
+      sql: "SELECT name FROM schools WHERE id = ? LIMIT 1",
+      args: [effectiveSchoolId],
+    });
+    if (scNameRes.rows[0]?.name) schoolName = String(scNameRes.rows[0].name).trim();
+  } catch {
+    /* dùng tên mặc định */
+  }
 
   // Nếu tiến trình Trợ lý Zalo (Local Poller) đang mở kênh getUpdates 24/7 -> không tranh chấp getUpdates
   if (getZaloBotPollerStatus(currentSchoolId).running) {
@@ -216,20 +230,16 @@ async function handleGetUpdatesAction(
         });
 
         try {
-          const msgId = `msg-poll-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-          await db.execute({
-            sql: `INSERT INTO zalo_inbound_messages (id, school_id, chat_id, from_name, message_text)
-                  VALUES (?, ?, ?, ?, ?)`,
-            args: [
-              msgId,
-              currentSchoolId || "school-default",
-              msg.chatId,
-              msg.fromName,
-              msg.text.slice(0, 500),
-            ],
+          await processZaloInboundMessage({
+            schoolId: effectiveSchoolId,
+            schoolName,
+            botToken: token,
+            botName: botDisplayName || botAccountName || schoolCfg.zalo_bot_name || schoolName,
+            adminChatId: schoolCfg.zalo_admin_chat_id || "",
+            inbound: msg,
           });
         } catch (err) {
-          log.debug("Bỏ qua lỗi lưu zalo_inbound_messages", { error: err });
+          log.debug("Bỏ qua lỗi xử lý/lưu zalo_inbound_messages khi getUpdates", { error: err });
         }
       }
 

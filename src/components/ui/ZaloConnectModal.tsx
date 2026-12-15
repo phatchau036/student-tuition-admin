@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Bot, Link2, Unlink, X } from "lucide-react";
+import { AlertCircle, Bot, Link2, Unlink, X } from "lucide-react";
+import { parseZaloChatIdInput } from "@/lib/zaloBotPayload";
 
 interface ZaloConnectModalProps {
   isOpen: boolean;
@@ -31,6 +32,7 @@ export const ZaloConnectModal: React.FC<ZaloConnectModalProps> = ({
   onDisconnect,
 }) => {
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const parsedChatId = chatId.trim() ? parseZaloChatIdInput(chatId) : { ok: true, chatId: null };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -117,12 +119,22 @@ export const ZaloConnectModal: React.FC<ZaloConnectModalProps> = ({
             </label>
             <input
               type="text"
-              inputMode="numeric"
+              inputMode="text"
               value={chatId}
               onChange={(e) => onChatIdChange(e.target.value)}
               placeholder="VD: 246845883529197922"
-              className="w-full min-h-[44px] px-3.5 py-2.5 text-base sm:text-sm font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+              className={`w-full min-h-[44px] px-3.5 py-2.5 text-base sm:text-sm font-mono rounded-xl border bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 ${
+                !parsedChatId.ok
+                  ? "border-rose-400 dark:border-rose-600 focus:ring-rose-500"
+                  : "border-slate-300 dark:border-slate-700 focus:ring-indigo-500 focus:border-indigo-500"
+              }`}
             />
+            {!parsedChatId.ok && parsedChatId.error && (
+              <p className="mt-1.5 text-[11px] font-medium text-rose-600 dark:text-rose-400 flex items-start gap-1">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{parsedChatId.error}</span>
+              </p>
+            )}
           </div>
 
           {hasExistingConnection && (
@@ -179,7 +191,7 @@ export const ZaloConnectModal: React.FC<ZaloConnectModalProps> = ({
           </button>
           <button
             type="button"
-            disabled={isSaving || !chatId.trim()}
+            disabled={isSaving || !chatId.trim() || !parsedChatId.ok}
             onClick={onSave}
             className="min-h-[44px] px-4 py-2 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white transition disabled:opacity-50 cursor-pointer"
           >

@@ -25,6 +25,7 @@ interface ClassManagementModalProps {
   schoolId?: string;
   crowdedThreshold?: number;
   onRefresh: () => void;
+  onSelectStudent?: (student: Student) => void;
 }
 
 function buildPageList(safePage: number, totalPages: number): Array<number | "dots"> {
@@ -51,6 +52,7 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
   schoolId,
   crowdedThreshold = 80,
   onRefresh,
+  onSelectStudent,
 }) => {
   const { showToast } = useToast();
 
@@ -114,7 +116,8 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
       if (statusCapacityFilter === "full") return m.hasFullShift;
       if (statusCapacityFilter === "crowded") return m.hasCrowdedShift;
       if (statusCapacityFilter === "crowded_or_full") return m.hasFullShift || m.hasCrowdedShift;
-      if (statusCapacityFilter === "available") return !m.hasFullShift && m.cls.status !== "closed";
+      if (statusCapacityFilter === "available")
+        return m.hasAvailableShift && m.cls.status !== "closed";
       if (statusCapacityFilter === "missing_teacher") return m.hasMissingTeacher;
       return true;
     });
@@ -405,6 +408,7 @@ export const ClassManagementModal: React.FC<ClassManagementModalProps> = ({
         onClose={() => setDetailClassId(null)}
         onEdit={openEditForm}
         onDelete={(cls) => setClassToDelete(cls)}
+        onSelectStudent={onSelectStudent}
       />
 
       {isFormOpen && (

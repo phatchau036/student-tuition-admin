@@ -40,9 +40,15 @@ export const ChangeStatusModal: React.FC<ChangeStatusModalProps> = ({
       return;
     }
 
-    if (actionType === "reserve" && !returnDate) {
-      showToast("Vui lòng nhập ngày dự kiến học lại!", "error");
-      return;
+    if (actionType === "reserve") {
+      if (!returnDate) {
+        showToast("Vui lòng nhập ngày dự kiến học lại!", "error");
+        return;
+      }
+      if (returnDate < effectiveDate) {
+        showToast("Ngày dự kiến học lại không được nhỏ hơn ngày bắt đầu bảo lưu!", "error");
+        return;
+      }
     }
 
     try {
@@ -91,8 +97,8 @@ export const ChangeStatusModal: React.FC<ChangeStatusModalProps> = ({
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Học sinh:{" "}
-              <strong className="text-slate-800 dark:text-slate-200">{student.name}</strong> (
-              {student.phone})
+              <strong className="text-slate-800 dark:text-slate-200">{student.name}</strong>
+              {student.phone ? ` (${student.phone})` : ""}
             </p>
           </div>
           <button
@@ -183,6 +189,7 @@ export const ChangeStatusModal: React.FC<ChangeStatusModalProps> = ({
               <input
                 type="date"
                 required={actionType === "reserve"}
+                min={effectiveDate}
                 value={returnDate}
                 onChange={(e) => setReturnDate(e.target.value)}
                 className="w-full px-3.5 py-2 text-xs font-bold rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50/40 dark:bg-amber-950/20 text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-amber-500"

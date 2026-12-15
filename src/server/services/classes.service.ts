@@ -14,6 +14,7 @@ import {
   requireAnyAdminPermission,
   resolveSchoolScopeForAdmin,
 } from "@/lib/authHelper";
+import { timeToMinutes } from "@/lib/tuition";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/classes");
@@ -150,13 +151,69 @@ export async function handleClassesPost(req: Request) {
       );
     }
 
-    const scheduleStr =
-      typeof schedule_json === "string" ? schedule_json : JSON.stringify(schedule_json || []);
-    const teacherAssignmentsStr =
-      typeof teacher_assignments_json === "string"
-        ? teacher_assignments_json
-        : JSON.stringify(teacher_assignments_json || []);
-    const maxStudentsNum = Number(max_students) || 8;
+    let parsedSchedule: Array<{ day?: string; start_time?: string; end_time?: string }> = [];
+    let parsedAssignments: Array<{
+      teacher_id?: string;
+      day?: string;
+      start_time?: string;
+      end_time?: string;
+    }> = [];
+    try {
+      const rawSch =
+        typeof schedule_json === "string" ? JSON.parse(schedule_json || "[]") : schedule_json || [];
+      if (Array.isArray(rawSch)) parsedSchedule = rawSch;
+      const rawAss =
+        typeof teacher_assignments_json === "string"
+          ? JSON.parse(teacher_assignments_json || "[]")
+          : teacher_assignments_json || [];
+      if (Array.isArray(rawAss)) parsedAssignments = rawAss;
+    } catch {
+      return NextResponse.json(
+        { success: false, message: "Dữ liệu lịch lớp học không đúng định dạng JSON!" },
+        { status: 400 }
+      );
+    }
+
+    for (const sc of parsedSchedule) {
+      if (
+        sc?.start_time &&
+        sc?.end_time &&
+        timeToMinutes(String(sc.end_time)) <= timeToMinutes(String(sc.start_time))
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Khung giờ mở lớp (${sc.start_time} - ${sc.end_time}) không hợp lệ! Giờ kết thúc phải lớn hơn giờ bắt đầu.`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+    for (const ta of parsedAssignments) {
+      if (
+        ta?.start_time &&
+        ta?.end_time &&
+        timeToMinutes(String(ta.end_time)) <= timeToMinutes(String(ta.start_time))
+      ) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Ca giáo viên (${ta.start_time} - ${ta.end_time}) không hợp lệ! Giờ kết thúc phải lớn hơn giờ bắt đầu.`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    const cleanedAssignments = parsedAssignments.filter((ta) =>
+      Boolean(ta && String(ta.teacher_id || "").trim())
+    );
+    const scheduleStr = JSON.stringify(parsedSchedule);
+    const teacherAssignmentsStr = JSON.stringify(cleanedAssignments);
+    const resolvedTeacherId =
+      teacher_id ||
+      (cleanedAssignments[0]?.teacher_id ? String(cleanedAssignments[0].teacher_id) : null);
+    const maxStudentsNum = Math.max(1, Number(max_students) || 8);
 
     // Cập nhật lớp học cũ
     if (id) {
@@ -171,9 +228,9 @@ export async function handleClassesPost(req: Request) {
               WHERE id = ?`,
         args: [
           name.trim(),
-          code ? code.trim() : "",
+          code ? String(code).trim().toUpperCase() : "",
           subject_id || null,
-          teacher_id || null,
+          resolvedTeacherId,
           maxStudentsNum,
           room ? room.trim() : "",
           scheduleStr,
@@ -212,7 +269,9 @@ export async function handleClassesPost(req: Request) {
     // Tạo mới lớp học
     const newId = `cls-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
     const classCode =
-      code && code.trim() ? code.trim() : `L-${Math.floor(100 + Math.random() * 900)}`;
+      code && String(code).trim()
+        ? String(code).trim().toUpperCase()
+        : `L-${Math.floor(100 + Math.random() * 900)}`;
 
     await db.execute({
       sql: `INSERT INTO classes (
@@ -225,7 +284,7 @@ export async function handleClassesPost(req: Request) {
         name.trim(),
         classCode,
         subject_id || null,
-        teacher_id || null,
+        resolvedTeacherId,
         maxStudentsNum,
         room ? room.trim() : "",
         scheduleStr,

@@ -15,15 +15,12 @@ import {
   getPreviousMonthStr,
   resolveStudentTeachers,
 } from "@/lib/tuition";
-import {
-  getAdminFromRequest,
-  requireAdminPermission,
-  resolveSchoolScopeForAdmin,
-} from "@/lib/authHelper";
+import { getAdminFromRequest, resolveSchoolScopeForAdmin } from "@/lib/authHelper";
 import { syncPendingMakeupsToWallet } from "@/lib/wallet";
-import { getSchoolSettings } from "@/server/settings/schoolSettings";
-import { validateStudentCatalogScope } from "@/server/db/migrate-school-catalog";
+import { resolveEffectiveBaseTuition } from "@/server/settings/schoolSettings";
 import { createLogger } from "@/lib/logger";
+
+export { handleStudentsPost } from "@/server/services/students-create";
 
 const log = createLogger("api/students");
 
@@ -60,12 +57,15 @@ export async function handleStudentsGet(req: Request) {
       );
     }
 
-    // Phân quyền dữ liệu tài chính: không có quyền thì server không trả số tiền/công nợ
-    const canViewTuition = isOwnerOrWildcard || admin.permissions.includes("tuition.view");
+    // Phân quyền dữ liệu tài chính: bao gồm cả nhân sự có quyền điều chỉnh học phí (tránh ghi đè mất chiết khấu khi PUT)
+    const canViewTuition =
+      isOwnerOrWildcard ||
+      admin.permissions.includes("tuition.view") ||
+      admin.permissions.includes("tuition.override");
     const canViewRevenue = isOwnerOrWildcard || admin.permissions.includes("revenue.reports");
     const canViewBaseTuition = canViewTuition || admin.permissions.includes("settings.manage");
 
-    // Doanh thu theo khoảng ngày (chỉ tính cho tài khoản có quyền xem doanh thu)
+    // Doanh thu theo khoảng ngày (chia tỷ lệ tháng cho gói nhiều tháng)
     const isValidPeriod =
       /^\d{4}-\d{2}-\d{2}$/.test(periodFrom) &&
       /^\d{4}-\d{2}-\d{2}$/.test(periodTo) &&
@@ -78,11 +78,9 @@ export async function handleStudentsGet(req: Request) {
     } | null = null;
 
     if (canViewRevenue && isValidPeriod) {
-      // Kỳ học phí được neo theo tháng của ngày bắt đầu (giống trạng thái đóng phí của danh sách học sinh)
       const anchorMonth = periodFrom.slice(0, 7);
       const revenueRes = await db.execute({
-        sql: `SELECT COALESCE(SUM(p.amount), 0) AS total,
-                     COUNT(DISTINCT p.student_id) AS paid_students
+        sql: `SELECT p.student_id, p.amount, p.start_period, p.end_period
               FROM student_payments p
               JOIN students s ON s.id = p.student_id
               WHERE s.school_id = ?
@@ -91,25 +89,26 @@ export async function handleStudentsGet(req: Request) {
                 AND p.end_period >= ?`,
         args: [finalSchoolId, anchorMonth, anchorMonth],
       });
-      const revenueRow = revenueRes.rows[0];
+      let proRatedTotal = 0;
+      const paidStudentSet = new Set<string>();
+      for (const r of revenueRes.rows) {
+        const covered = Math.max(
+          1,
+          countCoveredMonths(String(r.start_period || ""), String(r.end_period || ""))
+        );
+        proRatedTotal += Math.round(Number(r.amount || 0) / covered);
+        paidStudentSet.add(String(r.student_id));
+      }
       periodRevenue = {
-        total: Number(revenueRow?.total || 0),
-        paid_students: Number(revenueRow?.paid_students || 0),
+        total: proRatedTotal,
+        paid_students: paidStudentSet.size,
         from: periodFrom,
         to: periodTo,
       };
     }
 
-    // Get Base Tuition theo đúng cơ sở (nguồn sự thật: bảng schools via schoolSettings)
-    const schoolCfg = await getSchoolSettings(finalSchoolId);
-    let baseTuition = schoolCfg.base_tuition;
-    if (baseTuition <= 0) {
-      const defaultPkgRes = await db.execute({
-        sql: "SELECT amount FROM tuition_packages WHERE school_id = ? AND cycle_unit = 'month' AND cycle_value = 1 LIMIT 1",
-        args: [finalSchoolId],
-      });
-      baseTuition = defaultPkgRes.rows.length > 0 ? Number(defaultPkgRes.rows[0].amount) : 1000000;
-    }
+    // Get Base Tuition theo đúng cơ sở (SSOT qua resolveEffectiveBaseTuition)
+    const baseTuition = await resolveEffectiveBaseTuition(finalSchoolId);
 
     // Get All Students belonging to this school
     const studentsRes = await db.execute({
@@ -132,6 +131,7 @@ export async function handleStudentsGet(req: Request) {
           pkg.cycle_value as tuition_package_cycle_value,
           c.name as class_name,
           c.room as class_room,
+          c.teacher_id as class_teacher_id,
           c.teacher_assignments_json as class_teacher_assignments_json
         FROM students s
         LEFT JOIN level_surcharges l ON s.level_id = l.id
@@ -167,26 +167,50 @@ export async function handleStudentsGet(req: Request) {
       }
     }
 
-    // Fetch payments covering this month for reconciliation check
-    // Logic: Nếu có bản ghi payment mà month nằm trong [start_period, end_period] và status = 'paid' => ĐÃ ĐÓNG
+    // Fetch payments covering this month for reconciliation check (cộng dồn nếu có nhiều phiếu thu bổ sung trong cùng tháng)
     const paymentsMap: Record<
       string,
-      { id: string; package_name: string; start_period: string; end_period: string; amount: number }
+      {
+        id: string;
+        package_name: string;
+        start_period: string;
+        end_period: string;
+        amount: number;
+        monthly_paid_amount: number;
+      }
     > = {};
     if (month) {
       const paymentsRes = await db.execute({
         sql: `SELECT * FROM student_payments 
-              WHERE ? >= start_period AND ? <= end_period AND status = 'paid'`,
+              WHERE ? >= start_period AND ? <= end_period AND status = 'paid'
+              ORDER BY paid_date ASC, created_at ASC`,
         args: [month, month],
       });
       for (const row of paymentsRes.rows) {
-        paymentsMap[String(row.student_id)] = {
-          id: String(row.id),
-          package_name: String(row.package_name || ""),
-          start_period: String(row.start_period),
-          end_period: String(row.end_period),
-          amount: Number(row.amount),
-        };
+        const sid = String(row.student_id);
+        const sp = String(row.start_period);
+        const ep = String(row.end_period);
+        const amt = Number(row.amount || 0);
+        const covered = Math.max(1, countCoveredMonths(sp, ep));
+        const monthlyAmt = Math.round(amt / covered);
+        const existing = paymentsMap[sid];
+        if (!existing) {
+          paymentsMap[sid] = {
+            id: String(row.id),
+            package_name: String(row.package_name || ""),
+            start_period: sp,
+            end_period: ep,
+            amount: amt,
+            monthly_paid_amount: monthlyAmt,
+          };
+        } else {
+          existing.id = String(row.id);
+          existing.package_name = String(row.package_name || existing.package_name);
+          if (sp < existing.start_period) existing.start_period = sp;
+          if (ep > existing.end_period) existing.end_period = ep;
+          existing.amount += amt;
+          existing.monthly_paid_amount += monthlyAmt;
+        }
       }
     }
 
@@ -259,23 +283,28 @@ export async function handleStudentsGet(req: Request) {
           teacher_id: row.teacher_id ? String(row.teacher_id) : undefined,
           teacher_name: row.teacher_name ? String(row.teacher_name) : undefined,
           class_id: row.class_id ? String(row.class_id) : undefined,
+          class_teacher_id: row.class_teacher_id ? String(row.class_teacher_id) : undefined,
           class_teacher_assignments_json: row.class_teacher_assignments_json
             ? String(row.class_teacher_assignments_json)
             : undefined,
           study_time_detail: String(row.study_time_detail || ""),
           schedule_details_json: String(row.schedule_details_json || "[]"),
           registered_days: String(row.registered_days || ""),
+          sessions_per_week:
+            row.sessions_per_week === null || row.sessions_per_week === undefined
+              ? undefined
+              : Number(row.sessions_per_week),
         },
         teachersList
       );
 
-      // 1. Tính học phí tự động:
-      // - Học phí gốc (Gói học phí hoặc Học phí cơ bản)
-      // - CỘNG Phụ thu Level (Grade, trình độ...)
-      // - TRỪ Chiết khấu / Giảm giá (%)
-      const pkgAmount = Number(row.tuition_package_amount || 0);
+      const hasExplicitPkg =
+        Boolean(row.tuition_package_id) &&
+        row.tuition_package_amount !== null &&
+        row.tuition_package_amount !== undefined;
+      const pkgAmount = hasExplicitPkg ? Number(row.tuition_package_amount || 0) : null;
       const breakdown = calculateStudentTuition({
-        packageAmount: row.tuition_package_id && pkgAmount > 0 ? pkgAmount : null,
+        packageAmount: pkgAmount,
         packageName: row.tuition_package_name ? String(row.tuition_package_name) : null,
         baseTuition,
         levelSurcharge: Number(row.level_surcharge || 0),
@@ -290,8 +319,15 @@ export async function handleStudentsGet(req: Request) {
       const override = overridesMap[String(row.id)] || null;
       const currentTuition = override ? override.amount : stdTuition;
 
-      // Check payment status for this month
       const paymentInfo = paymentsMap[String(row.id)];
+      const stStartDate = row.start_date
+        ? String(row.start_date).slice(0, 7)
+        : row.created_at
+          ? String(row.created_at).slice(0, 7)
+          : "";
+      const isBeforeStartMonth = Boolean(
+        month && stStartDate && month < stStartDate && !paymentInfo
+      );
       const paymentStatus = paymentInfo ? "paid" : "unpaid";
       let paymentPeriodDesc = "";
       if (paymentInfo) {
@@ -302,31 +338,24 @@ export async function handleStudentsGet(req: Request) {
         }
       }
 
-      // TÍNH TOÁN CÔNG NỢ QUÁ HẠN & CỘNG DỒN SANG THÁNG TIẾP THEO:
-      // Chỉ cộng dồn nợ cho học sinh ĐANG HỌC; quy đổi gói nhiều tháng về đơn giá 1 tháng cho từng tháng nợ.
       const studentStatus = (row.status as "studying" | "reserved" | "dropped") || "studying";
-      const pkgCycleMonths =
-        row.tuition_package_id && pkgAmount > 0
-          ? getPackageCycleMonths(
-              row.tuition_package_cycle_unit ? String(row.tuition_package_cycle_unit) : "month",
-              Number(row.tuition_package_cycle_value || 1)
-            )
-          : 1;
+      const pkgCycleMonths = hasExplicitPkg
+        ? getPackageCycleMonths(
+            row.tuition_package_cycle_unit ? String(row.tuition_package_cycle_unit) : "month",
+            Number(row.tuition_package_cycle_value || 1)
+          )
+        : 1;
       const monthlyStdTuition = Math.round(stdTuition / pkgCycleMonths);
+      const monthlyTuition = override ? override.amount : monthlyStdTuition;
 
-      let unpaidMonthsCount = studentStatus === "studying" && paymentStatus === "unpaid" ? 1 : 0;
+      let unpaidMonthsCount =
+        studentStatus === "studying" && paymentStatus === "unpaid" && !isBeforeStartMonth ? 1 : 0;
       let previousDebtAmount = 0;
-      const stStartDate = row.start_date
-        ? String(row.start_date).slice(0, 7)
-        : row.created_at
-          ? String(row.created_at).slice(0, 7)
-          : "";
 
-      if (month && studentStatus === "studying") {
+      if (month && studentStatus === "studying" && !isBeforeStartMonth) {
         let cursorMonth = getPreviousMonthStr(month);
         let lookback = 0;
         while (cursorMonth && lookback < 6) {
-          // Nếu tháng lùi trước ngày học sinh bắt đầu học thì dừng
           if (stStartDate && cursorMonth < stStartDate) break;
 
           const isPaidInCursor = isStudentPaidForMonth(String(row.id), cursorMonth);
@@ -335,8 +364,7 @@ export async function handleStudentsGet(req: Request) {
             const pastOverride = allOverridesMap[`${row.id}_${cursorMonth}`];
             const pastMonthTuition = pastOverride !== undefined ? pastOverride : monthlyStdTuition;
             previousDebtAmount += pastMonthTuition;
-          } else {
-            // Đã trả tháng này thì ngắt chuỗi nợ liên tiếp
+          } else if (!stStartDate) {
             break;
           }
 
@@ -345,16 +373,12 @@ export async function handleStudentsGet(req: Request) {
         }
       }
 
-      // Đánh dấu đỏ khi có nợ quá hạn (từ 2 tháng trở lên hoặc còn nợ tháng cũ dù đã đóng tháng hiện tại)
       const isOverdue =
         studentStatus === "studying" && (unpaidMonthsCount > 1 || previousDebtAmount > 0);
       const totalTuitionDue =
-        studentStatus !== "studying"
+        studentStatus !== "studying" || isBeforeStartMonth
           ? 0
           : (paymentStatus === "paid" ? 0 : currentTuition) + previousDebtAmount;
-      const coveredMonths = paymentInfo
-        ? Math.max(1, countCoveredMonths(paymentInfo.start_period, paymentInfo.end_period))
-        : 1;
 
       return {
         id: String(row.id),
@@ -420,9 +444,7 @@ export async function handleStudentsGet(req: Request) {
         payment_id: canViewTuition && paymentInfo ? paymentInfo.id : undefined,
         paid_amount: canViewTuition && paymentInfo ? paymentInfo.amount : undefined,
         monthly_paid_amount:
-          canViewTuition && paymentInfo
-            ? Math.round(paymentInfo.amount / coveredMonths)
-            : undefined,
+          canViewTuition && paymentInfo ? paymentInfo.monthly_paid_amount : undefined,
         unpaid_months_count: canViewTuition ? unpaidMonthsCount : 0,
         is_overdue: canViewTuition ? isOverdue : false,
         previous_debt_amount: canViewTuition ? previousDebtAmount : 0,
@@ -450,7 +472,11 @@ export async function handleStudentsGet(req: Request) {
         discount_reason: canViewTuition ? String(row.discount_reason || "") : "",
         created_at: String(row.created_at || ""),
         standard_tuition: canViewTuition || canViewRevenue ? stdTuition : 0,
-        current_tuition: canViewTuition || canViewRevenue ? currentTuition : 0,
+        current_tuition:
+          canViewTuition || canViewRevenue ? (isBeforeStartMonth ? 0 : currentTuition) : 0,
+        monthly_standard_tuition: canViewTuition || canViewRevenue ? monthlyStdTuition : 0,
+        monthly_tuition:
+          canViewTuition || canViewRevenue ? (isBeforeStartMonth ? 0 : monthlyTuition) : 0,
         tuition_formula_text: canViewTuition ? breakdown.formulaText : "",
         tuition_base_amount: canViewTuition ? breakdown.baseAmount : 0,
         tuition_discount_amount: canViewTuition ? breakdown.discountAmount : 0,
@@ -468,176 +494,6 @@ export async function handleStudentsGet(req: Request) {
     });
   } catch (error: unknown) {
     log.error("Students GET Error:", { error: error });
-    return NextResponse.json(
-      { success: false, message: (error as Error).message || "Internal Server Error" },
-      { status: 500 }
-    );
-  }
-}
-
-export async function handleStudentsPost(req: Request) {
-  try {
-    await initDb();
-    const authCheck = await requireAdminPermission(req, "students.create");
-    if (!authCheck.authorized) {
-      return authCheck.errorResponse!;
-    }
-    const db = getDb();
-    const body = await req.json();
-    const scopeAdmin = authCheck.admin!;
-
-    const {
-      name,
-      phone,
-      school_id,
-      zalo_link,
-      zalo_chat_id,
-      level_id,
-      subject_id,
-      class_id,
-      time_slot_id,
-      teacher_id,
-      tuition_package_id,
-      start_date,
-      duration_mode,
-      sessions_per_week,
-      hours_per_week,
-      registered_days,
-      study_time_detail,
-      schedule_details_json,
-      schedule_preset_name,
-      is_discount_enabled,
-      discount_percent,
-      discount_reason,
-    } = body;
-
-    // Ghi dữ liệu vào phạm vi cơ sở đáng tin cậy của tài khoản đang đăng nhập.
-    const targetSchoolId = await resolveSchoolScopeForAdmin(req, scopeAdmin, school_id);
-
-    if (!name || !String(name).trim() || !level_id || !String(level_id).trim()) {
-      return NextResponse.json(
-        { success: false, message: "Vui lòng điền đầy đủ tên học sinh và level!" },
-        { status: 400 }
-      );
-    }
-
-    const canManageTuition =
-      scopeAdmin.is_owner === 1 ||
-      scopeAdmin.permissions.includes("*") ||
-      scopeAdmin.permissions.includes("tuition.view") ||
-      scopeAdmin.permissions.includes("tuition.override");
-
-    const finalTuitionPkgId =
-      canManageTuition && tuition_package_id ? String(tuition_package_id).trim() : null;
-    const finalIsDiscountEnabled = canManageTuition && is_discount_enabled ? 1 : 0;
-    const finalDiscountPercent = canManageTuition
-      ? Math.min(100, Math.max(0, Number(discount_percent) || 0))
-      : 0;
-    const finalDiscountReason =
-      canManageTuition && discount_reason ? String(discount_reason).trim() : "";
-
-    const catalogError = await validateStudentCatalogScope(db, targetSchoolId, {
-      levelId: String(level_id),
-      subjectId: subject_id ? String(subject_id) : null,
-      tuitionPackageId: finalTuitionPkgId,
-    });
-    if (catalogError) {
-      return NextResponse.json({ success: false, message: catalogError }, { status: 400 });
-    }
-
-    const id = `stu-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-
-    // Tự sinh mã học viên kế tiếp có dạng HS01, HS02, HS03... (cô lập theo targetSchoolId)
-    let studentCode = "";
-    try {
-      const allCodesRes = await db.execute({
-        sql: "SELECT student_code FROM students WHERE school_id = ?",
-        args: [targetSchoolId],
-      });
-      let maxNum = 0;
-      for (const row of allCodesRes.rows) {
-        if (!row.student_code) continue;
-        const m = String(row.student_code)
-          .trim()
-          .match(/^HS[-_]?0*(\d+)$/i);
-        if (m) {
-          const num = parseInt(m[1], 10);
-          if (num > maxNum) maxNum = num;
-        }
-      }
-      studentCode = `HS${String(maxNum + 1).padStart(2, "0")}`;
-    } catch {
-      studentCode = `HS${Math.floor(1000 + Math.random() * 9000)}`;
-    }
-
-    const formattedZalo =
-      zalo_link && zalo_link.trim() !== ""
-        ? zalo_link.startsWith("http")
-          ? zalo_link
-          : phone
-            ? `https://zalo.me/${phone.replace(/\D/g, "")}`
-            : ""
-        : phone
-          ? `https://zalo.me/${phone.replace(/\D/g, "")}`
-          : "";
-
-    const parsedSessions =
-      sessions_per_week === undefined ||
-      sessions_per_week === null ||
-      sessions_per_week === "" ||
-      Number.isNaN(Number(sessions_per_week))
-        ? 3
-        : Math.max(0, Number(sessions_per_week));
-    const parsedHours =
-      hours_per_week === undefined ||
-      hours_per_week === null ||
-      hours_per_week === "" ||
-      Number.isNaN(Number(hours_per_week))
-        ? 3
-        : Math.max(0, Number(hours_per_week));
-
-    await db.execute({
-      sql: `INSERT INTO students (
-              id, school_id, student_code, name, phone, zalo_link, zalo_chat_id, level_id, subject_id, class_id, time_slot_id, teacher_id, tuition_package_id,
-              start_date, duration_mode, sessions_per_week, hours_per_week, registered_days, study_time_detail, schedule_details_json, schedule_preset_name,
-              is_discount_enabled, discount_percent, discount_reason
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      args: [
-        id,
-        targetSchoolId,
-        studentCode,
-        String(name).trim(),
-        phone ? String(phone).trim() : "",
-        formattedZalo,
-        zalo_chat_id ? String(zalo_chat_id).trim() : null,
-        String(level_id).trim(),
-        subject_id || null,
-        class_id || null,
-        time_slot_id || "",
-        teacher_id || null,
-        finalTuitionPkgId,
-        start_date ? String(start_date).trim() : null,
-        duration_mode || "by_hours",
-        parsedSessions,
-        parsedHours,
-        registered_days || "",
-        study_time_detail || "",
-        schedule_details_json || "[]",
-        schedule_preset_name ? String(schedule_preset_name).trim() : "",
-        finalIsDiscountEnabled,
-        finalDiscountPercent,
-        finalDiscountReason,
-      ],
-    });
-
-    return NextResponse.json({
-      success: true,
-      message: "Thêm học sinh mới thành công!",
-      student_id: id,
-    });
-  } catch (error: unknown) {
-    log.error("Students POST Error:", { error: error });
     return NextResponse.json(
       { success: false, message: (error as Error).message || "Internal Server Error" },
       { status: 500 }

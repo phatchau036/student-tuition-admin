@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Student, StudentStatusLog, LessonRecord, DbRow } from "@/lib/types";
+import { Student, StudentStatusLog, LessonRecord, DbRow, MonthFormat } from "@/lib/types";
 import { formatVND, formatMonthDisplay, getDayNameVi } from "@/lib/tuition";
 import { createLogger } from "@/lib/logger";
 
@@ -32,6 +32,7 @@ interface StudentDetailModalProps {
   student: Student | null;
   schoolId?: string;
   selectedMonth: string;
+  monthFormat?: MonthFormat;
   onOpenStatusChange: (student: Student) => void;
   onOpenZaloReminder: (student: Student) => void;
   onOpenQuickAudit?: (student: Student) => void;
@@ -47,6 +48,7 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
   student,
   schoolId,
   selectedMonth,
+  monthFormat = "vietnamese",
   onOpenStatusChange,
   onOpenZaloReminder,
   onOpenQuickAudit,
@@ -271,7 +273,7 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                     <CreditCard className="w-4 h-4 text-indigo-600" />
-                    Học Phí & Đối Soát ({formatMonthDisplay(selectedMonth)})
+                    Học Phí & Đối Soát ({formatMonthDisplay(selectedMonth, monthFormat)})
                   </span>
                   <span className="text-xs font-extrabold text-indigo-600">
                     {student.tuition_package_name
@@ -288,20 +290,36 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                       Số tiền cần đóng
                     </span>
                     <span
-                      className={`text-lg font-black mt-0.5 block ${student.is_overdue ? "text-rose-600 dark:text-rose-400" : "text-slate-900 dark:text-white"}`}
+                      className={`text-lg font-black mt-0.5 block ${
+                        isPaid &&
+                        !(student.previous_debt_amount && student.previous_debt_amount > 0)
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : student.is_overdue
+                            ? "text-rose-600 dark:text-rose-400"
+                            : "text-slate-900 dark:text-white"
+                      }`}
                     >
                       {!canViewTuition ? (
                         <span className="font-mono tracking-widest text-slate-400">•••••• đ</span>
-                      ) : student.total_tuition_due ? (
+                      ) : isPaid &&
+                        !(student.previous_debt_amount && student.previous_debt_amount > 0) ? (
+                        "0 đ"
+                      ) : student.total_tuition_due !== undefined ? (
                         formatVND(student.total_tuition_due)
                       ) : (
                         formatVND(student.current_tuition)
                       )}
                     </span>
-                    {!canViewTuition ? null : student.is_overdue && student.previous_debt_amount ? (
+                    {!canViewTuition ? null : isPaid &&
+                      !(student.previous_debt_amount && student.previous_debt_amount > 0) ? (
+                      <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold block mt-0.5">
+                        * Kỳ này đã hoàn tất thanh toán
+                      </span>
+                    ) : student.is_overdue && student.previous_debt_amount ? (
                       <span className="text-[10px] text-rose-600 dark:text-rose-400 font-bold block mt-0.5">
-                        * Bao gồm nợ cũ: +{formatVND(student.previous_debt_amount)} (Nợ{" "}
-                        {student.unpaid_months_count} tháng)
+                        {isPaid
+                          ? `* Còn nợ cũ: +${formatVND(student.previous_debt_amount)} (${student.unpaid_months_count} tháng trước)`
+                          : `* Bao gồm nợ cũ: +${formatVND(student.previous_debt_amount)} (Nợ ${student.unpaid_months_count} tháng)`}
                       </span>
                     ) : student.monthly_override ? (
                       <span className="text-[10px] text-amber-600 font-bold block mt-1">
@@ -315,7 +333,13 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                       <span className="text-[10px] uppercase font-bold text-slate-400 block">
                         Trạng thái công nợ
                       </span>
-                      {isPaid ? (
+                      {isPaid &&
+                      student.previous_debt_amount &&
+                      student.previous_debt_amount > 0 ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-black bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 mt-1">
+                          <AlertCircle className="w-3.5 h-3.5" /> Đã đóng kỳ này • Còn nợ cũ
+                        </span>
+                      ) : isPaid ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 mt-1">
                           <CheckCircle2 className="w-3.5 h-3.5" /> Đã đóng học phí
                         </span>
@@ -373,8 +397,8 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                         </span>
                         <span className="font-mono font-bold text-slate-900 dark:text-white">
                           {formatVND(
-                            student.tuition_base_amount ||
-                              (student.standard_tuition
+                            student.tuition_base_amount ??
+                              (student.standard_tuition !== undefined
                                 ? student.standard_tuition - (student.level_surcharge || 0)
                                 : 1000000)
                           )}
@@ -436,6 +460,13 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                           }
                           const ovNote = student.monthly_override.note?.trim() || "";
                           if (items.length > 0) {
+                            const autoNote = items
+                              .map(
+                                (i: DbRow) =>
+                                  `${i.type === "add" ? "+" : "-"}${formatVND(Number(i.amount) || 0)} (${String(i.name || "")})`
+                              )
+                              .join(", ");
+                            const showExtraNote = Boolean(ovNote && ovNote !== autoNote);
                             return (
                               <>
                                 {items.map((it: DbRow) => (
@@ -461,7 +492,7 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                                     </span>
                                   </div>
                                 ))}
-                                {ovNote && (
+                                {showExtraNote && (
                                   <div className="text-[11px] italic text-amber-600 dark:text-amber-400 pl-4">
                                     Ghi chú: {ovNote}
                                   </div>
@@ -469,8 +500,9 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                               </>
                             );
                           }
-                          const diff =
-                            student.monthly_override.amount - (student.standard_tuition ?? 0);
+                          const monthlyBase =
+                            student.monthly_standard_tuition ?? student.standard_tuition ?? 0;
+                          const diff = student.monthly_override.amount - monthlyBase;
                           return (
                             <div
                               className={`flex items-center justify-between py-0.5 ${
@@ -495,6 +527,19 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                           );
                         })()}
 
+                      {isPaid &&
+                      student.previous_debt_amount &&
+                      student.previous_debt_amount > 0 ? (
+                        <div className="flex items-center justify-between py-0.5 text-emerald-600 dark:text-emerald-400">
+                          <span className="flex items-center gap-1 font-semibold">
+                            <CheckCircle2 className="w-3 h-3" /> Đã thanh toán kỳ này:
+                          </span>
+                          <span className="font-mono font-black">
+                            -{formatVND(student.current_tuition)}
+                          </span>
+                        </div>
+                      ) : null}
+
                       {/* 5. Nợ cũ cộng dồn (nếu có) */}
                       {student.is_overdue && student.previous_debt_amount ? (
                         <div className="flex items-center justify-between py-0.5 text-rose-600 dark:text-rose-400 pt-1 border-t border-dashed border-rose-200 dark:border-rose-900/60">
@@ -514,12 +559,18 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                       {/* Tổng kết dòng tính toán */}
                       <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
                         <span className="text-[11px] font-extrabold uppercase text-slate-500">
-                          {student.total_tuition_due
-                            ? "Tổng thực thu cần đóng:"
-                            : "Học phí tháng này:"}
+                          {isPaid &&
+                          !(student.previous_debt_amount && student.previous_debt_amount > 0)
+                            ? "Còn phải nộp kỳ này:"
+                            : student.total_tuition_due
+                              ? "Tổng thực thu cần đóng:"
+                              : "Học phí tháng này:"}
                         </span>
                         <span className="text-sm font-black text-indigo-600 dark:text-indigo-400 font-mono">
-                          {formatVND(student.total_tuition_due || student.current_tuition)}
+                          {isPaid &&
+                          !(student.previous_debt_amount && student.previous_debt_amount > 0)
+                            ? "0 đ (Đã hoàn tất)"
+                            : formatVND(student.total_tuition_due ?? student.current_tuition)}
                         </span>
                       </div>
                     </div>

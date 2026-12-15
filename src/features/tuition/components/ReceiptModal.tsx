@@ -282,7 +282,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             <div className="border-t border-dashed border-slate-300 pt-4 mt-2">
               <div className="flex justify-between items-end">
                 <div className="text-[9px] text-slate-400 font-mono">
-                  Mã GD: {paymentRecord.id.replace("pay-", "").slice(0, 10).toUpperCase()}
+                  Mã GD:{" "}
+                  {paymentRecord.id
+                    .replace(/^pay-(?:sepay-manual-|sepay-|split-|ai-)?/i, "")
+                    .slice(0, 10)
+                    .toUpperCase()}
                 </div>
                 <div className="text-[9px] text-slate-400 italic">In lúc: {currentDateStr}</div>
               </div>

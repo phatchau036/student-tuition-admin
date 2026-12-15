@@ -2,13 +2,14 @@
 
 import React, { useState, useMemo } from "react";
 import { Student, Teacher, TimeSlot, Subject, ClassRoom, DAYS_OF_WEEK } from "@/lib/types";
-import { isDayInSlot } from "@/lib/tuition";
-import { timeToMinutes } from "@/lib/shiftDetection";
 import {
-  computePeakConcurrentOccupancy,
-  getStudentShiftIntervalsOnDay,
-} from "@/lib/studentShiftMatcher";
+  buildSlotVacanciesByDay,
+  buildVacancyConsultationText,
+  type SlotVacancy,
+} from "@/features/schedule/utils/scheduleAvailabilityUtils";
 import { useToast } from "@/components/ui/Toast";
+
+export type { SlotVacancy };
 import {
   Clock,
   Copy,
@@ -42,29 +43,6 @@ interface ScheduleAvailabilityModalProps {
     subjectId?: string,
     classId?: string
   ) => void;
-}
-
-export interface SlotVacancy {
-  id: string;
-  day: string;
-  hour: string;
-  startTime: string;
-  endTime: string;
-  timeRange: string;
-  classId?: string;
-  className: string;
-  classCode?: string;
-  room?: string;
-  subjectId?: string;
-  subjectName: string;
-  teacherId?: string;
-  teacherName: string;
-  teacherSpecialty?: string;
-  role?: string;
-  occupied: number;
-  capacity: number;
-  remaining: number;
-  students: string[];
 }
 
 export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps> = ({
@@ -108,285 +86,35 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
   }, [subjects]);
 
   // ⭐ TÍNH TOÁN DANH SÁCH CA TRỐNG CHUẨN XÁC THEO LỚP HỌC & CA PHÂN CÔNG
-  const vacanciesByDay = useMemo(() => {
-    const result: Record<string, SlotVacancy[]> = {};
-    for (const d of DAYS_OF_WEEK) {
-      result[d] = [];
-    }
-
-    const activeStudents = students.filter((s) => s.status !== "dropped");
-
-    // TRƯỜNG HỢP 1: TÍNH THEO HỆ THỐNG LỚP HỌC (Mô hình chuẩn của cơ sở)
-    if (classes.length > 0) {
-      for (const cls of classes) {
-        if (cls.status === "closed") continue;
-
-        // Bộ lọc lớp học
-        if (effectiveClass !== "all" && cls.id !== effectiveClass) continue;
-
-        // Bộ lọc bộ môn
-        if (effectiveSubject !== "all" && cls.subject_id !== effectiveSubject) continue;
-
-        let schList: Array<{ day: string; start_time: string; end_time: string }> = [];
-        try {
-          if (cls.schedule_json) schList = JSON.parse(cls.schedule_json);
-        } catch {
-          /* Bỏ qua có chủ đích: lỗi không ảnh hưởng luồng chính. */
-        }
-
-        let assList: Array<{
-          id?: string;
-          teacher_id: string;
-          day?: string;
-          start_time: string;
-          end_time: string;
-          role?: string;
-        }> = [];
-        try {
-          if (cls.teacher_assignments_json) assList = JSON.parse(cls.teacher_assignments_json);
-        } catch {
-          /* Bỏ qua có chủ đích: lỗi không ảnh hưởng luồng chính. */
-        }
-
-        const clsCapacity = Number(cls.max_students) || 15;
-        const clsSubName =
-          cls.subject_name || (cls.subject_id ? subjectMap.get(cls.subject_id) : "") || "Piano";
-
-        for (const day of DAYS_OF_WEEK) {
-          // Lớp có mở cửa vào ngày này không?
-          const isOpenToday = schList.some(
-            (s) => !s.day || s.day === "Tất cả các ngày" || s.day === day
-          );
-          if (!isOpenToday) continue;
-
-          // Lọc các ca phân công trong ngày này
-          const dayAss = assList.filter(
-            (a) => !a.day || a.day === "Tất cả các ngày" || a.day.includes(day)
-          );
-
-          if (dayAss.length > 0) {
-            // Có phân công ca cụ thể cho từng giáo viên trong lớp
-            for (const ass of dayAss) {
-              if (effectiveTeacher !== "all" && ass.teacher_id !== effectiveTeacher) {
-                continue;
-              }
-
-              const tc = teacherMap.get(ass.teacher_id);
-              const shiftStartMin = timeToMinutes(ass.start_time);
-              const shiftEndMin = timeToMinutes(ass.end_time);
-              const occupancyItems: Array<{
-                item: { id: string; name: string };
-                intervals: Array<{ startMin: number; endMin: number }>;
-              }> = [];
-
-              for (const st of activeStudents) {
-                if (st.class_id !== cls.id) continue;
-                const { intervals } = getStudentShiftIntervalsOnDay(
-                  st,
-                  day,
-                  shiftStartMin,
-                  shiftEndMin
-                );
-                if (intervals.length > 0) {
-                  occupancyItems.push({ item: { id: st.id, name: st.name }, intervals });
-                }
-              }
-
-              const { peakCount: occupied, peakItems } = computePeakConcurrentOccupancy(
-                shiftStartMin,
-                shiftEndMin,
-                occupancyItems
-              );
-              const matchedStudents = peakItems.map((p) => p.name);
-              const remaining = Math.max(0, clsCapacity - occupied);
-
-              if (remaining > 0) {
-                if (onlySpacious && remaining < 3) continue;
-
-                result[day].push({
-                  id: `vac-${cls.id}-${day}-${ass.start_time}-${ass.teacher_id}`,
-                  day,
-                  hour: ass.start_time.split(":")[0] + "h",
-                  startTime: ass.start_time,
-                  endTime: ass.end_time,
-                  timeRange: `${ass.start_time} - ${ass.end_time}`,
-                  classId: cls.id,
-                  className: cls.name,
-                  classCode: cls.code,
-                  room: cls.room,
-                  subjectId: cls.subject_id,
-                  subjectName: clsSubName,
-                  teacherId: ass.teacher_id,
-                  teacherName: tc ? tc.name : "Giáo viên",
-                  teacherSpecialty: tc?.specialty || clsSubName,
-                  role: ass.role || "Đứng lớp",
-                  occupied,
-                  capacity: clsCapacity,
-                  remaining,
-                  students: matchedStudents,
-                });
-              }
-            }
-          } else {
-            // Lớp mở chung ca theo schedule_json và giáo viên chủ nhiệm
-            const daySchedules = schList.filter(
-              (s) => !s.day || s.day === "Tất cả các ngày" || s.day === day
-            );
-
-            for (const s of daySchedules) {
-              if (effectiveTeacher !== "all" && cls.teacher_id !== effectiveTeacher) {
-                continue;
-              }
-
-              const tc = cls.teacher_id ? teacherMap.get(cls.teacher_id) : undefined;
-              const shiftStartMin = timeToMinutes(s.start_time);
-              const shiftEndMin = timeToMinutes(s.end_time);
-              const occupancyItems: Array<{
-                item: { id: string; name: string };
-                intervals: Array<{ startMin: number; endMin: number }>;
-              }> = [];
-
-              for (const st of activeStudents) {
-                if (st.class_id !== cls.id) continue;
-                const { intervals } = getStudentShiftIntervalsOnDay(
-                  st,
-                  day,
-                  shiftStartMin,
-                  shiftEndMin
-                );
-                if (intervals.length > 0) {
-                  occupancyItems.push({ item: { id: st.id, name: st.name }, intervals });
-                }
-              }
-
-              const { peakCount: occupied, peakItems } = computePeakConcurrentOccupancy(
-                shiftStartMin,
-                shiftEndMin,
-                occupancyItems
-              );
-              const matchedStudents = peakItems.map((p) => p.name);
-              const remaining = Math.max(0, clsCapacity - occupied);
-
-              if (remaining > 0) {
-                if (onlySpacious && remaining < 3) continue;
-
-                result[day].push({
-                  id: `vac-${cls.id}-${day}-${s.start_time}`,
-                  day,
-                  hour: s.start_time.split(":")[0] + "h",
-                  startTime: s.start_time,
-                  endTime: s.end_time,
-                  timeRange: `${s.start_time} - ${s.end_time}`,
-                  classId: cls.id,
-                  className: cls.name,
-                  classCode: cls.code,
-                  room: cls.room,
-                  subjectId: cls.subject_id,
-                  subjectName: clsSubName,
-                  teacherId: cls.teacher_id,
-                  teacherName: tc ? tc.name : "Chưa gán GV",
-                  teacherSpecialty: tc?.specialty || clsSubName,
-                  role: "Chủ nhiệm / Đứng lớp",
-                  occupied,
-                  capacity: clsCapacity,
-                  remaining,
-                  students: matchedStudents,
-                });
-              }
-            }
-          }
-        }
-      }
-    } else {
-      // TRƯỜNG HỢP 2: FALLBACK TÍNH THEO CA CỦA TIME SLOTS / GIÁO VIÊN NẾU CƠ SỞ CHƯA TẠO LỚP
-      for (const d of DAYS_OF_WEEK) {
-        for (const slot of timeSlots) {
-          if (!slot.start_time || Number(slot.is_active ?? 1) === 0) continue;
-          if (!isDayInSlot(d, slot)) continue;
-          const sStart = slot.start_time;
-          const sEnd = slot.end_time || "20:00";
-          const slotStartMin = timeToMinutes(sStart);
-          const slotEndMin = timeToMinutes(sEnd);
-          const slotCapacity = slot.max_students || 10;
-
-          for (const tc of activeTeachers) {
-            if (effectiveTeacher !== "all" && tc.id !== effectiveTeacher) continue;
-            if (effectiveSubject !== "all") {
-              const subObj = subjects.find((s) => s.id === effectiveSubject);
-              if (
-                subObj &&
-                tc.specialty &&
-                !tc.specialty.toLowerCase().includes(subObj.name.toLowerCase())
-              ) {
-                continue;
-              }
-            }
-
-            const occupancyItems: Array<{
-              item: { id: string; name: string };
-              intervals: Array<{ startMin: number; endMin: number }>;
-            }> = [];
-            for (const st of activeStudents) {
-              if (st.teacher_id !== tc.id) continue;
-              const { intervals } = getStudentShiftIntervalsOnDay(st, d, slotStartMin, slotEndMin);
-              if (intervals.length > 0) {
-                occupancyItems.push({ item: { id: st.id, name: st.name }, intervals });
-              }
-            }
-            const { peakCount: occupied, peakItems } = computePeakConcurrentOccupancy(
-              slotStartMin,
-              slotEndMin,
-              occupancyItems
-            );
-            const matchedStudents = peakItems.map((p) => p.name);
-            const remaining = Math.max(0, slotCapacity - occupied);
-            if (remaining > 0) {
-              if (onlySpacious && remaining < 3) continue;
-
-              result[d].push({
-                id: `vac-slot-${slot.id}-${tc.id}-${d}`,
-                day: d,
-                hour: sStart.split(":")[0] + "h",
-                startTime: sStart,
-                endTime: sEnd,
-                timeRange: `${sStart} - ${sEnd}`,
-                className: "Ca mở cửa cơ sở",
-                room: "",
-                subjectName: tc.specialty || "Bộ môn",
-                teacherId: tc.id,
-                teacherName: tc.name,
-                teacherSpecialty: tc.specialty || "GV",
-                role: "Đứng ca",
-                occupied,
-                capacity: slotCapacity,
-                remaining,
-                students: matchedStudents,
-              });
-            }
-          }
-        }
-      }
-    }
-
-    // Sắp xếp các ca trống trong ngày theo giờ bắt đầu tăng dần
-    for (const d of DAYS_OF_WEEK) {
-      result[d].sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
-    }
-
-    return result;
-  }, [
-    classes,
-    students,
-    activeTeachers,
-    timeSlots,
-    subjects,
-    effectiveSubject,
-    effectiveClass,
-    effectiveTeacher,
-    onlySpacious,
-    teacherMap,
-    subjectMap,
-  ]);
+  const vacanciesByDay = useMemo(
+    () =>
+      buildSlotVacanciesByDay({
+        classes,
+        students,
+        activeTeachers,
+        timeSlots,
+        subjects,
+        effectiveSubject,
+        effectiveClass,
+        effectiveTeacher,
+        onlySpacious,
+        teacherMap,
+        subjectMap,
+      }),
+    [
+      classes,
+      students,
+      activeTeachers,
+      timeSlots,
+      subjects,
+      effectiveSubject,
+      effectiveClass,
+      effectiveTeacher,
+      onlySpacious,
+      teacherMap,
+      subjectMap,
+    ]
+  );
 
   // Tổng số ca trống tìm được
   const totalAvailableSlots = useMemo(() => {
@@ -400,50 +128,41 @@ export const ScheduleAvailabilityModal: React.FC<ScheduleAvailabilityModalProps>
   }, [vacanciesByDay, selectedDay]);
 
   // ⭐ MẪU TIN NHẮN TƯ VẤN ZALO / PHỤ HUYNH CHUẨN XÁC KÈM TÊN LỚP, PHÒNG & GIỜ
-  const consultationText = useMemo(() => {
-    const subName =
-      effectiveSubject !== "all"
-        ? subjects.find((s) => s.id === effectiveSubject)?.name || "Bộ môn"
-        : "các bộ môn";
+  const consultationText = useMemo(
+    () =>
+      buildVacancyConsultationText({
+        vacanciesByDay,
+        selectedDay,
+        effectiveSubject,
+        subjects,
+      }),
+    [vacanciesByDay, selectedDay, effectiveSubject, subjects]
+  );
 
-    let text = `Dạ Trung Tâm xin gửi Quý Phụ Huynh thông tin các lớp học [${subName}] hiện đang CÒN CHỖ:\n\n`;
-
-    const daysToInclude = selectedDay === "all" ? DAYS_OF_WEEK : [selectedDay];
-    let hasAny = false;
-
-    for (const d of daysToInclude) {
-      const list = vacanciesByDay[d] || [];
-      if (list.length === 0) continue;
-      hasAny = true;
-
-      text += `📅 ${d.toUpperCase()}:\n`;
-      for (const item of list) {
-        const roomDesc = item.room ? ` (${item.room})` : "";
-        const roleDesc = item.role ? ` - ${item.role}` : "";
-        text += ` • ${item.timeRange} | ${item.className}${roomDesc} · GV: ${item.teacherName}${roleDesc} · Còn ${item.remaining} chỗ (Đang học: ${item.occupied}/${item.capacity})\n`;
+  const handleCopyConsultation = async () => {
+    try {
+      await navigator.clipboard.writeText(consultationText);
+    } catch {
+      const textArea = document.createElement("textarea");
+      textArea.value = consultationText;
+      textArea.style.position = "fixed";
+      textArea.style.opacity = "0";
+      document.body.appendChild(textArea);
+      textArea.focus();
+      textArea.select();
+      try {
+        document.execCommand("copy");
+      } catch {
+        /* Trình duyệt chặn hoàn toàn thao tác clipboard */
       }
-      text += `\n`;
+      document.body.removeChild(textArea);
     }
-
-    if (!hasAny) {
-      text += `Hiện các ca theo tiêu chí chọn đã kín chỗ, trung tâm sẽ sắp xếp lịch ưu tiên khi có học sinh đổi ca ạ!`;
-    } else {
-      text += `Quý Phụ Huynh muốn đăng ký cho bé vào khung giờ nào để trung tâm xếp lớp và giữ chỗ trước cho bé ạ?`;
-    }
-
-    return text.trim();
-  }, [vacanciesByDay, selectedDay, effectiveSubject, subjects]);
-
-  const handleCopyConsultation = () => {
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(consultationText);
-      setIsCopied(true);
-      showToast(
-        "Đã sao chép nội dung tư vấn! Bạn có thể dán (Ctrl+V) gửi phụ huynh qua Zalo ngay.",
-        "success"
-      );
-      setTimeout(() => setIsCopied(false), 3000);
-    }
+    setIsCopied(true);
+    showToast(
+      "Đã sao chép nội dung tư vấn! Bạn có thể dán (Ctrl+V) gửi phụ huynh qua Zalo ngay.",
+      "success"
+    );
+    setTimeout(() => setIsCopied(false), 3000);
   };
 
   if (!isOpen && !inlineMode) return null;

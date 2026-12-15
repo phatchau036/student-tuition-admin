@@ -1,3 +1,4 @@
+import { doesScheduleDayMatch } from "@/lib/scheduleDetailParser";
 import { formatScheduleCompact } from "@/lib/shiftDetection";
 import {
   computePeakConcurrentOccupancy,
@@ -27,7 +28,7 @@ export function getColorMeta(colorVal?: string) {
 
 export function doesDayMatchAssignment(taDay: string | undefined, targetDay: string): boolean {
   if (!taDay || taDay === "Tất cả các ngày") return true;
-  return taDay.includes(targetDay);
+  return doesScheduleDayMatch(taDay, targetDay);
 }
 
 export function parseClassSchedule(scheduleJson?: string): ClassScheduleItem[] {
@@ -121,6 +122,7 @@ export interface ClassSummaryMetric {
   peakPercent: number;
   hasFullShift: boolean;
   hasCrowdedShift: boolean;
+  hasAvailableShift: boolean;
   searchText: string;
 }
 
@@ -214,12 +216,17 @@ export function buildClassMetrics(
     const compactSchedule = formatScheduleCompact(scheduleItems);
     const assignments = parseTeacherAssignments(cls);
     const classStudents = studentsByClass.get(cls.id) || [];
+    const activeClassStudents = classStudents.filter((s) => !s.status || s.status === "studying");
     const openDays =
-      scheduleItems.length > 0
-        ? DAYS_OF_WEEK.filter((d) =>
-            scheduleItems.some(
-              (sc) => !sc.day || sc.day === "Tất cả các ngày" || sc.day.includes(d)
-            )
+      scheduleItems.length > 0 || assignments.length > 0
+        ? DAYS_OF_WEEK.filter(
+            (d) =>
+              scheduleItems.some(
+                (sc) => !sc.day || sc.day === "Tất cả các ngày" || doesScheduleDayMatch(sc.day, d)
+              ) ||
+              assignments.some((ta) =>
+                Boolean(ta.day && ta.day !== "Tất cả các ngày" && doesScheduleDayMatch(ta.day, d))
+              )
           )
         : DAYS_OF_WEEK;
 
@@ -235,36 +242,41 @@ export function buildClassMetrics(
     const hasMissingTeacher = assignments.length === 0 || uniqueTeachers.some((t) => t.isMissing);
 
     let peakCount = 0;
+    const allEvaluatedShifts: ShiftSlotMetric[] = [];
     const shiftsByDay: DayShiftGroup[] = [];
     for (const dayName of openDays) {
       const dayShifts = assignments.filter((ta) => doesDayMatchAssignment(ta.day, dayName));
       if (dayShifts.length === 0) continue;
 
+      const builtDayShifts = dayShifts.map((ta, sIdx) => {
+        const meta = resolveTeacherMeta(ta, teacherMap);
+        const count = countStudentsInShiftOnDay(activeClassStudents, ta, dayName);
+        if (count > peakCount) peakCount = count;
+        const percent = Math.min(100, Math.round((count / maxStudents) * 100));
+        const isFull = count >= maxStudents;
+        const slotMetric: ShiftSlotMetric = {
+          key: `${dayName}-${ta.id || sIdx}`,
+          dayLabel: dayName,
+          startTime: ta.start_time,
+          endTime: ta.end_time,
+          teacherId: meta.id,
+          teacherName: meta.name,
+          teacherSpecialty: meta.specialty,
+          isMissingTeacher: meta.isMissing,
+          role: ta.role,
+          studentCount: count,
+          maxStudents,
+          percent,
+          isFull,
+          isCrowded: !isFull && percent >= crowdedThreshold,
+        };
+        allEvaluatedShifts.push(slotMetric);
+        return slotMetric;
+      });
+
       shiftsByDay.push({
         dayName,
-        shifts: dayShifts.map((ta, sIdx) => {
-          const meta = resolveTeacherMeta(ta, teacherMap);
-          const count = countStudentsInShiftOnDay(classStudents, ta, dayName);
-          if (count > peakCount) peakCount = count;
-          const percent = Math.min(100, Math.round((count / maxStudents) * 100));
-          const isFull = count >= maxStudents;
-          return {
-            key: `${dayName}-${ta.id || sIdx}`,
-            dayLabel: dayName,
-            startTime: ta.start_time,
-            endTime: ta.end_time,
-            teacherId: meta.id,
-            teacherName: meta.name,
-            teacherSpecialty: meta.specialty,
-            isMissingTeacher: meta.isMissing,
-            role: ta.role,
-            studentCount: count,
-            maxStudents,
-            percent,
-            isFull,
-            isCrowded: !isFull && percent >= crowdedThreshold,
-          };
-        }),
+        shifts: builtDayShifts,
       });
     }
 
@@ -273,7 +285,7 @@ export function buildClassMetrics(
       const meta = resolveTeacherMeta(ta, teacherMap);
       const groupKey = meta.id || `missing:${meta.name}`;
       const existing = teacherGroupsMap.get(groupKey);
-      const count = countPeakStudentsForAssignment(classStudents, ta, openDays);
+      const count = countPeakStudentsForAssignment(activeClassStudents, ta, openDays);
       const percent = Math.min(100, Math.round((count / maxStudents) * 100));
       const isFull = count >= maxStudents;
       const shiftItem: ShiftSlotMetric = {
@@ -306,13 +318,23 @@ export function buildClassMetrics(
       }
     });
 
-    const studentCount = classStudents.length;
+    const studentCount = activeClassStudents.length;
     if (assignments.length === 0 && studentCount > peakCount) {
       peakCount = studentCount;
     }
     const peakPercent = Math.min(100, Math.round((peakCount / maxStudents) * 100));
-    const hasFullShift = peakCount >= maxStudents;
-    const hasCrowdedShift = !hasFullShift && peakPercent >= crowdedThreshold;
+    const hasFullShift =
+      allEvaluatedShifts.length > 0
+        ? allEvaluatedShifts.some((s) => s.isFull)
+        : peakCount >= maxStudents;
+    const hasCrowdedShift =
+      allEvaluatedShifts.length > 0
+        ? allEvaluatedShifts.some((s) => s.isCrowded)
+        : !hasFullShift && peakPercent >= crowdedThreshold;
+    const hasAvailableShift =
+      allEvaluatedShifts.length > 0
+        ? allEvaluatedShifts.some((s) => !s.isFull)
+        : peakCount < maxStudents;
 
     const searchParts = [
       cls.name,
@@ -339,6 +361,7 @@ export function buildClassMetrics(
       peakPercent,
       hasFullShift,
       hasCrowdedShift,
+      hasAvailableShift,
       searchText: searchParts.join(" ").toLowerCase(),
     };
   });

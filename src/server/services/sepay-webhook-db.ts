@@ -29,8 +29,9 @@ export async function resolveSchoolBaseTuition(
   const db = getDb();
   const res = await db.execute({
     sql: `SELECT amount FROM tuition_packages
-          WHERE cycle_unit = 'month' AND cycle_value = 1
+          WHERE cycle_unit = 'month' AND cycle_value = 1 AND COALESCE(is_active, 1) = 1
             AND (school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default')))
+          ORDER BY amount DESC
           LIMIT 1`,
     args: [schoolId, schoolId],
   });
@@ -69,15 +70,21 @@ export async function collectOverdueUnpaidMonths(params: {
   let cursor = getPreviousMonthStr(params.targetPeriod);
   for (let i = 0; i < 6 && cursor; i += 1) {
     if (startMonth && cursor < startMonth) break;
-    if (isPaid(cursor)) break;
+    if (isPaid(cursor)) {
+      if (!startMonth) break;
+      cursor = getPreviousMonthStr(cursor);
+      continue;
+    }
     const fee = overrideMap.get(cursor) ?? params.standardTuition;
     pastUnpaid.unshift({ month: cursor, amount: fee });
     cursor = getPreviousMonthStr(cursor);
   }
 
-  return pastUnpaid.length > 0
-    ? [...pastUnpaid, { month: params.targetPeriod, amount: params.currentMonthExpected }]
-    : [];
+  if (pastUnpaid.length === 0) return [];
+  if (isPaid(params.targetPeriod)) {
+    return pastUnpaid;
+  }
+  return [...pastUnpaid, { month: params.targetPeriod, amount: params.currentMonthExpected }];
 }
 
 export async function insertSepayTransactionRow(

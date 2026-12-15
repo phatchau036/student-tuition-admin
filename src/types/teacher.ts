@@ -37,6 +37,8 @@ export interface TeacherShiftStudent {
   student_code?: string;
   level_name?: string;
   time_label?: string;
+  start_time?: string;
+  planned_minutes?: number;
 }
 
 export interface TeacherAssignedShift {

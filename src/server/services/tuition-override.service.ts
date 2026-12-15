@@ -37,16 +37,25 @@ export async function handleTuitionOverrideGet(req: Request) {
     }
 
     const db = getDb();
-    const res = await db.execute({
-      sql: `SELECT id, student_id, month, amount, note, items_json, updated_at
-            FROM student_monthly_tuitions
-            WHERE student_id = ? AND month = ?
-            LIMIT 1`,
-      args: [studentId, month],
-    });
+    const [res, paidRes] = await Promise.all([
+      db.execute({
+        sql: `SELECT id, student_id, month, amount, note, items_json, updated_at
+              FROM student_monthly_tuitions
+              WHERE student_id = ? AND month = ?
+              LIMIT 1`,
+        args: [studentId, month],
+      }),
+      db.execute({
+        sql: `SELECT id FROM student_payments
+              WHERE student_id = ? AND status = 'paid' AND start_period <= ? AND end_period >= ?
+              LIMIT 1`,
+        args: [studentId, month, month],
+      }),
+    ]);
     const row = res.rows[0];
     return NextResponse.json({
       success: true,
+      is_paid_month: paidRes.rows.length > 0,
       data: row
         ? {
             id: String(row.id),
@@ -80,9 +89,12 @@ export async function handleTuitionOverridePost(req: Request) {
 
     const { student_id, month, amount, note, items_json, action } = body;
 
-    if (!student_id || !month) {
+    if (!student_id || !month || !/^\d{4}-\d{2}$/.test(String(month))) {
       return NextResponse.json(
-        { success: false, message: "Thiếu thông tin học sinh hoặc tháng!" },
+        {
+          success: false,
+          message: "Thiếu thông tin học sinh hoặc định dạng tháng (YYYY-MM) không hợp lệ!",
+        },
         { status: 400 }
       );
     }
@@ -109,7 +121,13 @@ export async function handleTuitionOverridePost(req: Request) {
       });
     }
 
-    if (amount === undefined || amount === null || isNaN(Number(amount))) {
+    if (
+      amount === undefined ||
+      amount === null ||
+      amount === "" ||
+      !Number.isFinite(Number(amount)) ||
+      Number(amount) < 0
+    ) {
       return NextResponse.json(
         { success: false, message: "Số tiền học phí không hợp lệ!" },
         { status: 400 }

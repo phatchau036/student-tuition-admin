@@ -33,7 +33,7 @@ export const TeacherCentricView: React.FC<TeacherCentricViewProps> = ({
           className={`px-4 py-2 rounded-2xl text-xs font-extrabold transition-all duration-200 ease-out whitespace-nowrap cursor-pointer active:scale-95 ${
             selectedTeacherTab === "all"
               ? "bg-indigo-600 text-white shadow-md scale-[1.03]"
-              : "bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50"
+              : "bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700"
           }`}
         >
           Tất cả Giáo Viên ({teachers.length})
@@ -46,7 +46,7 @@ export const TeacherCentricView: React.FC<TeacherCentricViewProps> = ({
             className={`px-4 py-2 rounded-2xl text-xs font-extrabold transition-all duration-200 ease-out whitespace-nowrap cursor-pointer flex items-center gap-1.5 active:scale-95 ${
               selectedTeacherTab === tc.id
                 ? "bg-indigo-600 text-white shadow-md scale-[1.03]"
-                : "bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50"
+                : "bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700"
             }`}
           >
             <span>{tc.name}</span>
@@ -140,17 +140,22 @@ export const TeacherCentricView: React.FC<TeacherCentricViewProps> = ({
                                       type="button"
                                       onClick={() => onSelectStudent(student)}
                                       className={`text-[10px] px-2 py-0.5 rounded-lg border font-semibold transition cursor-pointer hover:border-indigo-400 ${
-                                        isContinuing
-                                          ? "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300"
-                                          : canViewTuition && student.payment_status === "paid"
-                                            ? "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
-                                            : canViewTuition
-                                              ? "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300"
-                                              : "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+                                        student.status === "reserved"
+                                          ? "bg-amber-50/70 dark:bg-amber-950/30 border-dashed border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300"
+                                          : isContinuing
+                                            ? "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300"
+                                            : canViewTuition && student.payment_status === "paid"
+                                              ? "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+                                              : canViewTuition
+                                                ? "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300"
+                                                : "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
                                       }`}
-                                      title={`Bấm để xem hồ sơ học viên${isContinuing ? " (học tiếp từ ca trước)" : ""}`}
+                                      title={`Bấm để xem hồ sơ học viên${student.status === "reserved" ? " (Đang bảo lưu)" : ""}${isContinuing ? " (học tiếp từ ca trước)" : ""}`}
                                     >
                                       {student.name}{" "}
+                                      {student.status === "reserved" && (
+                                        <span className="text-[8.5px] font-black">[Bảo lưu] </span>
+                                      )}
                                       {isContinuing && (
                                         <span className="text-[8.5px] opacity-80">
                                           (↳ ca trước)

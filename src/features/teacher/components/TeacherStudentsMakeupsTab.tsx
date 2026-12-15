@@ -144,8 +144,8 @@ export const TeacherStudentsMakeupsTab: React.FC<TeacherStudentsMakeupsTabProps>
                 <span className="font-semibold text-slate-900 dark:text-white">Lịch học:</span>
                 <span>
                   {st.schedule_preset_name
-                    ? `${st.schedule_preset_name} • ${st.hours_per_week || 3}h/tuần`
-                    : `${st.hours_per_week || 3}h/tuần (${st.registered_days || "Chưa chọn ngày"})`}
+                    ? `${st.schedule_preset_name} • ${st.hours_per_week ?? 0}h/tuần`
+                    : `${st.hours_per_week ?? 0}h/tuần (${st.registered_days || "Chưa chọn ngày"})`}
                 </span>
               </div>
 

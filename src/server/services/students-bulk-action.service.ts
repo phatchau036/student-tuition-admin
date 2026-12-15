@@ -107,8 +107,29 @@ export async function handleStudentsBulkActionPost(req: Request) {
 
       const effDate = effective_date || getTodayDateStr();
       const retDate = action === "reserve" ? return_date || null : null;
+      if (action === "reserve" && retDate && String(retDate) < String(effDate)) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Ngày dự kiến học lại không được nhỏ hơn ngày bắt đầu bảo lưu!",
+          },
+          { status: 400 }
+        );
+      }
       const month = effDate.slice(0, 7);
-      const nowTimestamp = new Date().toISOString().replace("T", " ").slice(0, 19);
+      const nowTimestamp = new Intl.DateTimeFormat("sv-SE", {
+        timeZone: "Asia/Ho_Chi_Minh",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      })
+        .format(new Date())
+        .replace("T", " ")
+        .slice(0, 19);
 
       for (const id of student_ids) {
         const stRes = await db.execute({

@@ -17,6 +17,7 @@ import { SchedulePreset, DbRow } from "@/lib/types";
 import { syncLegacyDefaultSchoolSettings } from "@/server/settings/schoolSettings";
 import { replaceSchoolCatalogsTx } from "@/server/settings/schoolCatalogSync";
 import { syncRunningPollerConfig } from "@/server/services/zalo-bot-poller.service";
+import { parseZaloChatIdInput } from "@/lib/zaloBotPayload";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/settings");
@@ -66,30 +67,46 @@ export async function handleSettingsGet(req: Request) {
     }
 
     const isDefaultSchool = schoolId === "school-default" || !schoolId;
+    const readScopedSetting = (key: string): string | undefined => {
+      if (!isDefaultSchool && schoolId) {
+        const scopedVal = settingsMap[`school:${schoolId}:${key}`];
+        if (scopedVal !== undefined) return scopedVal;
+      }
+      return settingsMap[key];
+    };
+    const readSchoolStr = (col: unknown, legacyKey: string, fallback = ""): string => {
+      if (col !== null && col !== undefined) return String(col);
+      return isDefaultSchool ? (settingsMap[legacyKey] ?? fallback) : fallback;
+    };
 
-    let baseTuition = Number(schoolRow?.base_tuition || 0);
-    if (baseTuition <= 0 && isDefaultSchool) {
+    const hasExplicitBaseTuition =
+      schoolRow?.base_tuition !== null &&
+      schoolRow?.base_tuition !== undefined &&
+      Number(schoolRow.base_tuition) > 0;
+    let baseTuition = hasExplicitBaseTuition ? Number(schoolRow?.base_tuition) : 0;
+    if (baseTuition <= 0 && isDefaultSchool && !schoolRow) {
       baseTuition = Number(settingsMap["base_tuition"] || 0);
     }
     if (baseTuition <= 0) {
       const defaultPkgRes = await db.execute({
-        sql: "SELECT amount FROM tuition_packages WHERE school_id = ? AND cycle_unit = 'month' AND cycle_value = 1 LIMIT 1",
+        sql: "SELECT amount FROM tuition_packages WHERE school_id = ? AND COALESCE(is_active, 1) = 1 AND cycle_unit = 'month' AND cycle_value = 1 LIMIT 1",
         args: [schoolId],
       });
       baseTuition = defaultPkgRes.rows.length > 0 ? Number(defaultPkgRes.rows[0].amount) : 1000000;
     }
 
-    const durationMode = (settingsMap["duration_mode"] as "by_hours" | "by_sessions") || "by_hours";
-    const appLanguage = (settingsMap["app_language"] as "vi" | "en" | "zh" | "ja") || "vi";
+    const durationMode =
+      (readScopedSetting("duration_mode") as "by_hours" | "by_sessions") || "by_hours";
+    const appLanguage = (readScopedSetting("app_language") as "vi" | "en" | "zh" | "ja") || "vi";
     const monthFormat =
-      (settingsMap["month_format"] as
+      (readScopedSetting("month_format") as
         "vietnamese" | "english" | "chinese" | "japanese" | "number") || "vietnamese";
-    const defaultHours = Number(settingsMap["default_hours_per_week"] || 3);
-    const defaultSessions = Number(settingsMap["default_sessions_per_week"] || 3);
-    const defaultStudyTime = settingsMap["default_study_time"] || "18:00 - 19:00";
+    const defaultHours = Number(readScopedSetting("default_hours_per_week") || 3);
+    const defaultSessions = Number(readScopedSetting("default_sessions_per_week") || 3);
+    const defaultStudyTime = readScopedSetting("default_study_time") || "18:00 - 19:00";
     const readSchoolNum = (col: unknown, legacyKey: string, fallback: number) => {
       if (col !== null && col !== undefined && col !== "" && Number(col) > 0) return Number(col);
-      if (isDefaultSchool && Number(settingsMap[legacyKey] || 0) > 0)
+      if (isDefaultSchool && !schoolRow && Number(settingsMap[legacyKey] || 0) > 0)
         return Number(settingsMap[legacyKey]);
       return fallback;
     };
@@ -107,30 +124,23 @@ export async function handleSettingsGet(req: Request) {
       "crowded_threshold_percent",
       80
     );
-    const capacityMode = (settingsMap["capacity_mode"] as "by_slot" | "by_teacher") || "by_slot";
+    const capacityMode =
+      (readScopedSetting("capacity_mode") as "by_slot" | "by_teacher") || "by_slot";
     const reconciliationMode =
-      (schoolRow?.reconciliation_mode as "manual" | "auto") ||
-      (isDefaultSchool
-        ? (settingsMap["reconciliation_mode"] as "manual" | "auto") || "manual"
-        : "manual");
+      (readSchoolStr(schoolRow?.reconciliation_mode, "reconciliation_mode", "manual") as
+        "manual" | "auto") || "manual";
     const defaultMinutesPerSession = readSchoolNum(
       schoolRow?.default_minutes_per_session,
       "default_minutes_per_session",
       90
     );
-    const zaloReminderMode = (settingsMap["zalo_reminder_mode"] as "manual" | "bot") || "manual";
+    const zaloReminderMode =
+      (readScopedSetting("zalo_reminder_mode") as "manual" | "bot") || "manual";
 
-    // Zalo Bot Settings theo từng trường
-    const zaloBotToken = String(
-      schoolRow?.zalo_bot_token || (isDefaultSchool ? settingsMap["zalo_bot_token"] || "" : "")
-    );
-    const zaloBotName = String(
-      schoolRow?.zalo_bot_name || (isDefaultSchool ? settingsMap["zalo_bot_name"] || "" : "")
-    );
-    const zaloAdminChatId = String(
-      schoolRow?.zalo_admin_chat_id ||
-        (isDefaultSchool ? settingsMap["zalo_admin_chat_id"] || "" : "")
-    );
+    // Zalo Bot Settings theo từng trường (giữ nguyên chuỗi rỗng "" khi Admin xóa cấu hình)
+    const zaloBotToken = readSchoolStr(schoolRow?.zalo_bot_token, "zalo_bot_token", "");
+    const zaloBotName = readSchoolStr(schoolRow?.zalo_bot_name, "zalo_bot_name", "");
+    const zaloAdminChatId = readSchoolStr(schoolRow?.zalo_admin_chat_id, "zalo_admin_chat_id", "");
 
     const zaloNotifyPayment = readSchoolBool(schoolRow?.zalo_notify_payment, "zalo_notify_payment");
     const zaloNotifyStudentAbsence = readSchoolBool(
@@ -145,24 +155,19 @@ export async function handleSettingsGet(req: Request) {
       schoolRow?.zalo_notify_parent_feedback,
       "zalo_notify_parent_feedback"
     );
-    const zaloOaSecretKey = settingsMap["zalo_oa_secret_key"] || "";
-    const zaloAccessToken = settingsMap["zalo_access_token"] || "";
-    const zaloTemplateId = settingsMap["zalo_template_id"] || "";
+    const zaloOaSecretKey = readScopedSetting("zalo_oa_secret_key") || "";
+    const zaloAccessToken = readScopedSetting("zalo_access_token") || "";
+    const zaloTemplateId = readScopedSetting("zalo_template_id") || "";
 
     // SePay Webhook Settings theo từng trường
-    const sepayApiKey = String(
-      schoolRow?.sepay_api_key || (isDefaultSchool ? settingsMap["sepay_api_key"] || "" : "")
+    const sepayApiKey = readSchoolStr(schoolRow?.sepay_api_key, "sepay_api_key", "");
+    const sepayAccountNumber = readSchoolStr(
+      schoolRow?.sepay_account_number,
+      "sepay_account_number",
+      ""
     );
-    const sepayAccountNumber = String(
-      schoolRow?.sepay_account_number ||
-        (isDefaultSchool ? settingsMap["sepay_account_number"] || "" : "")
-    );
-    const sepayBankName = String(
-      schoolRow?.sepay_bank_name || (isDefaultSchool ? settingsMap["sepay_bank_name"] || "" : "")
-    );
-    const sepayPrefix = String(
-      schoolRow?.sepay_prefix || (isDefaultSchool ? settingsMap["sepay_prefix"] || "HP" : "HP")
-    );
+    const sepayBankName = readSchoolStr(schoolRow?.sepay_bank_name, "sepay_bank_name", "");
+    const sepayPrefix = readSchoolStr(schoolRow?.sepay_prefix, "sepay_prefix", "HP") || "HP";
 
     // Schedule Presets (Kiểu lịch học cơ sở)
     let schedulePresets: SchedulePreset[] = [
@@ -412,7 +417,37 @@ export async function handleSettingsPost(req: Request) {
       schedule_presets,
     } = body;
 
-    // 1. Cập nhật cấu hình chung vào bảng settings (không ghi đè cấu hình riêng theo cơ sở)
+    if (zalo_admin_chat_id !== undefined) {
+      const parsedAdminChat = parseZaloChatIdInput(zalo_admin_chat_id);
+      if (!parsedAdminChat.ok) {
+        return NextResponse.json(
+          { success: false, message: parsedAdminChat.error || "Zalo Chat ID không hợp lệ!" },
+          { status: 400 }
+        );
+      }
+    }
+
+    if (Array.isArray(time_slots)) {
+      const invalidSlot = time_slots.find(
+        (s: { start_time?: string; end_time?: string; is_active?: number }) =>
+          Number(s?.is_active ?? 1) === 1 &&
+          s?.start_time &&
+          s?.end_time &&
+          String(s.start_time) >= String(s.end_time)
+      );
+      if (invalidSlot) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: `Khung giờ mở cửa "${invalidSlot.name || ""}" không hợp lệ: Giờ mở phải nhỏ hơn giờ đóng!`,
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    // 1. Cập nhật cấu hình vào bảng settings (cô lập theo cơ sở với non-default school)
+    const isDefaultSchool = !schoolId || schoolId === "school-default";
     const generalKeysToUpdate: DbRow = {
       duration_mode: duration_mode !== undefined ? String(duration_mode) : undefined,
       app_language: app_language !== undefined ? String(app_language) : undefined,
@@ -424,7 +459,7 @@ export async function handleSettingsPost(req: Request) {
       default_study_time: default_study_time !== undefined ? String(default_study_time) : undefined,
       capacity_mode: capacity_mode !== undefined ? String(capacity_mode) : undefined,
       reconciliation_mode:
-        reconciliation_mode !== undefined && (!schoolId || schoolId === "school-default")
+        reconciliation_mode !== undefined && isDefaultSchool
           ? String(reconciliation_mode)
           : undefined,
       zalo_reminder_mode: zalo_reminder_mode !== undefined ? String(zalo_reminder_mode) : undefined,
@@ -435,9 +470,10 @@ export async function handleSettingsPost(req: Request) {
 
     for (const [key, val] of Object.entries(generalKeysToUpdate)) {
       if (val !== undefined) {
+        const targetKey = isDefaultSchool ? key : `school:${schoolId}:${key}`;
         await db.execute({
           sql: "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = ?",
-          args: [key, val, val],
+          args: [targetKey, val, val],
         });
       }
     }
@@ -504,12 +540,14 @@ export async function handleSettingsPost(req: Request) {
             jsonSchedulePresets !== undefined ? jsonSchedulePresets : null,
             zalo_bot_token !== undefined ? String(zalo_bot_token).trim() : null,
             zalo_bot_name !== undefined ? String(zalo_bot_name).trim() : null,
-            zalo_admin_chat_id !== undefined ? String(zalo_admin_chat_id).trim() : null,
+            zalo_admin_chat_id !== undefined
+              ? (parseZaloChatIdInput(zalo_admin_chat_id).chatId ?? "")
+              : null,
             default_minutes_per_session !== undefined
               ? Math.max(15, Math.round(Number(default_minutes_per_session) || 90))
               : null,
             crowded_threshold_percent !== undefined
-              ? Math.min(100, Math.max(50, Math.round(Number(crowded_threshold_percent) || 80)))
+              ? Math.min(100, Math.max(10, Math.round(Number(crowded_threshold_percent) || 80)))
               : null,
             max_students_per_slot !== undefined
               ? Math.max(1, Math.round(Number(max_students_per_slot) || 10))

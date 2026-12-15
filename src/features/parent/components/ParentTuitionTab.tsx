@@ -121,8 +121,8 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
             </span>
             <span className="font-semibold text-slate-900 dark:text-white tabular-nums">
               {formatVND(
-                activeStudent.tuition_base_amount ||
-                  (activeStudent.standard_tuition
+                activeStudent.tuition_base_amount ??
+                  (activeStudent.standard_tuition !== undefined
                     ? activeStudent.standard_tuition - (activeStudent.level_surcharge || 0)
                     : activeStudent.current_tuition)
               )}
@@ -155,6 +155,13 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
             }
             const ovNote = activeStudent.override_note?.trim() || "";
             if (items.length > 0) {
+              const autoNote = items
+                .map(
+                  (i: DbRow) =>
+                    `${i.type === "add" ? "+" : "-"}${formatVND(Number(i.amount) || 0)} (${String(i.name || "")})`
+                )
+                .join(", ");
+              const showExtraNote = Boolean(ovNote && ovNote !== autoNote);
               return (
                 <>
                   {items.map((it: DbRow, idx: number) => (
@@ -175,7 +182,7 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
                       </span>
                     </div>
                   ))}
-                  {ovNote && (
+                  {showExtraNote && (
                     <div className="text-[11px] italic text-amber-700 dark:text-amber-400 pl-2">
                       Ghi chú: {ovNote}
                     </div>
@@ -203,6 +210,15 @@ export const ParentTuitionTab: React.FC<ParentTuitionTabProps> = ({
             }
             return null;
           })()}
+
+          {activeStudent.is_paid &&
+          activeStudent.previous_debt_amount &&
+          activeStudent.previous_debt_amount > 0 ? (
+            <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400 font-medium">
+              <span>- Đã đóng kỳ này:</span>
+              <span className="tabular-nums">-{formatVND(activeStudent.current_tuition)}</span>
+            </div>
+          ) : null}
 
           {activeStudent.is_overdue && activeStudent.previous_debt_amount ? (
             <div className="flex items-center justify-between text-rose-600 dark:text-rose-400 font-semibold border-t border-slate-200 dark:border-slate-700 pt-2">

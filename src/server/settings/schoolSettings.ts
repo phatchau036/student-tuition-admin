@@ -116,22 +116,29 @@ export async function getSchoolSettings(schoolId: string): Promise<SchoolSetting
       return 1;
     };
 
-    result.sepay_bank_name = String(row.sepay_bank_name || "");
-    result.sepay_account_number = String(row.sepay_account_number || "");
-    result.sepay_api_key = String(row.sepay_api_key || "");
+    const readStrCol = (colVal: unknown, legacyKey: string, fallback = ""): string => {
+      if (colVal !== null && colVal !== undefined) {
+        return String(colVal);
+      }
+      if (isDefaultSchool && legacyMap[legacyKey] !== undefined) {
+        return String(legacyMap[legacyKey]);
+      }
+      return fallback;
+    };
+
+    result.sepay_bank_name = String(row.sepay_bank_name ?? "");
+    result.sepay_account_number = String(row.sepay_account_number ?? "");
+    result.sepay_api_key = String(row.sepay_api_key ?? "");
     result.sepay_prefix = String(row.sepay_prefix || "HP");
     result.reconciliation_mode = row.reconciliation_mode === "auto" ? "auto" : "manual";
-    result.base_tuition = Number(row.base_tuition) || 1000000;
-    result.schedule_presets = String(row.schedule_presets || "");
-    result.zalo_bot_token = String(
-      row.zalo_bot_token || (isDefaultSchool ? legacyMap.zalo_bot_token || "" : "")
-    );
-    result.zalo_bot_name = String(
-      row.zalo_bot_name || (isDefaultSchool ? legacyMap.zalo_bot_name || "" : "")
-    );
-    result.zalo_admin_chat_id = String(
-      row.zalo_admin_chat_id || (isDefaultSchool ? legacyMap.zalo_admin_chat_id || "" : "")
-    );
+    result.base_tuition =
+      row.base_tuition !== null && row.base_tuition !== undefined && row.base_tuition !== ""
+        ? Math.max(0, Number(row.base_tuition) || 0)
+        : 1000000;
+    result.schedule_presets = String(row.schedule_presets ?? "");
+    result.zalo_bot_token = readStrCol(row.zalo_bot_token, "zalo_bot_token");
+    result.zalo_bot_name = readStrCol(row.zalo_bot_name, "zalo_bot_name");
+    result.zalo_admin_chat_id = readStrCol(row.zalo_admin_chat_id, "zalo_admin_chat_id");
     result.default_minutes_per_session = readNumCol(
       row.default_minutes_per_session,
       "default_minutes_per_session",
@@ -165,6 +172,33 @@ export async function getSchoolSettings(schoolId: string): Promise<SchoolSetting
   }
 
   return result;
+}
+
+/**
+ * Trả về mức học phí cơ bản hiệu lực của cơ sở:
+ * Ưu tiên `schools.base_tuition > 0` -> gói 1 tháng đang bật (`is_active = 1`) -> `1.000.000đ`.
+ */
+export async function resolveEffectiveBaseTuition(schoolId: string): Promise<number> {
+  const cfg = await getSchoolSettings(schoolId);
+  if (cfg.base_tuition > 0) return cfg.base_tuition;
+  try {
+    const db = getDb();
+    const pkgRes = await db.execute({
+      sql: `SELECT amount FROM tuition_packages
+            WHERE cycle_unit = 'month' AND cycle_value = 1 AND COALESCE(is_active, 1) = 1
+              AND (school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default')))
+            ORDER BY amount DESC
+            LIMIT 1`,
+      args: [schoolId, schoolId],
+    });
+    if (pkgRes.rows.length > 0) {
+      const amt = Number(pkgRes.rows[0].amount);
+      if (Number.isFinite(amt) && amt > 0) return amt;
+    }
+  } catch {
+    /* Fallback về mức chuẩn 1.000.000đ */
+  }
+  return 1000000;
 }
 
 /**

@@ -107,7 +107,7 @@ export default function Dashboard() {
     [adminUser]
   );
 
-  const canViewTuition = hasPerm("tuition.view");
+  const canViewTuition = hasPerm("tuition.view") || hasPerm("tuition.override");
   const canViewRevenue = hasPerm("revenue.reports");
 
   // Overlay Modals state
@@ -121,6 +121,7 @@ export default function Dashboard() {
     day?: string;
     time?: string;
     teacherId?: string;
+    subjectId?: string;
     classId?: string;
   }>({});
 
@@ -255,6 +256,7 @@ export default function Dashboard() {
     setSelectedLevelFilter("all");
     setSelectedStatusFilter("all");
     setSelectedPaymentFilter("all");
+    setSelectedStudentIds([]);
   };
 
   // Check IP restriction & Admin Auth on mount
@@ -481,6 +483,7 @@ export default function Dashboard() {
     setSelectedTeacherFilter("all");
     setSelectedLevelFilter("all");
     setSelectedStudentIds([]);
+    setSlotPrefill({});
     setCurrentSchool(school);
     if (typeof window !== "undefined") {
       localStorage.setItem("admin_last_school_id", school.id);
@@ -707,7 +710,12 @@ export default function Dashboard() {
       const json = await res.json();
       if (reqSeq !== studentsReqSeqRef.current) return;
       if (json.success) {
-        setStudents(json.data.students);
+        const nextStudents: Student[] = json.data.students || [];
+        setStudents(nextStudents);
+        const validIds = new Set(nextStudents.map((s) => s.id));
+        setSelectedStudentIds((prev) =>
+          prev.length === 0 ? prev : prev.filter((id) => validIds.has(id))
+        );
         if (Number(json.data.base_tuition) > 0) {
           setBaseTuition(json.data.base_tuition);
         }
@@ -727,6 +735,7 @@ export default function Dashboard() {
     if (!isAuthenticated || !currentSchool?.id) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Xóa sạch state cơ sở cũ khi chưa đăng nhập hoặc chuyển chi nhánh.
       setStudents([]);
+      setSelectedStudentIds([]);
       setClasses([]);
       setTeachers([]);
       setParentFeedbackUnreadCount(0);
@@ -741,6 +750,44 @@ export default function Dashboard() {
     loadStudents(selectedMonth, currentSchool.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Các hàm tải sử dụng getAuthHeaders hiện hành theo bộ phụ thuộc trên.
   }, [isAuthenticated, currentSchool?.id, selectedMonth]);
+
+  const liveStudentToEdit = useMemo(
+    () => (studentToEdit ? students.find((s) => s.id === studentToEdit.id) || studentToEdit : null),
+    [students, studentToEdit]
+  );
+  const liveStudentForMonthly = useMemo(
+    () =>
+      studentForMonthly
+        ? students.find((s) => s.id === studentForMonthly.id) || studentForMonthly
+        : null,
+    [students, studentForMonthly]
+  );
+  const liveStudentForZalo = useMemo(
+    () =>
+      studentForZalo ? students.find((s) => s.id === studentForZalo.id) || studentForZalo : null,
+    [students, studentForZalo]
+  );
+  const liveStudentForDetail = useMemo(
+    () =>
+      studentForDetail
+        ? students.find((s) => s.id === studentForDetail.id) || studentForDetail
+        : null,
+    [students, studentForDetail]
+  );
+  const liveStudentForStatusChange = useMemo(
+    () =>
+      studentForStatusChange
+        ? students.find((s) => s.id === studentForStatusChange.id) || studentForStatusChange
+        : null,
+    [students, studentForStatusChange]
+  );
+  const liveStudentForQuickAudit = useMemo(
+    () =>
+      studentForQuickAudit
+        ? students.find((s) => s.id === studentForQuickAudit.id) || studentForQuickAudit
+        : null,
+    [students, studentForQuickAudit]
+  );
 
   const handleRefresh = () => {
     loadSettings();
@@ -796,13 +843,28 @@ export default function Dashboard() {
         s.phone.includes(qRaw) ||
         (s.student_code ? s.student_code.toLowerCase().includes(q) : false);
       const matchSubject =
-        selectedSubjectFilter === "all" || s.subject_id === selectedSubjectFilter;
-      const matchClass = selectedClassFilter === "all" || s.class_id === selectedClassFilter;
+        selectedSubjectFilter === "all"
+          ? true
+          : selectedSubjectFilter === "__unassigned__"
+            ? !s.subject_id
+            : s.subject_id === selectedSubjectFilter;
+      const matchClass =
+        selectedClassFilter === "all"
+          ? true
+          : selectedClassFilter === "__unassigned__"
+            ? !s.class_id
+            : s.class_id === selectedClassFilter;
       const matchLevel = selectedLevelFilter === "all" || s.level_id === selectedLevelFilter;
+      const hasAssignedTeacher = Boolean(
+        s.teacher_id || (s.teacher_ids && s.teacher_ids.length > 0)
+      );
       const matchTeacher =
-        selectedTeacherFilter === "all" ||
-        s.teacher_id === selectedTeacherFilter ||
-        Boolean(s.teacher_ids?.includes(selectedTeacherFilter));
+        selectedTeacherFilter === "all"
+          ? true
+          : selectedTeacherFilter === "__unassigned__"
+            ? !hasAssignedTeacher
+            : s.teacher_id === selectedTeacherFilter ||
+              Boolean(s.teacher_ids?.includes(selectedTeacherFilter));
       const matchStatus =
         selectedStatusFilter === "all" || (s.status || "studying") === selectedStatusFilter;
       const matchPayment =
@@ -842,7 +904,14 @@ export default function Dashboard() {
       } else if (sortField === "status") {
         cmp = (a.status || "studying").localeCompare(b.status || "studying");
       } else if (sortField === "teacher") {
-        cmp = (a.teacher_name || "").localeCompare(b.teacher_name || "", "vi");
+        const nameA =
+          a.teacher_name && a.teacher_name !== "Chưa gán GV" ? a.teacher_name.trim() : "";
+        const nameB =
+          b.teacher_name && b.teacher_name !== "Chưa gán GV" ? b.teacher_name.trim() : "";
+        if (!nameA && !nameB) return 0;
+        if (!nameA) return 1;
+        if (!nameB) return -1;
+        cmp = nameA.localeCompare(nameB, "vi", { sensitivity: "base" });
       }
       return sortOrder === "asc" ? cmp : -cmp;
     });
@@ -881,14 +950,14 @@ export default function Dashboard() {
       let collected = 0;
       let outstanding = 0;
       for (const s of students) {
-        const amount = s.current_tuition || 0;
+        const monthlyAmount = s.monthly_tuition ?? s.current_tuition ?? 0;
         const isStudying = (s.status || "studying") === "studying";
         if (s.payment_status === "paid") {
           paid += 1;
-          collected += s.monthly_paid_amount ?? amount;
+          collected += s.monthly_paid_amount ?? monthlyAmount;
         } else if (isStudying) {
           unpaid += 1;
-          outstanding += amount;
+          outstanding += monthlyAmount;
         }
       }
       return {
@@ -906,15 +975,19 @@ export default function Dashboard() {
   );
 
   const totalPendingMakeups = useMemo(
-    () => students.filter((s) => Number(s.available_minutes ?? 0) < 0).length,
+    () =>
+      students.filter((s) => s.status !== "dropped" && Number(s.available_minutes ?? 0) > 0).length,
     [students]
   );
 
   const sidebarUnpaidCount = useMemo(
     () =>
-      students.filter(
-        (s) => (s.status || "studying") === "studying" && s.payment_status === "unpaid"
-      ).length,
+      students.filter((s) => {
+        if ((s.status || "studying") !== "studying") return false;
+        const isUnpaid = s.payment_status === "unpaid" && (s.current_tuition ?? 0) > 0;
+        const hasDebt = Boolean(s.previous_debt_amount && s.previous_debt_amount > 0);
+        return isUnpaid || hasDebt;
+      }).length,
     [students]
   );
 
@@ -1006,6 +1079,7 @@ export default function Dashboard() {
         setBulkConfirmModal(null);
         loadStudents(selectedMonth, undefined, true);
         loadClasses(currentSchool?.id);
+        setWorkspaceRefreshVersion((v) => v + 1);
       } else {
         showToast(data.message || "Thao tác hàng loạt thất bại!", "error");
       }
@@ -1119,6 +1193,7 @@ export default function Dashboard() {
           onOpenAiAssistant={() => setIsAiModalOpen(true)}
           onOpenAddStudentModal={() => {
             setStudentToEdit(null);
+            setSlotPrefill({});
             setIsStudentModalOpen(true);
           }}
           onOpenChangePassword={() => setIsChangePasswordOpen(true)}
@@ -1241,6 +1316,7 @@ export default function Dashboard() {
                 }}
                 onOpenEditStudent={(st) => {
                   setStudentToEdit(st);
+                  setSlotPrefill({});
                   setIsStudentModalOpen(true);
                 }}
                 onRequestDeleteStudent={(st) => setStudentToDelete(st)}
@@ -1260,9 +1336,9 @@ export default function Dashboard() {
                   setStudentForDetail(st);
                   setIsDetailModalOpen(true);
                 }}
-                onAddStudentToSlot={(day, time, tcId, _subjectId, classId) => {
+                onAddStudentToSlot={(day, time, tcId, subjectId, classId) => {
                   setStudentToEdit(null);
-                  setSlotPrefill({ day, time, teacherId: tcId, classId });
+                  setSlotPrefill({ day, time, teacherId: tcId, subjectId, classId });
                   setIsStudentModalOpen(true);
                 }}
                 onRemoveStudentFromSlot={async ({ student, day, slotHour, startTime, endTime }) => {
@@ -1296,6 +1372,7 @@ export default function Dashboard() {
                 canCreateStudent={hasPerm("students.create")}
                 canViewTuition={canViewTuition}
                 canConsultSchedule={hasPerm("schedule.consult")}
+                hasOverlayModalOpen={isStudentModalOpen || isDetailModalOpen}
               />
             </div>
           )}
@@ -1371,6 +1448,10 @@ export default function Dashboard() {
               loadClasses(currentSchool?.id);
             }}
             onOpenQuickAudit={handleOpenQuickAudit}
+            onOpenStudentDetail={(st) => {
+              setStudentForDetail(st);
+              setIsDetailModalOpen(true);
+            }}
           />
         </main>
       </div>
@@ -1403,14 +1484,14 @@ export default function Dashboard() {
 
       {/* Student Form Modal (Create / Edit) */}
       <StudentFormModal
-        key={`student-form-${isStudentModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}-${studentToEdit?.id || "new"}-${slotPrefill.day || ""}-${slotPrefill.time || ""}`}
+        key={`student-form-${isStudentModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}-${liveStudentToEdit?.id || "new"}-${slotPrefill.day || ""}-${slotPrefill.time || ""}`}
         isOpen={isStudentModalOpen}
         onClose={() => {
           setIsStudentModalOpen(false);
           setSlotPrefill({});
         }}
         onSaved={handleRefresh}
-        studentToEdit={studentToEdit}
+        studentToEdit={liveStudentToEdit}
         baseTuition={baseTuition}
         levels={levels}
         timeSlots={timeSlots}
@@ -1423,30 +1504,31 @@ export default function Dashboard() {
         schedulePresets={schedulePresets}
         schoolId={currentSchool?.id}
         initialTeacherId={slotPrefill.teacherId}
+        initialSubjectId={slotPrefill.subjectId}
         initialClassId={slotPrefill.classId}
         initialDay={slotPrefill.day}
         initialStartTime={slotPrefill.time}
-        canManageTuition={hasPerm("tuition.view") || hasPerm("tuition.override")}
+        canManageTuition={hasPerm("tuition.override")}
         canViewTuition={canViewTuition}
       />
 
       {/* Monthly Tuition Override Modal */}
       <MonthlyTuitionModal
-        key={`monthly-tuition-${isMonthlyModalOpen ? "open" : "closed"}-${studentForMonthly?.id || "none"}-${selectedMonth}`}
+        key={`monthly-tuition-${isMonthlyModalOpen ? "open" : "closed"}-${liveStudentForMonthly?.id || "none"}-${selectedMonth}`}
         isOpen={isMonthlyModalOpen}
         onClose={() => setIsMonthlyModalOpen(false)}
         onSaved={handleRefresh}
-        student={studentForMonthly}
+        student={liveStudentForMonthly}
         selectedMonth={selectedMonth}
         monthFormat={monthFormat}
       />
 
       {/* Zalo Reminder Modal */}
       <ZaloReminderModal
-        key={`zalo-${isZaloModalOpen ? "open" : "closed"}-${studentForZalo?.id || "none"}-${selectedMonth}`}
+        key={`zalo-${isZaloModalOpen ? "open" : "closed"}-${liveStudentForZalo?.id || "none"}-${selectedMonth}`}
         isOpen={isZaloModalOpen}
         onClose={() => setIsZaloModalOpen(false)}
-        student={studentForZalo}
+        student={liveStudentForZalo}
         selectedMonth={selectedMonth}
         monthFormat={monthFormat}
         schoolId={currentSchool?.id}
@@ -1459,16 +1541,18 @@ export default function Dashboard() {
 
       {/* Student Detail Modal */}
       <StudentDetailModal
-        key={`detail-${isDetailModalOpen ? "open" : "closed"}-${studentForDetail?.id || "none"}-${selectedMonth}`}
+        key={`detail-${isDetailModalOpen ? "open" : "closed"}-${liveStudentForDetail?.id || "none"}-${selectedMonth}`}
         isOpen={isDetailModalOpen}
         onClose={() => setIsDetailModalOpen(false)}
-        student={studentForDetail}
+        student={liveStudentForDetail}
         schoolId={currentSchool?.id}
         selectedMonth={selectedMonth}
+        monthFormat={monthFormat}
         hasPerm={hasPerm}
         onOpenEdit={(st) => {
           setIsDetailModalOpen(false);
           setStudentToEdit(st);
+          setSlotPrefill({});
           setIsStudentModalOpen(true);
         }}
         onOpenStatusChange={(st) => {
@@ -1497,28 +1581,32 @@ export default function Dashboard() {
 
       {/* Change Status Modal */}
       <ChangeStatusModal
-        key={`change-status-${isChangeStatusModalOpen ? "open" : "closed"}-${studentForStatusChange?.id || "none"}`}
+        key={`change-status-${isChangeStatusModalOpen ? "open" : "closed"}-${liveStudentForStatusChange?.id || "none"}`}
         isOpen={isChangeStatusModalOpen}
         onClose={() => setIsChangeStatusModalOpen(false)}
-        student={studentForStatusChange}
+        student={liveStudentForStatusChange}
         schoolId={currentSchool?.id}
         onSaved={() => {
           loadStudents(selectedMonth, undefined, true);
           loadClasses(currentSchool?.id);
+          setWorkspaceRefreshVersion((v) => v + 1);
         }}
       />
 
       {/* Quick Audit Modal */}
       <QuickAuditModal
-        key={`quick-audit-${isQuickAuditModalOpen ? "open" : "closed"}-${studentForQuickAudit?.id || "none"}-${selectedMonth}`}
+        key={`quick-audit-${isQuickAuditModalOpen ? "open" : "closed"}-${liveStudentForQuickAudit?.id || "none"}-${selectedMonth}`}
         isOpen={isQuickAuditModalOpen}
         onClose={() => setIsQuickAuditModalOpen(false)}
-        student={studentForQuickAudit}
+        student={liveStudentForQuickAudit}
         selectedMonth={selectedMonth}
         monthFormat={monthFormat}
         tuitionPackages={tuitionPackages}
         centerInfo={schoolCenterInfo}
-        onSuccess={() => loadStudents(selectedMonth, undefined, true)}
+        onSuccess={() => {
+          loadStudents(selectedMonth, undefined, true);
+          setWorkspaceRefreshVersion((v) => v + 1);
+        }}
       />
 
       {/* Parent Feedback Inbox Modal */}
@@ -1566,13 +1654,14 @@ export default function Dashboard() {
 
       {/* Admin AI Assistant Modal */}
       <AdminAiAssistantModal
-        key={`ai-assistant-${isAiModalOpen ? "open" : "closed"}-${currentSchool?.id || "none"}`}
+        key={`ai-assistant-${currentSchool?.id || "none"}`}
         isOpen={isAiModalOpen}
         onClose={() => setIsAiModalOpen(false)}
         schoolId={currentSchool?.id}
         schoolName={currentSchool?.name}
         adminName={adminUser?.full_name || adminUser?.username || "Quản lý"}
-        canViewRevenue={canViewRevenue || canViewTuition}
+        canViewRevenue={canViewRevenue}
+        canViewTuition={canViewTuition}
         onDataChanged={handleRefresh}
       />
 

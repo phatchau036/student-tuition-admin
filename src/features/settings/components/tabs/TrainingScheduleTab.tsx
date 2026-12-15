@@ -130,8 +130,15 @@ export function TrainingScheduleTab(props: TrainingScheduleTabProps) {
                   min="15"
                   max="480"
                   step="5"
-                  value={defaultMinutesPerSession}
-                  onChange={(e) => onDefaultMinutesPerSessionChange(Number(e.target.value) || 90)}
+                  value={defaultMinutesPerSession === 0 ? "" : defaultMinutesPerSession}
+                  onChange={(e) =>
+                    onDefaultMinutesPerSessionChange(
+                      e.target.value === "" ? 0 : Number(e.target.value)
+                    )
+                  }
+                  onBlur={() => {
+                    if (defaultMinutesPerSession < 15) onDefaultMinutesPerSessionChange(90);
+                  }}
                   className="w-20 px-2.5 py-2 text-xs font-semibold text-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
                 />
                 <span className="text-xs text-slate-500 dark:text-slate-400">
@@ -161,9 +168,15 @@ export function TrainingScheduleTab(props: TrainingScheduleTabProps) {
                 <input
                   type="number"
                   min="10"
-                  max="99"
-                  value={crowdedThreshold}
-                  onChange={(e) => onCrowdedThresholdChange(Number(e.target.value) || 80)}
+                  max="100"
+                  value={crowdedThreshold === 0 ? "" : crowdedThreshold}
+                  onChange={(e) =>
+                    onCrowdedThresholdChange(e.target.value === "" ? 0 : Number(e.target.value))
+                  }
+                  onBlur={() => {
+                    if (crowdedThreshold < 10) onCrowdedThresholdChange(80);
+                    else if (crowdedThreshold > 100) onCrowdedThresholdChange(100);
+                  }}
                   className="w-full px-3 py-2 pr-8 text-sm font-bold text-amber-700 dark:text-amber-400 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-amber-500"
                 />
                 <span className="absolute right-3 top-2.5 text-xs font-semibold text-slate-400">
@@ -290,8 +303,13 @@ export function TrainingScheduleTab(props: TrainingScheduleTabProps) {
                     min="0.5"
                     max="8"
                     step="0.5"
-                    value={presetFormHours}
-                    onChange={(e) => onPresetFormHoursChange(Number(e.target.value) || 1)}
+                    value={presetFormHours === 0 ? "" : presetFormHours}
+                    onChange={(e) =>
+                      onPresetFormHoursChange(e.target.value === "" ? 0 : Number(e.target.value))
+                    }
+                    onBlur={() => {
+                      if (presetFormHours <= 0) onPresetFormHoursChange(1);
+                    }}
                     className="w-20 px-2.5 py-1.5 text-xs font-semibold text-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                   {[1, 1.5, 2].map((h) => (

@@ -113,6 +113,7 @@ interface DashboardWorkspacesProps {
   onRefresh: () => void;
   onRefreshStudentsSilent: () => void;
   onOpenQuickAudit: (student: Student) => void;
+  onOpenStudentDetail?: (student: Student) => void;
 }
 
 export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
@@ -141,6 +142,7 @@ export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
   onRefresh,
   onRefreshStudentsSilent,
   onOpenQuickAudit,
+  onOpenStudentDetail,
 }) => {
   if (activeSection === "operations") {
     return (
@@ -321,6 +323,7 @@ export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
             schoolId={currentSchool?.id}
             crowdedThreshold={schoolSettings.crowdedThreshold}
             onRefresh={onRefresh}
+            onSelectStudent={onOpenStudentDetail}
           />
         )}
 

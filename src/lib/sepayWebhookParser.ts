@@ -286,7 +286,7 @@ export function parseSepayTransactionPeriod(params: {
 
   // 1. Khớp T12, T12/2026, T12 2026, THANG 12/2026 có ranh giới ký tự chặt (không khớp FT12...)
   const p1 =
-    /(?<![A-Z0-9])(?:THANG|T)\s*(0?[1-9]|1[0-2])(?:\s*[\/\- ]\s*(20\d{2}))?(?![A-Z0-9])/.exec(
+    /(?<![A-Z0-9])(?:THANG|T)\s*(0?[1-9]|1[0-2])(?:\s*[\/\- ._]\s*(20\d{2}))?(?![A-Z0-9])/.exec(
       upperContent
     );
   if (p1) {

@@ -84,6 +84,8 @@ export async function handleTeachersIdPut(
           : JSON.stringify(working_shifts_json || [])
         : null;
 
+    const isActiveVal = is_active === undefined ? null : is_active ? 1 : 0;
+
     try {
       await db.execute({
         sql: `UPDATE teachers 
@@ -91,7 +93,7 @@ export async function handleTeachersIdPut(
                   max_students = COALESCE(?, max_students),
                   assigned_slot_ids = COALESCE(?, assigned_slot_ids),
                   working_shifts_json = COALESCE(?, working_shifts_json),
-                  is_active = ?
+                  is_active = COALESCE(?, is_active)
               WHERE id = ?`,
         args: [
           cleanName,
@@ -102,14 +104,14 @@ export async function handleTeachersIdPut(
           maxStudentsVal,
           slotJsonVal,
           shiftJsonVal,
-          is_active ? 1 : 0,
+          isActiveVal,
           id,
         ],
       });
     } catch {
       await db.execute({
         sql: `UPDATE teachers 
-              SET name = ?, phone = ?, email = ?, specialty = ?, color = ?, is_active = ?
+              SET name = ?, phone = ?, email = ?, specialty = ?, color = ?, is_active = COALESCE(?, is_active)
               WHERE id = ?`,
         args: [
           cleanName,
@@ -117,7 +119,7 @@ export async function handleTeachersIdPut(
           email?.trim() || "",
           specialty?.trim() || "",
           color || "indigo",
-          is_active ? 1 : 0,
+          isActiveVal,
           id,
         ],
       });
@@ -149,7 +151,7 @@ export async function handleTeachersIdDelete(
     const scopeCheck = await assertEntityInAdminScope("teachers", id, auth.admin!);
     if (!scopeCheck.ok) return scopeCheck.errorResponse;
 
-    // Unassign teacher from students & classes
+    // Unassign teacher from students, classes, class shift assignments & makeup_classes
     await db.execute({
       sql: "UPDATE students SET teacher_id = NULL WHERE teacher_id = ?",
       args: [id],
@@ -158,6 +160,45 @@ export async function handleTeachersIdDelete(
       sql: "UPDATE classes SET teacher_id = NULL WHERE teacher_id = ?",
       args: [id],
     });
+    try {
+      await db.execute({
+        sql: "UPDATE makeup_classes SET makeup_teacher_id = NULL WHERE makeup_teacher_id = ?",
+        args: [id],
+      });
+    } catch {
+      // Bỏ qua nếu bảng/cột chưa tồn tại ở DB cũ
+    }
+    try {
+      const targetSchoolId = scopeCheck.schoolId || auth.admin!.school_id;
+      const classesRes = await db.execute({
+        sql: `SELECT id, teacher_id, teacher_assignments_json FROM classes
+              WHERE (school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default')))
+                AND teacher_assignments_json IS NOT NULL AND teacher_assignments_json != ''`,
+        args: [targetSchoolId, targetSchoolId],
+      });
+      for (const clsRow of classesRes.rows) {
+        const rawJson = String(clsRow.teacher_assignments_json || "");
+        if (!rawJson.includes(id)) continue;
+        const parsed = JSON.parse(rawJson);
+        if (!Array.isArray(parsed)) continue;
+        const remaining = parsed.filter(
+          (a: { teacher_id?: string }) => String(a?.teacher_id || "") !== id
+        );
+        if (remaining.length !== parsed.length) {
+          const nextPrimary = clsRow.teacher_id
+            ? String(clsRow.teacher_id)
+            : remaining[0]?.teacher_id
+              ? String(remaining[0].teacher_id)
+              : null;
+          await db.execute({
+            sql: "UPDATE classes SET teacher_assignments_json = ?, teacher_id = ? WHERE id = ?",
+            args: [JSON.stringify(remaining), nextPrimary, String(clsRow.id)],
+          });
+        }
+      }
+    } catch (cleanErr) {
+      log.debug("Không thể dọn teacher_assignments_json khi xóa giáo viên", { error: cleanErr });
+    }
 
     // Delete teacher
     await db.execute({

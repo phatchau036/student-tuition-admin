@@ -38,6 +38,7 @@ interface SummaryData {
     reserved_students: number;
     dropped_students: number;
     paid_count: number;
+    paid_studying_count?: number;
     unpaid_count: number;
     total_expected_revenue: number;
     total_actual_revenue: number;
@@ -101,6 +102,8 @@ export const MonthlySummaryModal: React.FC<MonthlySummaryModalProps> = ({
   if (!isOpen && !inlineMode) return null;
 
   const s = data?.summary;
+  const paidStudyingCount =
+    s?.paid_studying_count ?? Math.min(s?.paid_count || 0, s?.studying_students || 0);
 
   const percentCollected =
     s && s.total_expected_revenue > 0
@@ -302,7 +305,7 @@ export const MonthlySummaryModal: React.FC<MonthlySummaryModalProps> = ({
                     Tiến độ hoàn tất học phí kỳ {formatMonthDisplay(selectedMonth, monthFormat)}:
                   </span>
                   <span className="font-black text-indigo-600 dark:text-indigo-400 text-sm">
-                    {percentCollected}% ({s?.paid_count}/{s?.studying_students} học sinh)
+                    {percentCollected}% ({paidStudyingCount}/{s?.studying_students || 0} học sinh)
                   </span>
                 </div>
                 <div className="w-full h-3 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden">

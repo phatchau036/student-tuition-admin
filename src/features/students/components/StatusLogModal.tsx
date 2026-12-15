@@ -37,6 +37,11 @@ export const StatusLogModal: React.FC<StatusLogModalProps> = ({
   const [isLoading, setIsLoading] = useState(true);
   const [filterAction, setFilterAction] = useState<string>("all");
   const [filterMonth, setFilterMonth] = useState<string>(selectedMonth);
+  const [prevSelectedMonth, setPrevSelectedMonth] = useState<string>(selectedMonth);
+  if (prevSelectedMonth !== selectedMonth) {
+    setPrevSelectedMonth(selectedMonth);
+    setFilterMonth(selectedMonth);
+  }
 
   // Danh sách học sinh đang thực sự Bảo lưu & Nghỉ học thời gian thực
   const [summaryData, setSummaryData] = useState<{
@@ -67,6 +72,7 @@ export const StatusLogModal: React.FC<StatusLogModalProps> = ({
   const [activeTab, setActiveTab] = useState<"logs" | "current_reserved" | "current_dropped">(
     "logs"
   );
+  const [resumingStudentId, setResumingStudentId] = useState<string | null>(null);
 
   const loadLogs = async (m: string) => {
     try {
@@ -96,15 +102,16 @@ export const StatusLogModal: React.FC<StatusLogModalProps> = ({
   };
 
   useEffect(() => {
-    // `filterMonth` đã khởi tạo từ prop khi mount (modal remount bằng `key`), effect chỉ tải dữ liệu.
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Đây là tải dữ liệu bất đồng bộ khi mở modal, không đồng bộ state từ props.
-    if (isOpen || inlineMode) loadLogs(filterMonth || selectedMonth);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Chỉ chạy khi mở modal/đổi tháng hoặc khi Dashboard làm mới dữ liệu; loader là hàm trong component.
-  }, [isOpen, inlineMode, selectedMonth, schoolId, refreshVersion]);
+    if (isOpen || inlineMode) loadLogs(filterMonth);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Chỉ chạy khi mở modal/đổi tháng hoặc khi Dashboard làm mới dữ liệu.
+  }, [isOpen, inlineMode, filterMonth, schoolId, refreshVersion]);
 
   // Cho học sinh học lại ngay từ modal
   const handleResumeStudent = async (studentId: string, studentName: string) => {
+    if (resumingStudentId) return;
     try {
+      setResumingStudentId(studentId);
       const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (token) headers["Authorization"] = `Bearer ${token}`;
@@ -132,6 +139,8 @@ export const StatusLogModal: React.FC<StatusLogModalProps> = ({
       }
     } catch {
       showToast("Lỗi kết nối máy chủ!", "error");
+    } finally {
+      setResumingStudentId(null);
     }
   };
 
@@ -383,7 +392,9 @@ export const StatusLogModal: React.FC<StatusLogModalProps> = ({
                         <span className="font-extrabold text-sm text-slate-900 dark:text-white">
                           {st.name}
                         </span>
-                        <span className="font-mono text-xs text-slate-500">({st.phone})</span>
+                        {st.phone && (
+                          <span className="font-mono text-xs text-slate-500">({st.phone})</span>
+                        )}
                         <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">
                           Đang bảo lưu
                         </span>
@@ -412,11 +423,14 @@ export const StatusLogModal: React.FC<StatusLogModalProps> = ({
 
                     <button
                       type="button"
+                      disabled={resumingStudentId === st.id}
                       onClick={() => handleResumeStudent(st.id, st.name)}
-                      className="px-3.5 py-1.5 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition flex items-center gap-1.5 shrink-0 self-start sm:self-auto cursor-pointer"
+                      className="px-3.5 py-1.5 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition flex items-center gap-1.5 shrink-0 self-start sm:self-auto cursor-pointer disabled:opacity-50"
                     >
                       <UserCheck className="w-3.5 h-3.5" />
-                      <span>Cho Học Lại Ngay</span>
+                      <span>
+                        {resumingStudentId === st.id ? "Đang xử lý..." : "Cho Học Lại Ngay"}
+                      </span>
                     </button>
                   </div>
                 ))}
@@ -441,7 +455,9 @@ export const StatusLogModal: React.FC<StatusLogModalProps> = ({
                         <span className="font-extrabold text-sm text-slate-900 dark:text-white">
                           {st.name}
                         </span>
-                        <span className="font-mono text-xs text-slate-500">({st.phone})</span>
+                        {st.phone && (
+                          <span className="font-mono text-xs text-slate-500">({st.phone})</span>
+                        )}
                         <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300">
                           Đã nghỉ học
                         </span>
@@ -465,11 +481,14 @@ export const StatusLogModal: React.FC<StatusLogModalProps> = ({
 
                     <button
                       type="button"
+                      disabled={resumingStudentId === st.id}
                       onClick={() => handleResumeStudent(st.id, st.name)}
-                      className="px-3.5 py-1.5 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition flex items-center gap-1.5 shrink-0 self-start sm:self-auto cursor-pointer"
+                      className="px-3.5 py-1.5 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition flex items-center gap-1.5 shrink-0 self-start sm:self-auto cursor-pointer disabled:opacity-50"
                     >
                       <UserCheck className="w-3.5 h-3.5" />
-                      <span>Kích Hoạt Học Lại</span>
+                      <span>
+                        {resumingStudentId === st.id ? "Đang xử lý..." : "Kích Hoạt Học Lại"}
+                      </span>
                     </button>
                   </div>
                 ))}
@@ -514,9 +533,11 @@ export const StatusLogModal: React.FC<StatusLogModalProps> = ({
                             <span className="font-extrabold text-sm text-slate-900 dark:text-white">
                               {log.student_name}
                             </span>
-                            <span className="font-mono text-xs text-slate-500">
-                              ({log.student_phone})
-                            </span>
+                            {log.student_phone && (
+                              <span className="font-mono text-xs text-slate-500">
+                                ({log.student_phone})
+                              </span>
+                            )}
                           </div>
 
                           <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 mt-1 flex-wrap">

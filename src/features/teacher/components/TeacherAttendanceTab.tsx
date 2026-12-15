@@ -96,7 +96,6 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
     const claimedMakeupIds = new Set<string>();
 
     const buckets = shiftsForDate.map((shift) => {
-      const regularIds = new Set(shift.students.map((st) => st.id));
       const matchedMakeups: TeacherMakeupItem[] = [];
 
       for (const m of makeupsForDate) {
@@ -110,24 +109,25 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
         const belongsHere = classMatches ? !bounds || timeMatches : !m.class_id && timeMatches;
         if (belongsHere) {
           claimedMakeupIds.add(m.id);
-          if (!regularIds.has(m.student_id)) {
-            matchedMakeups.push(m);
-          }
+          matchedMakeups.push(m);
         }
       }
 
       const shiftStudents: AttendanceShiftStudentInput[] = [
         ...shift.students.map((st) => ({ ...st, is_makeup: false })),
-        ...matchedMakeups.map((m) => ({
-          id: m.student_id,
-          name: m.student_name,
-          phone: m.student_phone,
-          level_name: m.level_name,
-          time_label: m.makeup_time || "Học bù",
-          start_time: parseMakeupTimeBounds(m)?.start || shift.start_time,
-          is_makeup: true,
-          makeup_id: m.id,
-        })),
+        ...matchedMakeups.map((m) => {
+          const bounds = parseMakeupTimeBounds(m);
+          return {
+            id: m.student_id,
+            name: m.student_name,
+            phone: m.student_phone,
+            level_name: m.level_name,
+            time_label: m.makeup_time || "Học bù",
+            start_time: bounds?.start || shift.start_time,
+            is_makeup: true,
+            makeup_id: m.id,
+          };
+        }),
       ];
 
       return { shift, shiftStudents };
@@ -161,7 +161,7 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
         makeup_id: m.id,
       };
       if (existing) {
-        if (!existing.students.some((s) => s.id === entry.id)) {
+        if (!existing.students.some((s) => s.makeup_id === entry.makeup_id)) {
           existing.students.push(entry);
         }
       } else {
@@ -192,7 +192,8 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
     subjectName?: string
   ) => {
     const effectiveStartTime = st.start_time || shiftStartTime;
-    const recordKey = `${st.id}_${effectiveStartTime}`;
+    const recordKey =
+      st.is_makeup && st.makeup_id ? `mk_${st.makeup_id}` : `${st.id}_${effectiveStartTime}`;
     const currentRecord = attendanceRecords[recordKey] || {
       status: "attended",
       teacher_notes: "",
@@ -205,7 +206,7 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
 
     return (
       <div
-        key={`${st.id}-${st.is_makeup ? "mk" : "reg"}`}
+        key={recordKey}
         className="p-3.5 rounded-xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70 space-y-2.5"
       >
         <div className="flex items-center justify-between gap-2 flex-wrap">

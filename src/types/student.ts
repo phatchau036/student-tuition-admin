@@ -132,6 +132,8 @@ export interface Student {
   monthly_override?: StudentMonthlyTuition | null;
   current_tuition?: number;
   standard_tuition?: number;
+  monthly_standard_tuition?: number;
+  monthly_tuition?: number;
   tuition_formula_text?: string;
   tuition_base_amount?: number;
   tuition_discount_amount?: number;

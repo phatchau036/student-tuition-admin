@@ -9,6 +9,7 @@ import {
   Subject,
   Teacher,
 } from "@/lib/types";
+import { timeToMinutes } from "@/lib/shiftDetection";
 import { useToast } from "@/components/ui/Toast";
 import {
   CLASS_SCHEDULE_PRESETS,
@@ -93,12 +94,50 @@ export const ClassFormDrawer: React.FC<ClassFormDrawerProps> = ({
       return;
     }
 
+    for (const sc of scheduleItems) {
+      if (
+        !sc.start_time ||
+        !sc.end_time ||
+        timeToMinutes(sc.end_time) <= timeToMinutes(sc.start_time)
+      ) {
+        showToast(
+          `Khung giờ hoạt động (${sc.day}: ${sc.start_time} - ${sc.end_time}) không hợp lệ! Giờ kết thúc phải lớn hơn giờ bắt đầu.`,
+          "error"
+        );
+        return;
+      }
+    }
+
+    if (teacherAssignments.some((ta) => !ta.teacher_id)) {
+      showToast(
+        "Vui lòng chọn giáo viên cho tất cả các ca phân công (hoặc bấm thùng rác xóa ca trống)!",
+        "error"
+      );
+      return;
+    }
+
+    for (const ta of teacherAssignments) {
+      if (
+        !ta.start_time ||
+        !ta.end_time ||
+        timeToMinutes(ta.end_time) <= timeToMinutes(ta.start_time)
+      ) {
+        showToast(
+          `Ca giáo viên (${ta.day || "Tất cả"}: ${ta.start_time} - ${ta.end_time}) có giờ kết thúc nhỏ hơn hoặc bằng giờ bắt đầu!`,
+          "error"
+        );
+        return;
+      }
+    }
+
     try {
       setIsSaving(true);
-      const enrichedAssignments = teacherAssignments.map((ta) => ({
-        ...ta,
-        teacher_name: teachers.find((t) => t.id === ta.teacher_id)?.name || ta.teacher_name || "",
-      }));
+      const cleanedAssignments = teacherAssignments
+        .filter((ta) => Boolean(ta.teacher_id))
+        .map((ta) => ({
+          ...ta,
+          teacher_name: teachers.find((t) => t.id === ta.teacher_id)?.name || ta.teacher_name || "",
+        }));
 
       const token = typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
       const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -112,13 +151,13 @@ export const ClassFormDrawer: React.FC<ClassFormDrawerProps> = ({
           id: editingClass?.id,
           school_id: schoolId || undefined,
           name: name.trim(),
-          code: code.trim(),
+          code: code.trim().toUpperCase(),
           subject_id: subjectId || null,
-          teacher_id: enrichedAssignments[0]?.teacher_id || null,
+          teacher_id: cleanedAssignments[0]?.teacher_id || null,
           max_students: Number(maxStudents) || 15,
           room: room.trim(),
           schedule_json: JSON.stringify(scheduleItems),
-          teacher_assignments_json: JSON.stringify(enrichedAssignments),
+          teacher_assignments_json: JSON.stringify(cleanedAssignments),
           color,
           status,
         }),
@@ -413,20 +452,21 @@ export const ClassFormDrawer: React.FC<ClassFormDrawerProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  const firstActiveTc = teachers.find((t) => t.is_active !== 0) || teachers[0];
                   setTeacherAssignments((prev) => [
                     ...prev,
                     {
                       id: `ta-${Date.now()}`,
-                      teacher_id: teachers[0]?.id || "",
-                      teacher_name: teachers[0]?.name || "",
+                      teacher_id: firstActiveTc?.id || "",
+                      teacher_name: firstActiveTc?.name || "",
                       day: "Tất cả các ngày",
                       start_time: "18:00",
                       end_time: "20:00",
                       role: "Đứng lớp",
                     },
-                  ])
-                }
+                  ]);
+                }}
                 className="px-2.5 py-1.5 text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition flex items-center gap-1 cursor-pointer shrink-0"
               >
                 <Plus className="w-3.5 h-3.5 stroke-[3]" /> Thêm ca GV
@@ -456,11 +496,14 @@ export const ClassFormDrawer: React.FC<ClassFormDrawerProps> = ({
                               : "GV cũ (cần gán lại)"}
                           </option>
                         )}
-                        {teachers.map((tc) => (
-                          <option key={tc.id} value={tc.id}>
-                            {tc.name} {tc.specialty ? `(${tc.specialty})` : ""}
-                          </option>
-                        ))}
+                        {teachers
+                          .filter((tc) => tc.is_active !== 0 || tc.id === ta.teacher_id)
+                          .map((tc) => (
+                            <option key={tc.id} value={tc.id}>
+                              {tc.name} {tc.specialty ? `(${tc.specialty})` : ""}
+                              {tc.is_active === 0 ? " [Đã khóa]" : ""}
+                            </option>
+                          ))}
                       </select>
                       <input
                         type="text"

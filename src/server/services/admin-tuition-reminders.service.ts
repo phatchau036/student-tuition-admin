@@ -435,7 +435,12 @@ export async function handleAdminTuitionRemindersPost(req: Request) {
             stInfo.schoolId === targetSchoolId
               ? schoolCfg
               : await getSchoolSettings(stInfo.schoolId);
-          const itemToken = itemSchoolCfg.zalo_bot_token.trim() || botToken;
+          const itemToken = itemSchoolCfg.zalo_bot_token.trim();
+          if (!itemToken) {
+            failCount++;
+            errors.push({ student_id: sidStr, reason: "Chi nhánh chưa cấu hình Zalo Bot Token" });
+            continue;
+          }
           const data = await sendZaloBotTextMessage(
             itemToken,
             resolvedChatId,

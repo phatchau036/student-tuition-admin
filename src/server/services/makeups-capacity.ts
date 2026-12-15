@@ -1,7 +1,11 @@
 import type { Client } from "@libsql/client";
 import { getDayNameVi, timeToMinutes } from "@/lib/tuition";
 import { isTimeOverlap } from "@/lib/shiftDetection";
-import { getStudentShiftIntervalsOnDay } from "@/lib/studentShiftMatcher";
+import { doesScheduleDayMatch, parseExplicitTimeRangeMinutes } from "@/lib/scheduleDetailParser";
+import {
+  computePeakConcurrentOccupancy,
+  getStudentShiftIntervalsOnDay,
+} from "@/lib/studentShiftMatcher";
 import { getSchoolSettings } from "@/server/settings/schoolSettings";
 import { createLogger } from "@/lib/logger";
 import type { DbRow } from "@/lib/types";
@@ -51,12 +55,14 @@ export async function checkFallbackSlotCapacity(params: {
       log.debug("Bỏ qua JSON schedule lỗi trong checkFallbackSlotCapacity", { error: err });
     }
     const dayMatch = schedList.some(
-      (sc) => !sc.day || sc.day === "Tất cả các ngày" || sc.day === dayName
+      (sc) =>
+        !sc.day || sc.day === "Tất cả các ngày" || doesScheduleDayMatch(String(sc.day), dayName)
     );
     if (!dayMatch && schedList.length > 0) return false;
     if (schedList.length === 0) return true;
     return schedList.some((sc) => {
-      if (sc.day && sc.day !== "Tất cả các ngày" && sc.day !== dayName) return false;
+      if (sc.day && sc.day !== "Tất cả các ngày" && !doesScheduleDayMatch(String(sc.day), dayName))
+        return false;
       return isTimeOverlap(
         sc.start_time || "17:00",
         sc.end_time || "20:00",
@@ -87,7 +93,7 @@ export async function checkFallbackSlotCapacity(params: {
         log.debug("Bỏ qua JSON teacher_assignments lỗi", { error: err });
       }
       for (const a of assignList) {
-        if (!a.day || a.day === "Tất cả các ngày" || String(a.day).includes(dayName)) {
+        if (!a.day || a.day === "Tất cả các ngày" || doesScheduleDayMatch(String(a.day), dayName)) {
           if (a.teacher_id && !countedTids.has(String(a.teacher_id))) {
             countedTids.add(String(a.teacher_id));
             const tc = teachersRes.rows.find((t) => String(t.id) === String(a.teacher_id));
@@ -129,41 +135,49 @@ export async function checkFallbackSlotCapacity(params: {
     maxCapacity = Math.max(maxCapacity, totalClassCap);
   }
 
+  const slotStartMin = timeToMinutes(slotStartTime);
+  const slotEndMin = timeToMinutes(slotEndTime);
   const regularStudentsRes = await db.execute({
-    sql: "SELECT id, registered_days, study_time_detail, schedule_details_json FROM students WHERE time_slot_id = ? AND school_id = ? AND status != 'dropped'",
-    args: [targetSlotId, targetSchoolId],
+    sql: `SELECT id, time_slot_id, registered_days, study_time_detail, schedule_details_json
+          FROM students
+          WHERE (school_id = ? OR (? = 'school-default' AND (school_id IS NULL OR school_id = '' OR school_id = 'school-default')))
+            AND (status IS NULL OR status = '' OR status = 'studying')`,
+    args: [targetSchoolId, targetSchoolId],
   });
-  let regularCount = 0;
+  const occupancyItems: Array<{
+    item: { id: string };
+    intervals: Array<{ startMin: number; endMin: number }>;
+  }> = [];
   for (const st of regularStudentsRes.rows) {
-    if (
-      getStudentShiftIntervalsOnDay(
-        {
-          registered_days: String(st.registered_days || ""),
-          study_time_detail: String(st.study_time_detail || ""),
-          schedule_details_json: String(st.schedule_details_json || "[]"),
-        },
-        dayName,
-        timeToMinutes(slotStartTime),
-        timeToMinutes(slotEndTime)
-      ).intervals.length > 0
-    ) {
-      regularCount++;
+    const isAssignedSlot = String(st.time_slot_id || "") === targetSlotId;
+    const { intervals } = getStudentShiftIntervalsOnDay(
+      {
+        registered_days: String(st.registered_days || ""),
+        study_time_detail: String(st.study_time_detail || ""),
+        schedule_details_json: String(st.schedule_details_json || "[]"),
+      },
+      dayName,
+      slotStartMin,
+      slotEndMin,
+      { fallbackToDefaultShift: isAssignedSlot }
+    );
+    if (intervals.length > 0) {
+      occupancyItems.push({ item: { id: `reg-${st.id}` }, intervals });
     }
   }
 
   const currentMakeups = await db.execute({
-    sql: `SELECT m.id, m.makeup_slot_id, m.makeup_start_time, m.makeup_end_time, m.makeup_time
+    sql: `SELECT m.id, m.class_id, m.makeup_slot_id, m.makeup_start_time, m.makeup_end_time, m.makeup_time
           FROM makeup_classes m
           JOIN students s ON m.student_id = s.id
-          WHERE m.makeup_date = ? AND s.school_id = ? AND (m.makeup_slot_id = ? OR m.makeup_slot_id IS NULL) AND m.id != ? AND m.status IN ('scheduled', 'completed')`,
-    args: [makeupDate, targetSchoolId, targetSlotId, excludeMakeupId],
+          WHERE m.makeup_date = ?
+            AND (s.school_id = ? OR (? = 'school-default' AND (s.school_id IS NULL OR s.school_id = '' OR s.school_id = 'school-default')))
+            AND (m.makeup_slot_id = ? OR (m.makeup_slot_id IS NULL AND m.class_id IS NULL))
+            AND m.id != ?
+            AND m.status IN ('scheduled', 'completed')`,
+    args: [makeupDate, targetSchoolId, targetSchoolId, targetSlotId, excludeMakeupId],
   });
-  let makeupBooked = 0;
   for (const cm of currentMakeups.rows) {
-    if (String(cm.makeup_slot_id || "") === targetSlotId) {
-      makeupBooked++;
-      continue;
-    }
     const ms =
       String(cm.makeup_start_time || "").trim() ||
       String(cm.makeup_time || "")
@@ -176,12 +190,36 @@ export async function checkFallbackSlotCapacity(params: {
         .split("-")[1]
         ?.trim() ||
       "";
-    if (!ms || !me || isTimeOverlap(ms, me, slotStartTime, slotEndTime)) {
-      makeupBooked++;
+    const parsed = parseExplicitTimeRangeMinutes(
+      ms && me ? `${ms} - ${me}` : String(cm.makeup_time || "")
+    );
+    if (String(cm.makeup_slot_id || "") === targetSlotId) {
+      const iv =
+        parsed && Math.max(slotStartMin, parsed.startMin) < Math.min(slotEndMin, parsed.endMin)
+          ? [{ startMin: parsed.startMin, endMin: parsed.endMin }]
+          : [{ startMin: slotStartMin, endMin: slotEndMin }];
+      occupancyItems.push({ item: { id: `mk-${cm.id}` }, intervals: iv });
+    } else if (
+      !parsed ||
+      Math.max(slotStartMin, parsed.startMin) < Math.min(slotEndMin, parsed.endMin)
+    ) {
+      occupancyItems.push({
+        item: { id: `mk-${cm.id}` },
+        intervals: [
+          {
+            startMin: parsed ? parsed.startMin : slotStartMin,
+            endMin: parsed ? parsed.endMin : slotEndMin,
+          },
+        ],
+      });
     }
   }
 
-  const totalOccupied = regularCount + makeupBooked;
+  const { peakCount: totalOccupied } = computePeakConcurrentOccupancy(
+    slotStartMin,
+    slotEndMin,
+    occupancyItems
+  );
   if (totalOccupied >= maxCapacity) {
     return {
       ok: false,

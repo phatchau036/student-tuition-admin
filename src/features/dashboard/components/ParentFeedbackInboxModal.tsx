@@ -12,6 +12,14 @@ interface ParentFeedbackInboxModalProps {
   onUnreadCountChange?: (count: number) => void;
 }
 
+const FEEDBACK_CATEGORY_LABELS: Record<string, string> = {
+  teaching: "Giảng dạy",
+  facility: "Cơ sở vật chất",
+  tuition: "Học phí",
+  schedule: "Lịch học",
+  other: "Góp ý khác",
+};
+
 export const ParentFeedbackInboxModal: React.FC<ParentFeedbackInboxModalProps> = ({
   isOpen,
   onClose,
@@ -188,8 +196,15 @@ export const ParentFeedbackInboxModal: React.FC<ParentFeedbackInboxModalProps> =
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-bold text-sm text-slate-900 dark:text-white">
-                      {fb.student_name ? `Học sinh: ${fb.student_name}` : "Phụ huynh"}
+                      {fb.student_name
+                        ? `Học sinh: ${fb.student_name}${fb.parent_name ? ` (PH: ${fb.parent_name})` : ""}`
+                        : fb.parent_name || "Phụ huynh"}
                     </span>
+                    {fb.category && (
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                        {FEEDBACK_CATEGORY_LABELS[fb.category] || fb.category}
+                      </span>
+                    )}
                     {fb.parent_phone && (
                       <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
                         {fb.parent_phone}
@@ -221,6 +236,13 @@ export const ParentFeedbackInboxModal: React.FC<ParentFeedbackInboxModalProps> =
                 <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
                   {fb.content}
                 </p>
+
+                {fb.response_note && (
+                  <div className="p-2.5 rounded-lg bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800/60 text-xs text-indigo-900 dark:text-indigo-200">
+                    <span className="font-semibold">Ghi chú phản hồi: </span>
+                    <span>{fb.response_note}</span>
+                  </div>
+                )}
 
                 <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 pt-1">
                   <span>{fb.created_at}</span>

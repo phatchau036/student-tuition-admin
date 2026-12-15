@@ -10,6 +10,7 @@ import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import { requireAdminPermission, resolveSchoolScopeForAdmin } from "@/lib/authHelper";
 import { parseStudyTimeToSchedule } from "@/lib/tuition";
+import { resolveFormScheduleEntries, sanitizeStudyTimeDetail } from "@/lib/scheduleDetailParser";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/students/import");
@@ -98,9 +99,9 @@ export async function handleStudentsImportPost(req: Request) {
     });
     const _defaultSlotId = slotsRes.rows.length > 0 ? String(slotsRes.rows[0].id) : "";
 
-    // Lấy gói học phí mặc định (Theo tháng) của chính cơ sở này
+    // Lấy gói học phí mặc định (Theo tháng, đang bật) của chính cơ sở này
     const defaultPkgRes = await db.execute({
-      sql: "SELECT id FROM tuition_packages WHERE school_id = ? AND cycle_unit = 'month' AND cycle_value = 1 LIMIT 1",
+      sql: "SELECT id FROM tuition_packages WHERE school_id = ? AND cycle_unit = 'month' AND cycle_value = 1 AND is_active = 1 LIMIT 1",
       args: [finalSchoolId],
     });
     const defaultPackageId =
@@ -130,8 +131,8 @@ export async function handleStudentsImportPost(req: Request) {
     const newLevelsAdded: string[] = [];
     const newSubjectsAdded: string[] = [];
 
-    // Helper khớp giáo viên từ tên
-    const matchTeacherId = (rawTeacherName: string): string | null => {
+    // Helper khớp giáo viên: chỉ quét ghi chú khi có tiền tố "Thầy/Cô" rõ ràng, tránh bắt nhầm "bình thường" -> "Cô Bình"
+    const matchTeacherId = (rawTeacherName: string, requireHonorific = false): string | null => {
       if (!rawTeacherName) return safeDefaultTeacherId || null;
       const clean = rawTeacherName.toLowerCase().trim();
       for (const tc of existingTeachers) {
@@ -139,8 +140,15 @@ export async function handleStudentsImportPost(req: Request) {
         if (clean === tcName) return tc.id;
         const words = tcName.split(/\s+/).filter((w) => !["thầy", "cô"].includes(w));
         const mainName = words[words.length - 1];
-        if (tcName.length >= 2 && clean.includes(tcName)) return tc.id;
-        if (mainName && mainName.length >= 3 && clean.includes(mainName)) return tc.id;
+        if (!requireHonorific) {
+          if (tcName.length >= 2 && clean.includes(tcName)) return tc.id;
+          if (mainName && mainName.length >= 3 && clean.includes(mainName)) return tc.id;
+        } else if (mainName && mainName.length >= 2) {
+          const honorificRe = new RegExp(`\\b(?:thầy|cô|gv)\\s+${mainName}\\b`, "i");
+          if (honorificRe.test(clean) || (tcName.length >= 4 && clean.includes(tcName))) {
+            return tc.id;
+          }
+        }
       }
       return safeDefaultTeacherId || null;
     };
@@ -240,36 +248,69 @@ export async function handleStudentsImportPost(req: Request) {
         }
       }
 
-      // Khớp giáo viên phụ trách từ cột teacher hoặc từ ghi chú
+      // Khớp giáo viên phụ trách từ cột teacher (chỉ dò ghi chú/lịch khi có "Thầy/Cô <tên>")
       const hasRawTeacher = Boolean(item.teacher_name && String(item.teacher_name).trim());
-      const matchedTeacherId = matchTeacherId(
-        item.teacher_name || item.note || item.study_time_detail || ""
-      );
+      const matchedTeacherId = hasRawTeacher
+        ? matchTeacherId(String(item.teacher_name), false)
+        : matchTeacherId(`${item.study_time_detail || ""} ${item.note || ""}`, true);
 
-      // Tự động phân tích chuỗi giờ học sang cấu trúc lịch học chuẩn của hệ thống
-      const parsedSchedule = parseStudyTimeToSchedule(item.study_time_detail);
+      const cleanedStudyTime = sanitizeStudyTimeDetail(item.study_time_detail);
+      const parsedSchedule = parseStudyTimeToSchedule(cleanedStudyTime);
       const regDays = parsedSchedule?.registered_days || "";
-      const sessionsPerWeek = parsedSchedule?.sessions_per_week || 2;
-      const hoursPerWeek = parsedSchedule?.hours_per_week || 3;
+      const sessionsPerWeek = parsedSchedule ? parsedSchedule.sessions_per_week : 0;
+      const hoursPerWeek = parsedSchedule ? parsedSchedule.hours_per_week : 0;
       const scheduleDetailsJson = parsedSchedule?.schedule_details_json || "[]";
 
       const formattedZalo = phone ? `https://zalo.me/${phone}` : "";
       const inputCode = item.student_code ? String(item.student_code).trim() : "";
 
-      // ⭐ CƠ CHẾ ĐỊNH DANH THEO MÃ HỌC VIÊN:
-      // 1. Nếu dòng Excel CÓ mã học viên -> Kiểm tra xem mã đó đã tồn tại trong DB chưa để UPDATE
       let existingStudentId: string | null = null;
+      let existingRegDays = "";
       if (inputCode) {
         const existByCode = await db.execute({
-          sql: "SELECT id FROM students WHERE UPPER(student_code) = UPPER(?) AND school_id = ?",
+          sql: "SELECT id, registered_days FROM students WHERE UPPER(student_code) = UPPER(?) AND school_id = ?",
           args: [inputCode, finalSchoolId],
         });
         if (existByCode.rows.length > 0) {
           existingStudentId = String(existByCode.rows[0].id);
+          existingRegDays = String(existByCode.rows[0].registered_days || "");
         }
       }
 
       if (existingStudentId) {
+        let updateRegDays = regDays;
+        let updateSessions = parsedSchedule ? sessionsPerWeek : 0;
+        let updateHours = parsedSchedule ? hoursPerWeek : 0;
+        let updateScheduleJson = scheduleDetailsJson;
+
+        if (!parsedSchedule && cleanedStudyTime && existingRegDays) {
+          const fallbackDays = existingRegDays
+            .split(/[,|;]+/)
+            .map((d) => d.trim())
+            .filter(Boolean);
+          const resolvedWithExistingDays = resolveFormScheduleEntries({
+            sessionTimeStr: cleanedStudyTime,
+            fallbackDays,
+          });
+          if (
+            resolvedWithExistingDays.hasExplicitTime &&
+            resolvedWithExistingDays.entries.length > 0
+          ) {
+            updateRegDays = resolvedWithExistingDays.effectiveDays.join(", ");
+            updateSessions = resolvedWithExistingDays.totalSessions;
+            updateHours = resolvedWithExistingDays.totalHoursPerWeek;
+            updateScheduleJson = JSON.stringify(
+              resolvedWithExistingDays.entries.map((entry, idx) => ({
+                id: String(idx + 1),
+                day: entry.day,
+                start_time: entry.startTime,
+                end_time: entry.endTime,
+                hours: entry.hours,
+              }))
+            );
+          }
+        }
+
         // CẬP NHẬT HỌC VIÊN CŨ THEO MÃ HỌC VIÊN — chỉ ghi đè các cột thực sự có dữ liệu trong file Excel
         await db.execute({
           sql: `UPDATE students 
@@ -296,18 +337,16 @@ export async function handleStudentsImportPost(req: Request) {
             rawLevelName ? matchedLevelId : null,
             rawSubjectName ? matchedSubjectId : null,
             hasRawTeacher ? matchedTeacherId : null,
-            item.study_time_detail && String(item.study_time_detail).trim()
-              ? String(item.study_time_detail).trim()
-              : null,
+            cleanedStudyTime ? cleanedStudyTime : null,
             startDateStr || null,
-            regDays,
-            regDays,
-            parsedSchedule ? sessionsPerWeek : 0,
-            parsedSchedule ? sessionsPerWeek : 0,
-            parsedSchedule ? hoursPerWeek : 0,
-            parsedSchedule ? hoursPerWeek : 0,
-            scheduleDetailsJson,
-            scheduleDetailsJson,
+            updateRegDays,
+            updateRegDays,
+            updateSessions,
+            updateSessions,
+            updateHours,
+            updateHours,
+            updateScheduleJson,
+            updateScheduleJson,
             item.note || "",
             item.note || "",
             existingStudentId,
@@ -356,7 +395,7 @@ export async function handleStudentsImportPost(req: Request) {
             sessionsPerWeek,
             hoursPerWeek,
             regDays,
-            item.study_time_detail || "",
+            cleanedStudyTime,
             scheduleDetailsJson,
             item.discount_percent ? 1 : 0,
             Number(item.discount_percent || 0),

@@ -122,18 +122,25 @@ export const TeacherModals: React.FC<TeacherModalsProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                   Chọn Trình Độ / Level Mới
                 </label>
-                <select
-                  required
-                  value={newLevelId}
-                  onChange={(e) => onNewLevelIdChange(e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 py-2.5 text-sm font-semibold rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-indigo-500 cursor-pointer"
-                >
-                  {levels.map((lvl) => (
-                    <option key={lvl.id} value={lvl.id}>
-                      {lvl.level_name}
-                    </option>
-                  ))}
-                </select>
+                {levels.length === 0 ? (
+                  <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl p-3">
+                    Cơ sở chưa cấu hình danh mục Trình độ / Level. Vui lòng báo quản trị viên thiết
+                    lập trong Cài đặt.
+                  </p>
+                ) : (
+                  <select
+                    required
+                    value={newLevelId}
+                    onChange={(e) => onNewLevelIdChange(e.target.value)}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 text-sm font-semibold rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                  >
+                    {levels.map((lvl) => (
+                      <option key={lvl.id} value={lvl.id}>
+                        {lvl.level_name}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
@@ -146,7 +153,7 @@ export const TeacherModals: React.FC<TeacherModalsProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmittingLevel}
+                  disabled={isSubmittingLevel || levels.length === 0 || !newLevelId}
                   className="min-h-[44px] px-4 py-2 text-xs font-semibold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs disabled:opacity-50 transition cursor-pointer"
                 >
                   {isSubmittingLevel ? "Đang lưu..." : "Xác Nhận Đổi Level"}

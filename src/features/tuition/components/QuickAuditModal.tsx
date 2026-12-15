@@ -65,23 +65,29 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
 
   // Mode: "current_month" (Chọn nhanh Đã đóng/Chưa đóng cho tháng này hoặc khóa) | "multi_months" (Tick chọn từng tháng)
   const [auditMode, setAuditMode] = useState<"quick_choice" | "matrix">("quick_choice");
-  // Khởi tạo từ props — modal được remount bằng `key` mỗi lần mở / đổi học sinh.
+  const hasActiveMonthOverride = Boolean(
+    student?.monthly_override && student.monthly_override.month === selectedMonth
+  );
+  // Khởi tạo từ props — khi có điều chỉnh riêng tháng này thì mặc định thu 1 tháng thay vì áp gói nhiều tháng.
   const [selectedPackageId, setSelectedPackageId] = useState<string>(() => {
+    if (hasActiveMonthOverride) return "";
     const pkgId = student?.tuition_package_id || "";
-    return pkgId && tuitionPackages.some((p) => p.id === pkgId) ? pkgId : "";
+    return pkgId && tuitionPackages.some((p) => p.id === pkgId && p.is_active !== 0) ? pkgId : "";
   });
-  const [customAmount, setCustomAmount] = useState<number>(student?.current_tuition || 0);
+  const [customAmountInput, setCustomAmountInput] = useState<string>(
+    String(Math.round(student?.current_tuition ?? 0))
+  );
+  const customAmount =
+    customAmountInput.trim() === "" ? 0 : Math.max(0, Math.round(Number(customAmountInput) || 0));
   const [auditNote, setAuditNote] = useState<string>("");
   const [receiptNumber, setReceiptNumber] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Trạng thái modal e-receipt
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
   const [currentPaymentRecord, setCurrentPaymentRecord] = useState<StudentPayment | null>(null);
   const [matchedMonthPayment, setMatchedMonthPayment] = useState<StudentPayment | null>(null);
   const [hasMultiMonthPayment, setHasMultiMonthPayment] = useState(false);
 
-  // Danh sách 9 tháng (4 trước → 4 sau quanh tháng đang chọn), khởi tạo một lần khi mount.
   const [monthsList] = useState<string[]>(() => {
     const list: string[] = [];
     let cur = selectedMonth;
@@ -92,12 +98,10 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
     }
     return list;
   });
-  // Trạng thái tick đóng tiền của từng tháng: Record<YYYY-MM, boolean>
   const [monthStatusMap, setMonthStatusMap] = useState<Record<string, boolean>>({});
   const [originalMonthStatusMap, setOriginalMonthStatusMap] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    // Chỉ tải dữ liệu bất đồng bộ (không đồng bộ state từ props — đã khởi tạo ở useState).
     if (isOpen && student) {
       // eslint-disable-next-line react-hooks/immutability -- Hàm khai báo bằng function (được hoisting) gọi trong effect mount là an toàn; rule báo nhầm thứ tự khai báo.
       loadPaymentsHistory(student.id, monthsList);
@@ -162,19 +166,23 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
 
   const isCurrentPaid = student.payment_status === "paid";
 
-  // Đơn giá 1 tháng chuẩn (chia tỷ lệ nếu học sinh đang gắn gói nhiều tháng/nhiều tuần, giữ nguyên nếu có điều chỉnh tháng riêng)
   const studentAssignedPkg = tuitionPackages.find((p) => p.id === student.tuition_package_id);
   const studentPkgMonths = studentAssignedPkg
     ? getPackageCycleMonths(studentAssignedPkg.cycle_unit, studentAssignedPkg.cycle_value)
     : 1;
-  const standardOneMonthAmount = student.monthly_override
-    ? student.monthly_override.amount
-    : Math.round((student.standard_tuition || student.current_tuition || 0) / studentPkgMonths);
+  const standardOneMonthAmount =
+    hasActiveMonthOverride && student.monthly_override
+      ? Math.round(student.monthly_override.amount)
+      : Math.round(
+          student.monthly_standard_tuition ??
+            (student.standard_tuition || student.current_tuition || 0) / studentPkgMonths
+        );
 
   // Thao tác 1: Chọn trực tiếp Đã đóng (hỗ trợ theo gói/khóa hoặc tháng đơn)
   const handleConfirmPaid = async () => {
-    if (!Number.isFinite(customAmount) || customAmount < 0) {
-      showToast("Số tiền thực thu không được nhỏ hơn 0!", "error");
+    const rawNum = Number(customAmountInput);
+    if (customAmountInput.trim() === "" || !Number.isFinite(rawNum) || rawNum < 0) {
+      showToast("Vui lòng nhập số tiền thực thu hợp lệ (>= 0)!", "error");
       return;
     }
     try {
@@ -495,6 +503,21 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
                             setSelectedPackageId(pkgId);
                             const found = tuitionPackages.find((p) => p.id === pkgId);
                             if (found) {
+                              const foundMonths = getPackageCycleMonths(
+                                found.cycle_unit,
+                                found.cycle_value
+                              );
+                              if (
+                                foundMonths === 1 &&
+                                hasActiveMonthOverride &&
+                                student.monthly_override &&
+                                found.id === student.tuition_package_id
+                              ) {
+                                setCustomAmountInput(
+                                  String(Math.round(student.monthly_override.amount))
+                                );
+                                return;
+                              }
                               const calc = calculateStudentTuition({
                                 packageAmount: found.amount,
                                 packageName: found.name,
@@ -507,22 +530,24 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
                                 isDiscountEnabled: student.is_discount_enabled,
                                 discountPercent: student.discount_percent,
                               });
-                              setCustomAmount(calc.finalTuition);
+                              setCustomAmountInput(String(Math.round(calc.finalTuition)));
                             } else {
-                              setCustomAmount(standardOneMonthAmount);
+                              setCustomAmountInput(String(standardOneMonthAmount));
                             }
                           }}
                           className="w-full px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none"
                         >
                           <option value="">
-                            -- Gói 1 tháng chuẩn ({formatVND(standardOneMonthAmount)}) --
+                            -- Kỳ 1 tháng ({formatVND(standardOneMonthAmount)}) --
                           </option>
-                          {tuitionPackages.map((pkg) => (
-                            <option key={pkg.id} value={pkg.id}>
-                              {pkg.name} ({formatVND(pkg.amount)} - {pkg.cycle_value}{" "}
-                              {pkg.cycle_unit === "week" ? "tuần" : "tháng"})
-                            </option>
-                          ))}
+                          {tuitionPackages
+                            .filter((pkg) => pkg.is_active !== 0 || pkg.id === selectedPackageId)
+                            .map((pkg) => (
+                              <option key={pkg.id} value={pkg.id}>
+                                {pkg.name} ({formatVND(pkg.amount)} - {pkg.cycle_value}{" "}
+                                {pkg.cycle_unit === "week" ? "tuần" : "tháng"})
+                              </option>
+                            ))}
                         </select>
                       </div>
 
@@ -534,11 +559,9 @@ export const QuickAuditModal: React.FC<QuickAuditModalProps> = ({
                           type="number"
                           step="any"
                           min="0"
-                          value={customAmount === 0 ? "" : customAmount}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setCustomAmount(val === "" ? 0 : Math.max(0, Number(val) || 0));
-                          }}
+                          placeholder="0"
+                          value={customAmountInput}
+                          onChange={(e) => setCustomAmountInput(e.target.value)}
                           className="w-full px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none"
                         />
                       </div>

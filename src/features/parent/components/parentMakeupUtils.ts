@@ -52,13 +52,51 @@ export function buildStartTimeChips(
 export function computeMakeupRangeCapacity(
   pickedClass: ParentClassOccupancy | undefined,
   startTime: string,
-  endTime: string
+  endTime: string,
+  occupancySlots: SlotOccupancy[] = [],
+  hasClassesOnDay = false
 ): { overlapCount: number; maxCap: number; remaining: number; isFull: boolean } {
   if (!pickedClass) {
+    if (hasClassesOnDay) {
+      return { overlapCount: 0, maxCap: 0, remaining: 0, isFull: true };
+    }
+    const matchingSlots = occupancySlots.filter((sl) => {
+      const sRaw = sl.start_time || sl.time_range.split("-")[0]?.trim() || "";
+      const eRaw = sl.end_time || sl.time_range.split("-")[1]?.trim() || "";
+      return sRaw && eRaw ? isTimeOverlap(startTime, endTime, sRaw, eRaw) : false;
+    });
+    if (occupancySlots.length > 0 && matchingSlots.length === 0) {
+      return { overlapCount: 0, maxCap: 0, remaining: 0, isFull: true };
+    }
+    if (matchingSlots.length > 0) {
+      const peakSlot = matchingSlots.reduce((best, cur) =>
+        (cur.remaining_slots ?? 0) < (best.remaining_slots ?? 0) ? cur : best
+      );
+      const maxCap = peakSlot.max_capacity || 10;
+      const overlapCount = peakSlot.total_occupied ?? peakSlot.total_count ?? 0;
+      const remaining = Math.max(0, maxCap - overlapCount);
+      return {
+        overlapCount,
+        maxCap,
+        remaining,
+        isFull: Boolean(peakSlot.is_full) || overlapCount >= maxCap,
+      };
+    }
     return { overlapCount: 0, maxCap: 15, remaining: 15, isFull: false };
   }
   const reqStartMin = timeToMinutes(startTime);
   const reqEndMin = timeToMinutes(endTime);
+  const overlappingShifts = (pickedClass.shifts || []).filter((sh) =>
+    isTimeOverlap(startTime, endTime, sh.start_time, sh.end_time)
+  );
+  if (pickedClass.shifts && pickedClass.shifts.length > 0 && overlappingShifts.length === 0) {
+    return {
+      overlapCount: pickedClass.student_count || 0,
+      maxCap: pickedClass.max_capacity || 15,
+      remaining: 0,
+      isFull: true,
+    };
+  }
   const occupancyItems = (pickedClass.students_in_day || [])
     .map((st) => {
       const sMin = timeToMinutes(st.start_time);
@@ -75,15 +113,14 @@ export function computeMakeupRangeCapacity(
     reqEndMin > reqStartMin ? reqEndMin : reqStartMin + 60,
     occupancyItems
   );
-  const activeShift = (pickedClass.shifts || []).find((sh) =>
-    isTimeOverlap(startTime, endTime, sh.start_time, sh.end_time)
-  );
+  const activeShift = overlappingShifts[0];
+  const shiftMarkedFull = overlappingShifts.some((sh) => Boolean(sh.is_full));
   const maxCap = activeShift?.max_capacity || pickedClass.max_capacity || 15;
-  const remaining = Math.max(0, maxCap - overlapCount);
+  const remaining = shiftMarkedFull ? 0 : Math.max(0, maxCap - overlapCount);
   return {
-    overlapCount,
+    overlapCount: shiftMarkedFull ? Math.max(overlapCount, maxCap) : overlapCount,
     maxCap,
     remaining,
-    isFull: overlapCount >= maxCap,
+    isFull: Boolean(pickedClass.is_full) || shiftMarkedFull || overlapCount >= maxCap,
   };
 }

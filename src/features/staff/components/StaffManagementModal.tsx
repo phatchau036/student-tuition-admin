@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { SchoolAdmin, AdminRole, Teacher, Subject, ADMIN_PERMISSION_GROUPS } from "@/lib/types";
 import { useToast } from "@/components/ui/Toast";
+import { StaffRolesTab } from "./StaffRolesTab";
 import {
   ShieldCheck,
   Users,
@@ -15,10 +16,7 @@ import {
   Check,
   Copy,
   X,
-  AlertCircle,
   Sparkles,
-  CheckSquare,
-  Square,
   Save,
   RefreshCw,
   GraduationCap,
@@ -142,9 +140,7 @@ export const StaffManagementModal: React.FC<StaffManagementModalProps> = ({
     setTeachersList(teachers);
   }, [teachers]);
 
-  // =========================================================================
   // 1. TEACHER FORM STATE (Tab Đội Ngũ Giáo Viên)
-  // =========================================================================
   const [isTeacherFormOpen, setIsTeacherFormOpen] = useState(false);
   const [editingTeacherId, setEditingTeacherId] = useState<string | null>(null);
   const [teacherName, setTeacherName] = useState("");
@@ -157,9 +153,7 @@ export const StaffManagementModal: React.FC<StaffManagementModalProps> = ({
   const [teacherToDelete, setTeacherToDelete] = useState<Teacher | null>(null);
   const [isDeletingTeacher, setIsDeletingTeacher] = useState(false);
 
-  // =========================================================================
   // 2. STAFF FORM STATE (Tab Nhân Viên Quản Trị /admin)
-  // =========================================================================
   const [isStaffFormOpen, setIsStaffFormOpen] = useState(false);
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
   const [staffFullName, setStaffFullName] = useState("");
@@ -177,9 +171,7 @@ export const StaffManagementModal: React.FC<StaffManagementModalProps> = ({
     roleName: string;
   } | null>(null);
 
-  // =========================================================================
   // 3. ROLE FORM STATE (Tab Nhóm Quyền & Vai Trò RBAC)
-  // =========================================================================
   const [isRoleFormOpen, setIsRoleFormOpen] = useState(false);
   const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
   const [roleName, setRoleName] = useState("");
@@ -331,7 +323,67 @@ export const StaffManagementModal: React.FC<StaffManagementModalProps> = ({
     }
   };
 
-  const handleCopyTeacherInvite = (tc: Teacher) => {
+  const copyTextSafe = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fallback sang textarea copy khi truy cập qua HTTP/LAN
+    }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleToggleTeacherActive = async (tc: Teacher) => {
+    if (!canManageTeachers) return;
+    const nextActive = (tc.is_active ?? 1) === 1 ? 0 : 1;
+    try {
+      const res = await fetch(`/api/teachers/${tc.id}`, {
+        method: "PUT",
+        headers: getHeaders(),
+        body: JSON.stringify({
+          name: tc.name,
+          phone: tc.phone,
+          email: tc.email || "",
+          specialty: tc.specialty || "",
+          color: tc.color || "indigo",
+          is_active: nextActive,
+        }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        showToast(
+          nextActive === 1
+            ? `Đã mở khóa tài khoản giáo viên ${tc.name}!`
+            : `Đã tạm khóa tài khoản đăng nhập của ${tc.name}!`,
+          "success"
+        );
+        loadData();
+        onRefresh?.();
+      } else {
+        showToast(json.message || "Không thể đổi trạng thái giáo viên!", "error");
+      }
+    } catch {
+      showToast("Lỗi kết nối máy chủ!", "error");
+    }
+  };
+
+  const handleCopyTeacherInvite = async (tc: Teacher) => {
+    if (!canManageTeachers) return;
     const origin = typeof window !== "undefined" ? window.location.origin : "";
     const msg = `Kính gửi Thầy/Cô ${tc.name},
 ${schoolName} xin gửi thông tin đăng nhập Cổng Giáo Viên:
@@ -341,13 +393,16 @@ ${schoolName} xin gửi thông tin đăng nhập Cổng Giáo Viên:
 • Quyền hạn: Xem lịch ca dạy, điểm danh học viên, chấm sao, nhận xét bài học và gửi đơn xin nghỉ dạy.
 Thầy/Cô vui lòng truy cập để theo dõi ca dạy nhé!`;
 
-    navigator.clipboard.writeText(msg);
-    showToast(`Đã sao chép hướng dẫn đăng nhập Zalo cho ${tc.name}!`, "success");
+    const ok = await copyTextSafe(msg);
+    showToast(
+      ok
+        ? `Đã sao chép hướng dẫn đăng nhập Zalo cho ${tc.name}!`
+        : "Trình duyệt chặn sao chép tự động, vui lòng kiểm tra quyền clipboard!",
+      ok ? "success" : "error"
+    );
   };
 
-  // =========================================================================
   // XỬ LÝ NHÂN VIÊN (STAFF HANDLERS)
-  // =========================================================================
   const resetStaffForm = () => {
     setEditingStaffId(null);
     setStaffFullName("");
@@ -503,20 +558,21 @@ Thầy/Cô vui lòng truy cập để theo dõi ca dạy nhé!`;
     }
   };
 
-  const handleCopyCredentials = (creds: {
+  const handleCopyCredentials = async (creds: {
     fullName: string;
     username: string;
     password: string;
     roleName: string;
   }) => {
     const text = `Tài khoản Quản trị cơ sở:\n- Họ tên: ${creds.fullName}\n- Vai trò: ${creds.roleName}\n- Tên đăng nhập: ${creds.username}\n- Mật khẩu: ${creds.password}`;
-    navigator.clipboard.writeText(text);
-    showToast("Đã sao chép tài khoản vào clipboard!", "success");
+    const ok = await copyTextSafe(text);
+    showToast(
+      ok ? "Đã sao chép tài khoản vào clipboard!" : "Không thể sao chép tự động!",
+      ok ? "success" : "error"
+    );
   };
 
-  // =========================================================================
   // XỬ LÝ NHÓM QUYỀN (ROLES HANDLERS)
-  // =========================================================================
   const allPermissionKeys = useMemo(() => {
     return ADMIN_PERMISSION_GROUPS.flatMap((g) => g.items.map((i) => i.id));
   }, []);
@@ -925,16 +981,21 @@ Thầy/Cô vui lòng truy cập để theo dõi ca dạy nhé!`;
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-700">
-                    <span className="text-[11px] text-slate-500 flex items-center gap-1">
-                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Vai trò: Giáo viên đứng lớp (Tự động cấp quyền Cổng Giáo Viên)</span>
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={teacherIsActive === 1}
+                        onChange={(e) => setTeacherIsActive(e.target.checked ? 1 : 0)}
+                        className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500 cursor-pointer"
+                      />
+                      <span>Cho phép đăng nhập Cổng Giáo Viên (/giao-vien)</span>
+                    </label>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={resetTeacherForm}
-                        className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 transition cursor-pointer"
+                        className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
                       >
                         Hủy
                       </button>
@@ -1022,10 +1083,17 @@ Thầy/Cô vui lòng truy cập để theo dõi ca dạy nhé!`;
 
                           <td className="py-3.5 px-4">
                             <div className="space-y-0.5">
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-                                <Lock className="w-3 h-3 text-amber-600" />
-                                <span>Cố định: Giáo viên đứng lớp</span>
-                              </span>
+                              {(tc.is_active ?? 1) === 1 ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                                  <Lock className="w-3 h-3 text-amber-600" />
+                                  <span>Đang hoạt động • Giáo viên</span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300">
+                                  <Lock className="w-3 h-3" />
+                                  <span>Đã khóa đăng nhập</span>
+                                </span>
+                              )}
                               <p className="text-[10px] text-slate-400">
                                 Cổng /giao-vien • Bảo vệ dữ liệu tài chính
                               </p>
@@ -1033,42 +1101,57 @@ Thầy/Cô vui lòng truy cập để theo dõi ca dạy nhé!`;
                           </td>
 
                           <td className="py-3.5 px-4 text-right">
-                            <div className="inline-flex items-center gap-1.5">
-                              {/* Nút Copy Zalo */}
-                              <button
-                                type="button"
-                                onClick={() => handleCopyTeacherInvite(tc)}
-                                className="flex items-center gap-1 px-2 py-1 rounded-lg border border-blue-200 dark:border-blue-800 hover:bg-blue-50 text-blue-600 dark:text-blue-400 text-xs font-bold transition cursor-pointer"
-                                title="Sao chép hướng dẫn đăng nhập gửi Zalo"
-                              >
-                                <MessageCircle className="w-3.5 h-3.5" />
-                                <span className="hidden sm:inline">Gửi Zalo</span>
-                              </button>
-
-                              {canManageTeachers && (
-                                <>
-                                  {/* Sửa */}
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenEditTeacher(tc)}
-                                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition cursor-pointer"
-                                    title="Chỉnh sửa giáo viên"
-                                  >
-                                    <Edit2 className="w-3.5 h-3.5" />
-                                  </button>
-
-                                  {/* Xóa */}
-                                  <button
-                                    type="button"
-                                    onClick={() => setTeacherToDelete(tc)}
-                                    className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-rose-600 dark:text-rose-400 transition cursor-pointer"
-                                    title="Xóa giáo viên"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </>
-                              )}
-                            </div>
+                            {canManageTeachers ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyTeacherInvite(tc)}
+                                  className="flex items-center gap-1 px-2 py-1 rounded-lg border border-blue-200 dark:border-blue-800 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-blue-600 dark:text-blue-400 text-xs font-bold transition cursor-pointer"
+                                  title="Sao chép hướng dẫn đăng nhập gửi Zalo"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                  <span className="hidden sm:inline">Gửi Zalo</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleTeacherActive(tc)}
+                                  className={`p-1.5 rounded-lg border transition cursor-pointer ${
+                                    (tc.is_active ?? 1) === 1
+                                      ? "border-amber-200 dark:border-amber-800 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-amber-600 dark:text-amber-400"
+                                      : "border-emerald-200 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400"
+                                  }`}
+                                  title={
+                                    (tc.is_active ?? 1) === 1
+                                      ? "Tạm khóa đăng nhập giáo viên"
+                                      : "Mở khóa đăng nhập giáo viên"
+                                  }
+                                >
+                                  {(tc.is_active ?? 1) === 1 ? (
+                                    <Lock className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <Unlock className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditTeacher(tc)}
+                                  className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition cursor-pointer"
+                                  title="Chỉnh sửa giáo viên"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setTeacherToDelete(tc)}
+                                  className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-rose-600 dark:text-rose-400 transition cursor-pointer"
+                                  title="Xóa giáo viên"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-400 italic">Chỉ xem</span>
+                            )}
                           </td>
                         </tr>
                       );
@@ -1205,7 +1288,7 @@ Thầy/Cô vui lòng truy cập để theo dõi ca dạy nhé!`;
                         Vai trò / Nhóm quyền phân công *
                       </label>
                       {rolesList.filter((r) => r.is_system !== 1).length === 0 ? (
-                        <div className="text-xs text-amber-600 p-2 bg-amber-50 rounded-xl">
+                        <div className="text-xs text-amber-600 dark:text-amber-300 p-2 bg-amber-50 dark:bg-amber-950/40 rounded-xl">
                           Chưa có nhóm quyền nào! Vui lòng sang tab{" "}
                           <strong>&ldquo;Nhóm Quyền &amp; Vai Trò&rdquo;</strong> để tạo vai trò
                           trước.
@@ -1447,357 +1530,39 @@ Thầy/Cô vui lòng truy cập để theo dõi ca dạy nhé!`;
           )}
 
           {activeTab === "roles" && canManageStaff && (
-            <div className="space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/60">
-                <div>
-                  <h4 className="text-xs sm:text-sm font-bold text-emerald-950 dark:text-emerald-200">
-                    Thiết lập Nhóm Quyền / Vai Trò (Lễ tân, Kế toán...)
-                  </h4>
-                  <p className="text-xs text-emerald-700 dark:text-emerald-300/80 mt-0.5">
-                    Nhân viên chỉ nhìn thấy và thao tác các mục được tick trong vai trò.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleOpenCreateRole}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm shrink-0 transition cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Tạo Nhóm Quyền Mới</span>
-                </button>
-              </div>
-
-              {isRoleFormOpen && (
-                <form
-                  onSubmit={handleSaveRole}
-                  className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-5 ui-fade-in"
-                >
-                  <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
-                    <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                      <span>{editingRoleId ? "Chỉnh Sửa Nhóm Quyền" : "Tạo Nhóm Quyền Mới"}</span>
-                    </h4>
-                    <button
-                      type="button"
-                      onClick={() => setIsRoleFormOpen(false)}
-                      className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Tên vai trò / nhóm quyền *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={roleName}
-                        onChange={(e) => setRoleName(e.target.value)}
-                        placeholder="VD: Nhân viên Lễ tân, Kế toán, Giáo vụ..."
-                        className="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                        Mô tả ngắn (Tùy chọn)
-                      </label>
-                      <input
-                        type="text"
-                        value={roleDesc}
-                        onChange={(e) => setRoleDesc(e.target.value)}
-                        placeholder="VD: Chỉ tiếp nhận học sinh và xếp lịch bù, không xem doanh thu..."
-                        className="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Thanh chọn nhanh tất cả */}
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Tick chọn các chức năng mà vai trò này được phép thấy (
-                      {selectedPermissions.length}/{allPermissionKeys.length} quyền):
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedPermissions(allPermissionKeys)}
-                        className="text-xs font-bold text-indigo-600 hover:underline cursor-pointer"
-                      >
-                        Chọn tất cả
-                      </button>
-                      <span className="text-slate-300">•</span>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedPermissions([])}
-                        className="text-xs font-bold text-slate-500 hover:underline cursor-pointer"
-                      >
-                        Bỏ chọn hết
-                      </button>
-                    </div>
-                  </div>
-
-                  <p className="text-[10.5px] leading-relaxed font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-xl px-3 py-2">
-                    Lưu ý: Để nhân viên hoàn toàn không thấy số tiền, cần bỏ chọn cả hai quyền
-                    <strong> “Xem học phí &amp; công nợ”</strong> và
-                    <strong> “Xem báo cáo tổng doanh thu”</strong> trong nhóm Học Phí &amp; Doanh
-                    Thu. Quyền mới sẽ tự động áp dụng cho nhân viên đang đăng nhập trong vòng 30
-                    giây.
-                  </p>
-
-                  {/* Danh sách 5 nhóm quyền hạn */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {ADMIN_PERMISSION_GROUPS.map((group) => {
-                      const groupItemIds = group.items.map((i) => i.id);
-                      const isAllGroupSelected = groupItemIds.every((id) =>
-                        selectedPermissions.includes(id)
-                      );
-
-                      return (
-                        <div
-                          key={group.id}
-                          className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-2.5 shadow-2xs"
-                        >
-                          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
-                            <div>
-                              <div className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider">
-                                {group.name}
-                              </div>
-                              <p className="text-[11px] text-slate-400">{group.description}</p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleSelectAllGroupPermissions(group.id)}
-                              className="text-[11px] font-bold text-indigo-600 hover:text-indigo-700 cursor-pointer"
-                            >
-                              {isAllGroupSelected ? "Bỏ chọn nhóm" : "Chọn hết nhóm"}
-                            </button>
-                          </div>
-
-                          <div className="space-y-1.5">
-                            {group.items.map((item) => {
-                              const checked = selectedPermissions.includes(item.id);
-
-                              return (
-                                <label
-                                  key={item.id}
-                                  onClick={() => handleTogglePermission(item.id)}
-                                  className={`flex items-start gap-2.5 p-2 rounded-xl border transition cursor-pointer select-none ${
-                                    checked
-                                      ? "bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-300 dark:border-indigo-800"
-                                      : "bg-slate-50/50 dark:bg-slate-800/30 border-transparent hover:border-slate-200"
-                                  }`}
-                                >
-                                  <div className="mt-0.5 text-indigo-600 dark:text-indigo-400">
-                                    {checked ? (
-                                      <CheckSquare className="w-4 h-4" />
-                                    ) : (
-                                      <Square className="w-4 h-4 text-slate-400" />
-                                    )}
-                                  </div>
-                                  <div className="flex-1">
-                                    <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                                      {item.label}
-                                    </div>
-                                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                      {item.description}
-                                    </div>
-                                  </div>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex items-center justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setIsRoleFormOpen(false)}
-                      className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 transition cursor-pointer"
-                    >
-                      Hủy
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isSavingRole}
-                      className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold shadow-md transition cursor-pointer"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      <span>
-                        {isSavingRole
-                          ? "Đang lưu..."
-                          : editingRoleId
-                            ? "Cập Nhật Nhóm Quyền"
-                            : "Lưu Nhóm Quyền"}
-                      </span>
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {/* Danh sách các vai trò đã tạo */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {rolesList.map((role) => (
-                  <div
-                    key={role.id}
-                    className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 shadow-2xs ${
-                      role.is_system === 1
-                        ? "border-amber-300 dark:border-amber-800 bg-amber-50/40 dark:bg-amber-950/20"
-                        : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
-                    }`}
-                  >
-                    <div className="space-y-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h4 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
-                              {role.is_system === 1 ? (
-                                <Lock className="w-4 h-4 text-amber-600" />
-                              ) : (
-                                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                              )}
-                              <span>{role.name}</span>
-                            </h4>
-                            {role.is_system === 1 && (
-                              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200 border border-amber-300">
-                                Vai trò cố định
-                              </span>
-                            )}
-                          </div>
-                          {role.description && (
-                            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                              {role.description}
-                            </p>
-                          )}
-                        </div>
-                        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 shrink-0">
-                          {role.staff_count || 0} thành viên
-                        </span>
-                      </div>
-
-                      {/* Chips hiển thị các quyền */}
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {role.is_system === 1 ? (
-                          <span className="px-2 py-0.5 rounded-lg bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-300 dark:border-amber-800 text-[11px] font-bold">
-                            Chỉ Cổng Giáo Viên (/giao-vien): Điểm danh, Chấm sao, Nhận xét, Dặn bài
-                            tập, Báo nghỉ
-                          </span>
-                        ) : (
-                          (role.permissions || []).map((permKey) => {
-                            const foundItem = ADMIN_PERMISSION_GROUPS.flatMap((g) => g.items).find(
-                              (i) => i.id === permKey
-                            );
-                            return (
-                              <span
-                                key={permKey}
-                                className="px-2 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800 text-[11px] font-semibold"
-                              >
-                                {foundItem ? foundItem.label : permKey}
-                              </span>
-                            );
-                          })
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
-                      {role.is_system === 1 ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveTab("teachers");
-                            resetTeacherForm();
-                            setIsTeacherFormOpen(true);
-                          }}
-                          className="text-xs font-bold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer flex items-center gap-1"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Thêm giáo viên mới</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveTab("staff");
-                            handleOpenCreateStaff();
-                            setStaffRoleId(role.id);
-                          }}
-                          className="text-xs font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer flex items-center gap-1"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Tạo tài khoản nhân viên</span>
-                        </button>
-                      )}
-
-                      <div className="flex items-center gap-1.5">
-                        {role.is_system === 1 ? (
-                          <span className="text-[11px] font-bold text-slate-400 flex items-center gap-1 px-2 py-1">
-                            <Lock className="w-3 h-3" />
-                            <span>Khóa cố định</span>
-                          </span>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEditRole(role)}
-                              className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 text-xs font-bold text-slate-700 dark:text-slate-300 transition cursor-pointer"
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                              <span>Sửa quyền</span>
-                            </button>
-                            {confirmDeleteRoleId === role.id ? (
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteRole(role)}
-                                  className="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold transition cursor-pointer"
-                                >
-                                  Xóa
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteRoleId(null)}
-                                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-[11px] font-bold transition cursor-pointer"
-                                >
-                                  Hủy
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteRoleId(role.id)}
-                                className="p-1.5 rounded-lg border border-rose-200 hover:bg-rose-50 text-rose-600 transition cursor-pointer"
-                                title="Xóa nhóm quyền"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-
-                {rolesList.length === 0 && !isRoleFormOpen && (
-                  <div className="md:col-span-2 py-10 px-4 text-center border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl space-y-2">
-                    <AlertCircle className="w-8 h-8 text-slate-400 mx-auto" />
-                    <div className="text-sm font-bold text-slate-700 dark:text-slate-300">
-                      Chưa có nhóm quyền (vai trò) nào được tạo
-                    </div>
-                    <p className="text-xs text-slate-500 max-w-md mx-auto">
-                      Hãy bấm nút <strong>&ldquo;+ Tạo Nhóm Quyền Mới&rdquo;</strong> để tạo vai trò
-                      (ví dụ: Nhân viên Lễ tân, Kế toán...) và tick chọn các mục được phép xem.
-                    </p>
-                  </div>
-                )}
-              </div>
-            </div>
+            <StaffRolesTab
+              rolesList={rolesList}
+              isRoleFormOpen={isRoleFormOpen}
+              editingRoleId={editingRoleId}
+              roleName={roleName}
+              roleDesc={roleDesc}
+              selectedPermissions={selectedPermissions}
+              allPermissionKeys={allPermissionKeys}
+              isSavingRole={isSavingRole}
+              confirmDeleteRoleId={confirmDeleteRoleId}
+              canManageTeachers={canManageTeachers}
+              onOpenCreateRole={handleOpenCreateRole}
+              onCloseRoleForm={() => setIsRoleFormOpen(false)}
+              onRoleNameChange={setRoleName}
+              onRoleDescChange={setRoleDesc}
+              onSetSelectedPermissions={setSelectedPermissions}
+              onTogglePermission={handleTogglePermission}
+              onSelectAllGroupPermissions={handleSelectAllGroupPermissions}
+              onSaveRole={handleSaveRole}
+              onOpenEditRole={handleOpenEditRole}
+              onConfirmDeleteRoleIdChange={setConfirmDeleteRoleId}
+              onDeleteRole={handleDeleteRole}
+              onQuickAddTeacher={() => {
+                setActiveTab("teachers");
+                resetTeacherForm();
+                setIsTeacherFormOpen(true);
+              }}
+              onQuickCreateStaffForRole={(rId) => {
+                setActiveTab("staff");
+                handleOpenCreateStaff();
+                setStaffRoleId(rId);
+              }}
+            />
           )}
         </div>
 

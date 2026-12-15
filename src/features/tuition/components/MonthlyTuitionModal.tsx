@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Student, MonthFormat, TuitionAdjustmentItem, StudentMonthlyTuition } from "@/lib/types";
 import { formatVND, formatMonthDisplay } from "@/lib/tuition";
 import { useToast } from "@/components/ui/Toast";
 import {
+  AlertTriangle,
   DollarSign,
   FileText,
   RotateCcw,
@@ -16,6 +17,12 @@ import {
   Trash2,
 } from "lucide-react";
 import { MonthPicker } from "@/components/ui/MonthPicker";
+
+function buildItemsSummary(items: TuitionAdjustmentItem[]): string {
+  return items
+    .map((i) => `${i.type === "add" ? "+" : "-"}${formatVND(i.amount)} (${i.name})`)
+    .join(", ");
+}
 
 interface MonthlyTuitionModalProps {
   isOpen: boolean;
@@ -46,17 +53,20 @@ export const MonthlyTuitionModal: React.FC<MonthlyTuitionModalProps> = ({
 
   // Khởi tạo trực tiếp từ props — component được remount bằng `key` mỗi lần mở
   // hoặc đổi học sinh/tháng, và tải lại khi đổi MonthPicker trong modal.
+  const baseStandard = student?.monthly_standard_tuition ?? student?.standard_tuition ?? 0;
   const isOverrideThisMonth = Boolean(
     student?.monthly_override && student.monthly_override.month === selectedMonth
   );
   const initialAmount = isOverrideThisMonth
     ? (student?.monthly_override?.amount ?? 0)
-    : (student?.standard_tuition ?? 0);
+    : baseStandard;
   const [month, setMonth] = useState(selectedMonth);
   const [loadedOverride, setLoadedOverride] = useState<StudentMonthlyTuition | null>(
     isOverrideThisMonth ? (student?.monthly_override ?? null) : null
   );
+  const [isPaidMonth, setIsPaidMonth] = useState<boolean>(student?.payment_status === "paid");
   const [isLoadingMonth, setIsLoadingMonth] = useState(false);
+  const monthFetchSeqRef = useRef(0);
   const [amountInput, setAmountInput] = useState<string>(String(initialAmount));
   const [note, setNote] = useState<string>(
     isOverrideThisMonth ? (student?.monthly_override?.note ?? "") : ""
@@ -72,23 +82,23 @@ export const MonthlyTuitionModal: React.FC<MonthlyTuitionModalProps> = ({
   });
   const [isSaving, setIsSaving] = useState(false);
 
-  const amount = amountInput.trim() === "" ? 0 : Math.max(0, Number(amountInput) || 0);
+  const amount = amountInput.trim() === "" ? 0 : Math.max(0, Math.round(Number(amountInput) || 0));
 
   // New item inputs
   const [newItemName, setNewItemName] = useState("");
   const [newItemType, setNewItemType] = useState<"add" | "deduct">("add");
   const [newItemAmount, setNewItemAmount] = useState<number | "">("");
 
-  // Compute total with items
-  const baseStandard = student?.standard_tuition || 0;
-
   const handleChangeMonth = async (newM: string) => {
+    const reqSeq = ++monthFetchSeqRef.current;
     setMonth(newM);
     if (!student) return;
     if (newM === selectedMonth) {
+      setIsLoadingMonth(false);
+      setIsPaidMonth(student.payment_status === "paid");
       const ov = isOverrideThisMonth ? (student.monthly_override ?? null) : null;
       setLoadedOverride(ov);
-      setAmountInput(String(ov ? ov.amount : (student.standard_tuition ?? 0)));
+      setAmountInput(String(ov ? ov.amount : baseStandard));
       setNote(ov?.note ?? "");
       try {
         const parsed = ov?.items_json ? JSON.parse(ov.items_json) : [];
@@ -106,6 +116,8 @@ export const MonthlyTuitionModal: React.FC<MonthlyTuitionModalProps> = ({
         { headers: getAuthHeaders() }
       );
       const json = await res.json();
+      if (reqSeq !== monthFetchSeqRef.current) return;
+      setIsPaidMonth(Boolean(json.is_paid_month));
       if (json.success && json.data) {
         const ov: StudentMonthlyTuition = json.data;
         setLoadedOverride(ov);
@@ -119,52 +131,56 @@ export const MonthlyTuitionModal: React.FC<MonthlyTuitionModalProps> = ({
         }
       } else {
         setLoadedOverride(null);
-        setAmountInput(String(student.standard_tuition ?? 0));
+        setAmountInput(String(baseStandard));
         setNote("");
         setAdjustmentItems([]);
       }
     } catch {
+      if (reqSeq !== monthFetchSeqRef.current) return;
+      setIsPaidMonth(false);
       setLoadedOverride(null);
-      setAmountInput(String(student.standard_tuition ?? 0));
+      setAmountInput(String(baseStandard));
       setNote("");
       setAdjustmentItems([]);
     } finally {
-      setIsLoadingMonth(false);
+      if (reqSeq === monthFetchSeqRef.current) {
+        setIsLoadingMonth(false);
+      }
     }
   };
 
-  const handleAddItem = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newItemName.trim() || !newItemAmount) return;
+  const handleAddItem = (e?: React.SyntheticEvent) => {
+    e?.preventDefault();
+    if (!newItemName.trim() || newItemAmount === "" || Number(newItemAmount) <= 0) return;
 
     const newItem: TuitionAdjustmentItem = {
-      id: `it-${Date.now()}`,
+      id: `it-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: newItemName.trim(),
       type: newItemType,
-      amount: Math.abs(Number(newItemAmount)),
+      amount: Math.round(Math.abs(Number(newItemAmount))),
     };
 
+    const prevAutoSummary = buildItemsSummary(adjustmentItems);
     const nextItems = [...adjustmentItems, newItem];
     setAdjustmentItems(nextItems);
 
-    // Auto calculate final tuition based on standard tuition + adjustments
     const netAdjustment = nextItems.reduce(
       (acc, it) => acc + (it.type === "add" ? it.amount : -it.amount),
       0
     );
-    setAmountInput(String(Math.max(0, baseStandard + netAdjustment)));
+    setAmountInput(String(Math.max(0, Math.round(baseStandard + netAdjustment))));
 
-    // Auto-update note summary
-    const summary = nextItems
-      .map((i) => `${i.type === "add" ? "+" : "-"}${formatVND(i.amount)} (${i.name})`)
-      .join(", ");
-    setNote(summary);
+    const nextSummary = buildItemsSummary(nextItems);
+    if (!note.trim() || note.trim() === prevAutoSummary) {
+      setNote(nextSummary);
+    }
 
     setNewItemName("");
     setNewItemAmount("");
   };
 
   const handleRemoveItem = (id: string) => {
+    const prevAutoSummary = buildItemsSummary(adjustmentItems);
     const nextItems = adjustmentItems.filter((it) => it.id !== id);
     setAdjustmentItems(nextItems);
 
@@ -172,11 +188,11 @@ export const MonthlyTuitionModal: React.FC<MonthlyTuitionModalProps> = ({
       (acc, it) => acc + (it.type === "add" ? it.amount : -it.amount),
       0
     );
-    setAmountInput(String(Math.max(0, baseStandard + netAdjustment)));
-    const summary = nextItems
-      .map((i) => `${i.type === "add" ? "+" : "-"}${formatVND(i.amount)} (${i.name})`)
-      .join(", ");
-    setNote(summary);
+    setAmountInput(String(Math.max(0, Math.round(baseStandard + netAdjustment))));
+    const nextSummary = buildItemsSummary(nextItems);
+    if (!note.trim() || note.trim() === prevAutoSummary) {
+      setNote(nextSummary);
+    }
   };
 
   if (!isOpen || !student) return null;
@@ -185,6 +201,13 @@ export const MonthlyTuitionModal: React.FC<MonthlyTuitionModalProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (newItemName.trim() || newItemAmount !== "") {
+      showToast(
+        "Bạn đang nhập dở khoản phụ thu/giảm trừ chưa bấm nút (+) để thêm vào danh sách!",
+        "error"
+      );
+      return;
+    }
     const numericAmount = Number(amountInput);
     if (amountInput.trim() === "" || Number.isNaN(numericAmount) || numericAmount < 0) {
       showToast("Vui lòng nhập số tiền học phí hợp lệ (>= 0)!", "error");
@@ -295,10 +318,10 @@ export const MonthlyTuitionModal: React.FC<MonthlyTuitionModalProps> = ({
           <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded-2xl border border-slate-200/80 dark:border-slate-800 flex items-center justify-between text-xs">
             <div>
               <span className="text-slate-400 font-bold uppercase text-[10px] block">
-                Học phí chuẩn mặc định
+                Học phí 1 tháng chuẩn
               </span>
               <span className="font-black text-slate-800 dark:text-slate-100 text-sm mt-0.5 block">
-                {formatVND(student.standard_tuition)}
+                {formatVND(baseStandard)}
               </span>
             </div>
             <div className="text-right">
@@ -320,6 +343,17 @@ export const MonthlyTuitionModal: React.FC<MonthlyTuitionModalProps> = ({
               )}
             </div>
           </div>
+
+          {isPaidMonth && !isLoadingMonth && (
+            <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-[11px] text-amber-800 dark:text-amber-200 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                Kỳ {formatMonthDisplay(month, monthFormat)} đã được ghi nhận{" "}
+                <strong>ĐÃ ĐÓNG</strong>. Lưu điều chỉnh mới chỉ đổi mức dự thu kỳ này, không tự sửa
+                số tiền trên biên lai đã thu.
+              </span>
+            </div>
+          )}
 
           {/* Bóc Tách Hóa Đơn: Các Khoản Phụ Thu (+) & Giảm Trừ (-) */}
           <div className="p-4 bg-slate-50/80 dark:bg-slate-800/50 rounded-2xl border border-slate-200/80 dark:border-slate-800 space-y-3">
@@ -356,6 +390,12 @@ export const MonthlyTuitionModal: React.FC<MonthlyTuitionModalProps> = ({
                   placeholder="Tên khoản (sách, tập nhạc, nghỉ lễ...)"
                   value={newItemName}
                   onChange={(e) => setNewItemName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddItem();
+                    }
+                  }}
                   className="w-full px-3 py-1.5 text-xs font-medium rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none"
                 />
               </div>
@@ -370,6 +410,12 @@ export const MonthlyTuitionModal: React.FC<MonthlyTuitionModalProps> = ({
                   onChange={(e) => {
                     const val = e.target.value;
                     setNewItemAmount(val === "" ? "" : Number(val));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddItem();
+                    }
                   }}
                   className="w-full px-2.5 py-1.5 text-xs font-black rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none"
                 />
@@ -480,8 +526,8 @@ export const MonthlyTuitionModal: React.FC<MonthlyTuitionModalProps> = ({
               <button
                 type="button"
                 onClick={handleResetToStandard}
-                disabled={isSaving}
-                className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl transition"
+                disabled={isSaving || isLoadingMonth}
+                className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl transition disabled:opacity-50"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Đặt lại về chuẩn</span>
@@ -500,7 +546,7 @@ export const MonthlyTuitionModal: React.FC<MonthlyTuitionModalProps> = ({
               </button>
               <button
                 type="submit"
-                disabled={isSaving}
+                disabled={isSaving || isLoadingMonth}
                 className="flex items-center gap-1.5 px-5 py-2.5 text-xs font-black uppercase tracking-wider text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-md shadow-indigo-600/25 transition disabled:opacity-50"
               >
                 <Save className="w-4 h-4 stroke-[2.5]" />

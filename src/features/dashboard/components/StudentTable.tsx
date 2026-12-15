@@ -195,35 +195,55 @@ export const StudentTable: React.FC<StudentTableProps> = ({
     if (!canViewTuition) {
       return <span className="text-xs text-slate-400 font-mono">••••••</span>;
     }
+    const canAudit = hasPerm("tuition.audit");
     const isPaid = student.payment_status === "paid";
+    const hasPastDebtWhilePaid =
+      isPaid && Boolean(student.is_overdue && (student.previous_debt_amount ?? 0) > 0);
     const isOverdue = !isPaid && Boolean(student.is_overdue);
-    const pillClass = isPaid
-      ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800"
-      : isOverdue
-        ? "bg-rose-600 text-white border-rose-600 hover:bg-rose-700"
-        : "bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800";
+    const pillClass = hasPastDebtWhilePaid
+      ? "bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800"
+      : isPaid
+        ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800"
+        : isOverdue
+          ? "bg-rose-600 text-white border-rose-600 hover:bg-rose-700"
+          : "bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800";
 
-    const label = isPaid
-      ? t.reconciliation_paid_badge || "Đã đóng"
-      : isOverdue
-        ? `${t.overdue_badge || "Nợ"} ${student.unpaid_months_count} ${language === "vi" ? "tháng" : "mos"}`
-        : t.reconciliation_unpaid_badge || "Cần đóng";
+    const label = hasPastDebtWhilePaid
+      ? `Đã đóng • Nợ cũ`
+      : isPaid
+        ? t.reconciliation_paid_badge || "Đã đóng"
+        : isOverdue
+          ? `${t.overdue_badge || "Nợ"} ${student.unpaid_months_count} ${language === "vi" ? "tháng" : "mos"}`
+          : t.reconciliation_unpaid_badge || "Cần đóng";
+
+    const icon = hasPastDebtWhilePaid ? (
+      <AlertCircle className="w-3.5 h-3.5" />
+    ) : isPaid ? (
+      <CheckCircle2 className="w-3.5 h-3.5" />
+    ) : (
+      <AlertCircle className="w-3.5 h-3.5" />
+    );
 
     return (
       <div className="inline-flex flex-col items-start md:items-center gap-0.5">
-        <button
-          type="button"
-          onClick={() => onOpenQuickAudit(student)}
-          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer whitespace-nowrap ${pillClass}`}
-          title="Mở bảng đối soát & thu học phí"
-        >
-          {isPaid ? (
-            <CheckCircle2 className="w-3.5 h-3.5" />
-          ) : (
-            <AlertCircle className="w-3.5 h-3.5" />
-          )}
-          <span>{label}</span>
-        </button>
+        {canAudit ? (
+          <button
+            type="button"
+            onClick={() => onOpenQuickAudit(student)}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer whitespace-nowrap ${pillClass}`}
+            title="Mở bảng đối soát & thu học phí"
+          >
+            {icon}
+            <span>{label}</span>
+          </button>
+        ) : (
+          <span
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border whitespace-nowrap ${pillClass}`}
+          >
+            {icon}
+            <span>{label}</span>
+          </span>
+        )}
         {student.payment_period_desc && (
           <span className="text-[11px] text-slate-400 font-mono whitespace-nowrap">
             {student.payment_period_desc}
@@ -422,16 +442,23 @@ export const StudentTable: React.FC<StudentTableProps> = ({
                   {t.col_package_schedule || "Gói & Lịch"}
                 </th>
                 <th className="py-3 px-3 min-w-[155px]">
-                  <button
-                    type="button"
-                    onClick={() => onHeaderSort("tuition")}
-                    className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                  >
+                  {canViewTuition ? (
+                    <button
+                      type="button"
+                      onClick={() => onHeaderSort("tuition")}
+                      className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    >
+                      <span>
+                        {t.col_tuition || "Học phí"}{" "}
+                        {formatMonthDisplay(selectedMonth, monthFormat)}
+                      </span>
+                      {renderSortIcon("tuition")}
+                    </button>
+                  ) : (
                     <span>
                       {t.col_tuition || "Học phí"} {formatMonthDisplay(selectedMonth, monthFormat)}
                     </span>
-                    {renderSortIcon("tuition")}
-                  </button>
+                  )}
                 </th>
                 <th className="py-3 px-3 text-center whitespace-nowrap">
                   {t.col_reconciliation || "Đối soát"}

@@ -104,11 +104,12 @@ export function PackageEditorForm({
               min="1"
               max="200"
               required
-              value={newPkgCycleValue}
+              value={newPkgCycleValue === 0 ? "" : newPkgCycleValue}
               onChange={(e) => {
-                const val = Number(e.target.value) || 1;
+                const raw = e.target.value === "" ? 0 : Number(e.target.value);
+                const val = Number.isFinite(raw) ? Math.max(0, raw) : 0;
                 onNewPkgCycleValueChange(val);
-                if (baseTuition > 0 && newPkgCycleUnit === "month") {
+                if (val >= 1 && baseTuition > 0 && newPkgCycleUnit === "month") {
                   const autoOrig = baseTuition * val;
                   onNewPkgOriginalAmountChange(autoOrig);
                   if (newPkgDiscountType === "percent" && newPkgDiscountValue > 0) {
@@ -120,6 +121,9 @@ export function PackageEditorForm({
                     onNewPkgAmountChange(autoOrig);
                   }
                 }
+              }}
+              onBlur={() => {
+                if (newPkgCycleValue < 1) onNewPkgCycleValueChange(1);
               }}
               className="w-16 px-2.5 py-2 text-xs font-semibold text-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
             />

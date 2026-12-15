@@ -17,7 +17,7 @@ import {
 } from "@/lib/authHelper";
 import { appendLedger, getWalletBalance, getStudentSessionMinutes } from "@/lib/wallet";
 import { formatMinutes, getDayNameVi, timeToMinutes } from "@/lib/tuition";
-import { parseExplicitTimeRangeMinutes } from "@/lib/scheduleDetailParser";
+import { doesScheduleDayMatch, parseExplicitTimeRangeMinutes } from "@/lib/scheduleDetailParser";
 import {
   computePeakConcurrentOccupancy,
   getStudentShiftIntervalsOnDay,
@@ -341,8 +341,8 @@ export async function handleMakeupsPost(req: Request) {
       if (!eTime) {
         const [sh, sm] = sTime.split(":").map(Number);
         if (!isNaN(sh) && absMin > 0) {
-          const endTotalMin = sh * 60 + (isNaN(sm) ? 0 : sm) + absMin;
-          const eh = Math.floor(endTotalMin / 60) % 24;
+          const endTotalMin = Math.min(23 * 60 + 59, sh * 60 + (isNaN(sm) ? 0 : sm) + absMin);
+          const eh = Math.floor(endTotalMin / 60);
           const em = endTotalMin % 60;
           eTime = `${String(eh).padStart(2, "0")}:${String(em).padStart(2, "0")}`;
         } else {
@@ -519,10 +519,16 @@ export async function handleMakeupsPost(req: Request) {
       }
       if (!sEnd) {
         const [sh, sm] = sStart.split(":").map(Number);
-        const totalEndM = sh * 60 + (sm || 0) + plannedMin;
+        const totalEndM = Math.min(23 * 60 + 59, sh * 60 + (sm || 0) + plannedMin);
         const eh = Math.floor(totalEndM / 60);
         const em = totalEndM % 60;
         sEnd = `${String(eh).padStart(2, "0")}:${String(em).padStart(2, "0")}`;
+      }
+      if (timeToMinutes(sEnd) <= timeToMinutes(sStart)) {
+        return NextResponse.json(
+          { success: false, message: "Giờ kết thúc học bù phải lớn hơn giờ bắt đầu!" },
+          { status: 400 }
+        );
       }
       const makeupTimeLabel = `${sStart} - ${sEnd}`;
 
@@ -572,8 +578,41 @@ export async function handleMakeupsPost(req: Request) {
         const candStartMin = timeToMinutes(sStart);
         const candEndMin = timeToMinutes(sEnd);
 
+        // Kiểm tra khung giờ có nằm trong lịch mở lớp (nếu lớp có khai báo schedule_json / teacher_assignments_json)
+        let classWindows: Array<{ day?: string; start_time?: string; end_time?: string }> = [];
+        try {
+          const schParsed = JSON.parse(String(cRow.schedule_json || "[]"));
+          const assParsed = JSON.parse(String(cRow.teacher_assignments_json || "[]"));
+          classWindows = [
+            ...(Array.isArray(schParsed) ? schParsed : []),
+            ...(Array.isArray(assParsed) ? assParsed : []),
+          ].filter((w) => w && w.start_time && w.end_time);
+        } catch {
+          /* Bỏ qua JSON không hợp lệ */
+        }
+        if (classWindows.length > 0) {
+          const overlapsOpenShift = classWindows.some((w) => {
+            const dayMatches =
+              !w.day || w.day === "Tất cả các ngày" || doesScheduleDayMatch(String(w.day), dayName);
+            if (!dayMatches) return false;
+            return (
+              Math.max(candStartMin, timeToMinutes(String(w.start_time))) <
+              Math.min(candEndMin, timeToMinutes(String(w.end_time)))
+            );
+          });
+          if (!overlapsOpenShift) {
+            return NextResponse.json(
+              {
+                success: false,
+                message: `Khung giờ ${makeupTimeLabel} (${dayName}) nằm ngoài ca mở lớp ${cRow.name}! Vui lòng chọn đúng ca mở lớp.`,
+              },
+              { status: 400 }
+            );
+          }
+        }
+
         const studentsInClassRes = await db.execute({
-          sql: "SELECT id, registered_days, study_time_detail, schedule_details_json FROM students WHERE class_id = ? AND status != 'dropped'",
+          sql: "SELECT id, registered_days, study_time_detail, schedule_details_json FROM students WHERE class_id = ? AND (status IS NULL OR status = '' OR status = 'studying')",
           args: [targetClassId],
         });
         const makeupsInClassRes = await db.execute({
@@ -699,7 +738,7 @@ export async function handleMakeupsPost(req: Request) {
       await db.execute({
         sql: `UPDATE makeup_classes 
               SET makeup_date = ?, makeup_time = ?, makeup_start_time = ?, makeup_end_time = ?,
-                  makeup_minutes = ?, absence_minutes = ?, makeup_slot_id = ?, makeup_teacher_id = ?, class_id = COALESCE(?, class_id), lesson_id = ?,
+                  makeup_minutes = ?, absence_minutes = ?, makeup_slot_id = ?, makeup_teacher_id = ?, class_id = ?, lesson_id = ?,
                   note = ?, status = 'scheduled'
               WHERE id = ?`,
         args: [

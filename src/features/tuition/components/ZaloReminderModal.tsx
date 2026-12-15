@@ -114,7 +114,19 @@ export const ZaloReminderModal: React.FC<ZaloReminderModalProps> = ({
     try {
       await navigator.clipboard.writeText(messageText);
     } catch {
-      /* Fallback nếu clipboard bị chặn */
+      const textArea = document.createElement("textarea");
+      textArea.value = messageText;
+      textArea.style.position = "fixed";
+      textArea.style.opacity = "0";
+      document.body.appendChild(textArea);
+      textArea.focus();
+      textArea.select();
+      try {
+        document.execCommand("copy");
+      } catch {
+        /* Trình duyệt chặn hoàn toàn thao tác clipboard */
+      }
+      document.body.removeChild(textArea);
     }
     setCopied(true);
     setTimeout(() => setCopied(false), 2500);

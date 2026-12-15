@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { ClassRoom } from "@/lib/types";
+import { ClassRoom, Student } from "@/lib/types";
 import {
   ClassSummaryMetric,
   ShiftSlotMetric,
@@ -26,6 +26,7 @@ interface ClassDetailDrawerProps {
   onClose: () => void;
   onEdit: (cls: ClassRoom) => void;
   onDelete: (cls: ClassRoom) => void;
+  onSelectStudent?: (student: Student) => void;
 }
 
 const ShiftProgressRow: React.FC<{
@@ -93,6 +94,7 @@ export const ClassDetailDrawer: React.FC<ClassDetailDrawerProps> = ({
   onClose,
   onEdit,
   onDelete,
+  onSelectStudent,
 }) => {
   const [activeTab, setActiveTab] = useState<"shifts" | "students">("shifts");
   const [shiftViewMode, setShiftViewMode] = useState<"by_day" | "by_teacher">("by_day");
@@ -412,7 +414,15 @@ export const ClassDetailDrawer: React.FC<ClassDetailDrawerProps> = ({
                   {filteredStudents.map((st) => (
                     <div
                       key={st.id}
-                      className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+                      onClick={() => {
+                        if (onSelectStudent) onSelectStudent(st);
+                      }}
+                      className={`px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs ${
+                        onSelectStudent
+                          ? "cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/60 transition"
+                          : ""
+                      }`}
+                      title={onSelectStudent ? `Mở hồ sơ ${st.name}` : undefined}
                     >
                       <div className="min-w-0">
                         <div className="font-bold text-slate-900 dark:text-white truncate">

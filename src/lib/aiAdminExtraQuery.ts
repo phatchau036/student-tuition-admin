@@ -62,11 +62,13 @@ export async function listStudentsQuery(
   const res = await db.execute({
     sql: `SELECT s.id, s.student_code, s.name, s.phone, s.status, s.zalo_chat_id,
                  s.class_id, s.teacher_id, s.registered_days, s.study_time_detail,
-                 c.name AS class_name, c.code AS class_code,
-                 t.name AS teacher_name, sub.name AS subject_name, l.level_name AS level_name
+                 c.name AS class_name, c.code AS class_code, c.teacher_assignments_json,
+                 COALESCE(t.name, ct.name) AS teacher_name,
+                 sub.name AS subject_name, l.level_name AS level_name
           FROM students s
           LEFT JOIN classes c ON s.class_id = c.id
           LEFT JOIN teachers t ON s.teacher_id = t.id
+          LEFT JOIN teachers ct ON c.teacher_id = ct.id
           LEFT JOIN subjects sub ON s.subject_id = sub.id
           LEFT JOIN level_surcharges l ON s.level_id = l.id
           WHERE ${strictScopedAlias("s")}
@@ -98,7 +100,11 @@ export async function listStudentsQuery(
     const hasZalo = Boolean(String(r.zalo_chat_id || "").trim());
     if (zaloFilter === "linked" && !hasZalo) return false;
     if (zaloFilter === "unlinked" && hasZalo) return false;
-    if (missingTeacher && r.teacher_id) return false;
+    const hasAssignedTeacher = Boolean(
+      r.teacher_name ||
+      (r.teacher_assignments_json && String(r.teacher_assignments_json).trim() !== "[]")
+    );
+    if (missingTeacher && hasAssignedTeacher) return false;
     if (missingClass && r.class_id) return false;
     return true;
   });
@@ -191,7 +197,7 @@ export async function getCenterOperationsQuery(
 
     const crowdedPct = Math.min(
       100,
-      Math.max(50, Number(schoolCfg.crowded_threshold_percent || 80))
+      Math.max(10, Number(schoolCfg.crowded_threshold_percent || 80))
     );
     if (clsRes.rows.length === 0) {
       return { success: true, message: "Trung tâm hiện chưa tạo lớp học nào." };
@@ -473,4 +479,86 @@ export async function getCenterOperationsQuery(
   }
 
   return { success: false, message: `Không hỗ trợ loại tra cứu "${reportType}".` };
+}
+
+export async function getPendingRequestsQuery(
+  schoolId: string
+): Promise<{ success: boolean; message: string; data?: DbRow }> {
+  await initDb();
+  const db = getDb();
+  const [leavesRes, makeupsRes, feedbacksRes] = await Promise.all([
+    db.execute({
+      sql: `SELECT tl.id, tl.leave_date, tl.shift_desc, tl.reason, tc.name as teacher_name
+            FROM teacher_leaves tl
+            JOIN teachers tc ON tl.teacher_id = tc.id
+            WHERE ${strictScopedAlias("tl")} AND tl.status = 'pending'
+            ORDER BY tl.leave_date ASC, tl.created_at DESC
+            LIMIT 10`,
+      args: [schoolId, schoolId],
+    }),
+    db.execute({
+      sql: `SELECT mc.id, mc.absence_date, mc.absence_reason, s.name as student_name, s.student_code
+            FROM makeup_classes mc
+            JOIN students s ON mc.student_id = s.id
+            WHERE ${strictScopedAlias("s")} AND mc.status = 'pending'
+            ORDER BY mc.created_at DESC
+            LIMIT 10`,
+      args: [schoolId, schoolId],
+    }),
+    db.execute({
+      sql: `SELECT id, student_name, parent_name, rating, content
+            FROM parent_feedbacks
+            WHERE ${STRICT_SCHOOL_SCOPE} AND status = 'pending'
+            ORDER BY created_at DESC
+            LIMIT 10`,
+      args: [schoolId, schoolId],
+    }),
+  ]);
+
+  const lines = ["📋 DANH SÁCH CHỜ XỬ LÝ"];
+
+  lines.push(`1. Đơn xin nghỉ của Giáo viên (${leavesRes.rows.length}):`);
+  if (leavesRes.rows.length === 0) {
+    lines.push("  • Không có đơn chờ duyệt.");
+  } else {
+    for (const l of leavesRes.rows) {
+      lines.push(
+        `  • ${l.teacher_name} — Ngày ${l.leave_date} (${l.shift_desc || "Cả ngày"}): "${l.reason}" [ID: ${l.id}]`
+      );
+    }
+    lines.push(`  💡 Gợi ý: Nhắn "/duyetdon <Tên GV>" hoặc "/tuchoidon <Tên GV>" để xử lý nhanh.`);
+  }
+
+  lines.push(`2. Học sinh báo nghỉ chờ xếp lịch bù (${makeupsRes.rows.length}):`);
+  if (makeupsRes.rows.length === 0) {
+    lines.push("  • Không có.");
+  } else {
+    for (const m of makeupsRes.rows) {
+      lines.push(
+        `  • ${m.student_code ? `[${m.student_code}] ` : ""}${m.student_name} — Nghỉ ${m.absence_date}: "${m.absence_reason || "Báo nghỉ"}"`
+      );
+    }
+  }
+
+  lines.push(`3. Góp ý phụ huynh mới (${feedbacksRes.rows.length}):`);
+  if (feedbacksRes.rows.length === 0) {
+    lines.push("  • Không có.");
+  } else {
+    for (const f of feedbacksRes.rows) {
+      const snippet = String(f.content || "").slice(0, 80);
+      lines.push(
+        `  • PH bé ${f.student_name || f.parent_name || "Học sinh"} (${f.rating || 5}⭐): "${snippet}"`
+      );
+    }
+  }
+
+  return {
+    success: true,
+    message: lines.join("\n"),
+    data: {
+      pending_leaves: leavesRes.rows.length,
+      pending_makeups: makeupsRes.rows.length,
+      pending_feedbacks: feedbacksRes.rows.length,
+    },
+  };
 }

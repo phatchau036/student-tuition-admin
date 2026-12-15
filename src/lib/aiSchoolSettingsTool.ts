@@ -5,6 +5,7 @@ import {
   syncLegacyDefaultSchoolSettings,
   updateSchoolSettings,
 } from "@/server/settings/schoolSettings";
+import { syncRunningPollerConfig } from "@/server/services/zalo-bot-poller.service";
 import { maskSepayApiKey } from "@/lib/aiSepaySettings";
 import { parseZaloChatIdInput, validatePhoneInput } from "@/lib/aiZaloChatId";
 import { formatConfirmationPrompt } from "@/lib/aiConfirmGuard";
@@ -97,7 +98,7 @@ export async function updateSchoolGeneralSettings(
   if (args.crowded_threshold_percent !== undefined) {
     const num = Number(args.crowded_threshold_percent);
     if (Number.isFinite(num)) {
-      const clamped = Math.min(100, Math.max(50, Math.round(num)));
+      const clamped = Math.min(100, Math.max(10, Math.round(num)));
       patch.crowded_threshold_percent = clamped;
       changed.push(`Ngưỡng cảnh báo lớp đông: ${clamped}%`);
     }
@@ -129,6 +130,14 @@ export async function updateSchoolGeneralSettings(
   if (Object.keys(patch).length > 0) {
     await updateSchoolSettings(schoolId, patch);
     await syncLegacyDefaultSchoolSettings(schoolId);
+    if (patch.zalo_bot_token !== undefined || patch.zalo_admin_chat_id !== undefined) {
+      syncRunningPollerConfig(schoolId, {
+        ...(patch.zalo_bot_token !== undefined ? { botToken: String(patch.zalo_bot_token) } : {}),
+        ...(patch.zalo_admin_chat_id !== undefined
+          ? { adminChatId: String(patch.zalo_admin_chat_id) }
+          : {}),
+      });
+    }
   }
 
   const schoolDirectCols: string[] = [];

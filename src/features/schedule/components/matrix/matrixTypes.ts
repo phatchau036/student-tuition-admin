@@ -111,6 +111,7 @@ export interface ZoomSlotColumn {
   subjectId?: string;
   room?: string;
   maxStudents: number;
+  concurrentCount?: number;
   color: string;
   entries: StudentSlotEntry[];
   isClass: boolean;
@@ -128,6 +129,7 @@ export interface HoveredStudentInfo {
   timeDetail: string;
   subjectName: string;
   x: number;
+  leftX?: number;
   y: number;
 }
 

@@ -176,13 +176,16 @@ export const ParentModals: React.FC<ParentModalsProps> = ({
   const showReportPickerList =
     !chosenReportLesson || expandedPickerValue === (selectedLessonDate || "__empty__");
 
-  const pickedMakeupClass =
-    occupancyClasses.find((c) => c.class_id === selectedClassId) || occupancyClasses[0];
+  const pickedMakeupClass = selectedClassId
+    ? occupancyClasses.find((c) => c.class_id === selectedClassId)
+    : undefined;
   const startTimeChips = buildStartTimeChips(pickedMakeupClass, occupancySlots);
   const rangeCapacity = computeMakeupRangeCapacity(
     pickedMakeupClass,
     makeupStartTime,
-    makeupEndTime
+    makeupEndTime,
+    occupancySlots,
+    occupancyClasses.length > 0
   );
   const isMakeupSubmitDisabled =
     isSubmittingMakeup || !makeupDate || !hasAnyOccupancyOptions || rangeCapacity.isFull;
@@ -630,27 +633,40 @@ export const ParentModals: React.FC<ParentModalsProps> = ({
                             Khấu trừ: -{makeupMinutes} phút
                           </span>
                         </div>
-                        <div className="grid grid-cols-4 gap-1.5">
-                          {[45, 60, 90, 120].map((min) => {
-                            const isPicked = makeupMinutes === min;
-                            return (
-                              <button
-                                key={min}
-                                type="button"
-                                onClick={() => onUpdateMakeupTimes(makeupStartTime, min)}
-                                className={`min-h-[44px] py-1.5 px-1 rounded-xl text-xs font-semibold border transition text-center cursor-pointer ${
-                                  isPicked
-                                    ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
-                                    : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-700"
-                                }`}
-                              >
-                                <div>{min}p</div>
-                                <div className="text-[10px] font-normal opacity-80">
-                                  {min / 60}h
-                                </div>
-                              </button>
-                            );
-                          })}
+                        <div className="flex flex-wrap gap-1.5">
+                          {Array.from(
+                            new Set([
+                              45,
+                              60,
+                              90,
+                              120,
+                              ...(schedulingItem.absence_minutes &&
+                              schedulingItem.absence_minutes > 0
+                                ? [schedulingItem.absence_minutes]
+                                : []),
+                            ])
+                          )
+                            .sort((a, b) => a - b)
+                            .map((min) => {
+                              const isPicked = makeupMinutes === min;
+                              return (
+                                <button
+                                  key={min}
+                                  type="button"
+                                  onClick={() => onUpdateMakeupTimes(makeupStartTime, min)}
+                                  className={`flex-1 min-w-[64px] min-h-[44px] py-1.5 px-1 rounded-xl text-xs font-semibold border transition text-center cursor-pointer ${
+                                    isPicked
+                                      ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                                      : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-700"
+                                  }`}
+                                >
+                                  <div>{min}p</div>
+                                  <div className="text-[10px] font-normal opacity-80">
+                                    {Number((min / 60).toFixed(2))}h
+                                  </div>
+                                </button>
+                              );
+                            })}
                         </div>
                       </div>
                     </div>

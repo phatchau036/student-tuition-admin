@@ -90,7 +90,7 @@ export default function ParentPortal() {
     makeupMinutesRef.current = minutes;
     const [sh, sm] = start.split(":").map(Number);
     if (!isNaN(sh)) {
-      const totalM = sh * 60 + (sm || 0) + minutes;
+      const totalM = Math.min(23 * 60 + 59, sh * 60 + (sm || 0) + minutes);
       const eh = Math.floor(totalM / 60);
       const em = totalM % 60;
       setMakeupEndTime(`${String(eh).padStart(2, "0")}:${String(em).padStart(2, "0")}`);
@@ -424,35 +424,40 @@ export default function ParentPortal() {
 
           const currentMins = makeupMinutesRef.current;
           if (classesList.length > 0) {
-            const firstClassAvail = classesList.find((c) => !c.is_full) || classesList[0];
-            setSelectedClassId(firstClassAvail.class_id);
+            const firstClassAvail = classesList.find((c) => !c.is_full);
+            if (!firstClassAvail) {
+              setSelectedClassId("");
+              setSelectedSlotId("");
+            } else {
+              setSelectedClassId(firstClassAvail.class_id);
 
-            let initStart = "18:00";
-            if (firstClassAvail.shifts && firstClassAvail.shifts.length > 0) {
-              const firstShift =
-                firstClassAvail.shifts.find((s) => !s.is_full) || firstClassAvail.shifts[0];
-              initStart = firstShift.start_time || "18:00";
+              let initStart = "18:00";
+              if (firstClassAvail.shifts && firstClassAvail.shifts.length > 0) {
+                const firstShift =
+                  firstClassAvail.shifts.find((s) => !s.is_full) || firstClassAvail.shifts[0];
+                initStart = firstShift.start_time || "18:00";
+              }
+              handleUpdateMakeupTimes(initStart, currentMins);
+
+              const matchedSlot =
+                supportedSlots.find((s) => {
+                  if (firstClassAvail.shifts && firstClassAvail.shifts.length > 0) {
+                    const sStart = firstClassAvail.shifts[0].start_time;
+                    const sEnd = firstClassAvail.shifts[firstClassAvail.shifts.length - 1].end_time;
+                    const slotS = s.start_time || s.time_range.split("-")[0]?.trim() || "";
+                    const slotE = s.end_time || s.time_range.split("-")[1]?.trim() || "";
+                    return slotS <= sStart && slotE >= sEnd;
+                  }
+                  return false;
+                }) ||
+                supportedSlots.find((s) => !s.is_full) ||
+                supportedSlots[0];
+
+              if (matchedSlot) setSelectedSlotId(matchedSlot.slot_id);
             }
-            handleUpdateMakeupTimes(initStart, currentMins);
-
-            const matchedSlot =
-              supportedSlots.find((s) => {
-                if (firstClassAvail.shifts && firstClassAvail.shifts.length > 0) {
-                  const sStart = firstClassAvail.shifts[0].start_time;
-                  const sEnd = firstClassAvail.shifts[firstClassAvail.shifts.length - 1].end_time;
-                  const slotS = s.start_time || s.time_range.split("-")[0]?.trim() || "";
-                  const slotE = s.end_time || s.time_range.split("-")[1]?.trim() || "";
-                  return slotS <= sStart && slotE >= sEnd;
-                }
-                return false;
-              }) ||
-              supportedSlots.find((s) => !s.is_full) ||
-              supportedSlots[0];
-
-            if (matchedSlot) setSelectedSlotId(matchedSlot.slot_id);
           } else {
             setSelectedClassId("");
-            const firstNonFull = supportedSlots.find((s) => !s.is_full) || supportedSlots[0];
+            const firstNonFull = supportedSlots.find((s) => !s.is_full);
             if (firstNonFull) {
               setSelectedSlotId(firstNonFull.slot_id);
               handleUpdateMakeupTimes(firstNonFull.start_time || "18:00", currentMins);
@@ -560,6 +565,12 @@ export default function ParentPortal() {
 
   const handleSelectClassForMakeup = (cls: ParentClassOccupancy) => {
     setSelectedClassId(cls.class_id);
+    if (cls.shifts && cls.shifts.length > 0) {
+      const availShift = cls.shifts.find((s) => !s.is_full) || cls.shifts[0];
+      if (availShift?.start_time) {
+        handleUpdateMakeupTimes(availShift.start_time, makeupMinutesRef.current);
+      }
+    }
     const matchedSlot =
       occupancySlots.find((s) => {
         if (cls.shifts && cls.shifts.length > 0) {
@@ -589,11 +600,32 @@ export default function ParentPortal() {
 
   const handleCopyText = async (val: string, msg: string) => {
     try {
-      await navigator.clipboard.writeText(val);
-      showToast(msg, "success");
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(val);
+        showToast(msg, "success");
+        return;
+      }
     } catch {
-      showToast("Không thể sao chép tự động, vui lòng giữ và copy thủ công.", "error");
+      // Fallback sang textarea copy khi truy cập qua HTTP/LAN
     }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = val;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      if (ok) {
+        showToast(msg, "success");
+        return;
+      }
+    } catch {
+      // ignore
+    }
+    showToast("Không thể sao chép tự động, vui lòng giữ và copy thủ công.", "error");
   };
 
   return (
@@ -731,6 +763,11 @@ export default function ParentPortal() {
                     onClick={() => {
                       setActiveStudentIndex(idx);
                       localStorage.setItem("parent_active_student_id", st.id);
+                      setIsReportModalOpen(false);
+                      setSchedulingItem(null);
+                      setIsFeedbackModalOpen(false);
+                      setIsZaloModalOpen(false);
+                      setIsReceiptOpen(false);
                     }}
                     className={`min-h-[44px] px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap transition cursor-pointer ${
                       activeStudentIndex === idx
@@ -896,7 +933,8 @@ export default function ParentPortal() {
                 onStartScheduleMakeup={(mk) => {
                   setSchedulingItem(mk);
                   setMakeupDate("");
-                  const initialMin = mk.absence_minutes ? Math.min(mk.absence_minutes, 120) : 60;
+                  const initialMin =
+                    mk.absence_minutes && mk.absence_minutes > 0 ? mk.absence_minutes : 60;
                   handleUpdateMakeupTimes("18:00", initialMin);
                 }}
               />

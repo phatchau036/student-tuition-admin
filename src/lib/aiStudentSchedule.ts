@@ -40,12 +40,37 @@ function formatMinutesToHm(totalMinutes: number): string {
   return `${hh}:${mm}`;
 }
 
-function parseSingleTimeToken(raw: string): number | null {
-  const m = raw.trim().match(/(\d{1,2})(?:\s*[:hg]\s*(\d{1,2}))?/i);
+function stripLeadingWeekdayPrefix(raw: string): { cleaned: string; isAfternoon: boolean } {
+  let s = raw.trim().replace(/[()[\]]/g, " ");
+  let isAfternoon = false;
+  if (
+    /(?:^|[\s,;])(?:chiều|chieu)(?=$|[\s,;:0-9])|(?:^|[\s,;])c(?:t[2-7]|cn)(?=$|[\s,;:0-9])/i.test(
+      s
+    )
+  ) {
+    isAfternoon = true;
+  }
+  s = s
+    .replace(
+      /^(?:\s*(?:(?:sáng|chiều|tối|sang|chieu|toi)\s*)?(?:(?:thứ|thu)\s*[2-7]|chủ\s*nhật|chu\s*nhat|[sct]?t[2-7]|[sct]?cn)\s*(?:[,;/+&]|và|va)?\s*)+[:.,\-]?\s*/i,
+      ""
+    )
+    .replace(/^(?:lúc|luc|ca|khung\s*giờ|giờ|gio)\s*[:.]?\s*/i, "")
+    .trim();
+  return { cleaned: s, isAfternoon };
+}
+
+function parseSingleTimeToken(raw: string, shiftAfternoon = false): number | null {
+  const cleaned = stripLeadingWeekdayPrefix(raw);
+  const m = cleaned.cleaned.match(/(\d{1,2})(?::(\d{1,2})|\s*[hg]\s*(\d{1,2})?)?/i);
   if (!m) return null;
-  const hour = parseInt(m[1], 10);
-  const minute = m[2] !== undefined ? parseInt(m[2], 10) : 0;
+  let hour = parseInt(m[1], 10);
+  const minRaw = m[2] ?? m[3];
+  const minute = minRaw !== undefined && minRaw !== "" ? parseInt(minRaw, 10) : 0;
   if (!Number.isFinite(hour) || !Number.isFinite(minute)) return null;
+  if ((shiftAfternoon || cleaned.isAfternoon) && hour >= 1 && hour <= 11) {
+    hour += 12;
+  }
   if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
   return hour * 60 + minute;
 }
@@ -60,6 +85,8 @@ export function normalizeVietnameseDays(raw?: unknown): string[] {
   if (!input) return [...DEFAULT_DAYS];
 
   const normalized = input
+    .replace(/\b([sct])t([2-7])\b/g, " t$2 ")
+    .replace(/\b([sct])cn\b/g, " cn ")
     .replace(/chủ\s*nhật|chu\s*nhat/g, " cn ")
     .replace(/cuối\s*tuần|cuoi\s*tuan/g, " t7 cn ")
     .replace(/(?:thứ|thu)\s*([2-7])/g, " t$1 ")
@@ -105,13 +132,14 @@ export function normalizeVietnameseTimeRange(raw?: unknown): {
     };
   }
 
-  const parts = input
+  const stripped = stripLeadingWeekdayPrefix(input);
+  const parts = stripped.cleaned
     .split(/\s*(?:-|–|—|~|đến|den|to)\s*/i)
     .map((p) => p.trim())
     .filter(Boolean);
 
-  const startMin = parts[0] ? parseSingleTimeToken(parts[0]) : null;
-  let endMin = parts[1] ? parseSingleTimeToken(parts[1]) : null;
+  const startMin = parts[0] ? parseSingleTimeToken(parts[0], stripped.isAfternoon) : null;
+  let endMin = parts[1] ? parseSingleTimeToken(parts[1], stripped.isAfternoon) : null;
 
   if (startMin !== null && endMin === null && parts.length === 1) {
     endMin = Math.min(23 * 60 + 59, startMin + 90);

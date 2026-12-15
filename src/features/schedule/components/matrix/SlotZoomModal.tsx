@@ -138,15 +138,26 @@ export const SlotZoomModal: React.FC<SlotZoomModalProps> = ({
               {zoomSlotData.columns.map((column) => {
                 const accent = getClassAccent(column.color);
                 const unpaidCount = canViewTuition
-                  ? column.entries.filter((entry) => entry.student.payment_status !== "paid").length
+                  ? column.entries.filter(
+                      (entry) =>
+                        entry.student.status !== "reserved" &&
+                        entry.student.payment_status !== "paid"
+                    ).length
                   : 0;
                 const overdueCount = canViewTuition
-                  ? column.entries.filter((entry) => entry.student.is_overdue).length
+                  ? column.entries.filter(
+                      (entry) =>
+                        entry.student.status !== "reserved" && Boolean(entry.student.is_overdue)
+                    ).length
                   : 0;
                 const hasCapacity = column.maxStudents > 0;
-                const isFull = hasCapacity && column.entries.length >= column.maxStudents;
+                const occupiedCount =
+                  column.concurrentCount ??
+                  column.entries.filter((e) => !e.student.status || e.student.status === "studying")
+                    .length;
+                const isFull = hasCapacity && occupiedCount >= column.maxStudents;
                 const capacityPct = hasCapacity
-                  ? Math.min(100, Math.round((column.entries.length / column.maxStudents) * 100))
+                  ? Math.min(100, Math.round((occupiedCount / column.maxStudents) * 100))
                   : 0;
 
                 return (
@@ -202,11 +213,11 @@ export const SlotZoomModal: React.FC<SlotZoomModalProps> = ({
                           }`}
                           title={
                             hasCapacity
-                              ? `Sĩ số ${column.entries.length}/${column.maxStudents}`
-                              : `${column.entries.length} học viên`
+                              ? `Sĩ số đang học ${occupiedCount}/${column.maxStudents}`
+                              : `${occupiedCount} học viên`
                           }
                         >
-                          {column.entries.length}
+                          {occupiedCount}
                           {hasCapacity ? `/${column.maxStudents}` : ""}
                         </span>
                       </div>
@@ -259,8 +270,10 @@ export const SlotZoomModal: React.FC<SlotZoomModalProps> = ({
                             endTime,
                           } = entry;
                           const subjectBadge = getSubjectBadge(subjectName);
+                          const isReserved = student.status === "reserved";
                           const isPaid = student.payment_status === "paid";
-                          const isOverdue = canViewTuition && Boolean(student.is_overdue);
+                          const isOverdue =
+                            canViewTuition && !isReserved && Boolean(student.is_overdue);
                           const cardKey = `${column.id}_${student.id}_${
                             isContinuing ? "cont" : "start"
                           }`;
@@ -344,7 +357,11 @@ export const SlotZoomModal: React.FC<SlotZoomModalProps> = ({
                               </div>
 
                               <div className="mt-1.5 flex items-center justify-between gap-1">
-                                {canViewTuition ? (
+                                {isReserved ? (
+                                  <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">
+                                    ⏸ Bảo lưu
+                                  </span>
+                                ) : canViewTuition ? (
                                   isPaid ? (
                                     <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800">
                                       ✓ Đã đóng phí
@@ -434,6 +451,7 @@ export const SlotZoomModal: React.FC<SlotZoomModalProps> = ({
                       <div className="p-2 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/20">
                         <button
                           type="button"
+                          disabled={column.isClass && isFull}
                           onClick={() =>
                             onAddStudentToSlot(
                               zoomSlotData.day,
@@ -443,11 +461,27 @@ export const SlotZoomModal: React.FC<SlotZoomModalProps> = ({
                               column.isClass ? column.id : undefined
                             )
                           }
-                          className="w-full py-2 rounded-xl border border-dashed border-indigo-300 dark:border-indigo-700/70 bg-indigo-50/70 hover:bg-indigo-100 dark:bg-indigo-950/30 dark:hover:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10.5px] font-black flex items-center justify-center gap-1.5 transition active:scale-[0.98] cursor-pointer"
-                          title={`Thêm học viên trực tiếp vào ${column.name} tại ca này`}
+                          className={`w-full py-2 rounded-xl border border-dashed text-[10.5px] font-black flex items-center justify-center gap-1.5 transition ${
+                            column.isClass && isFull
+                              ? "border-rose-200 dark:border-rose-900/60 bg-rose-50/60 dark:bg-rose-950/20 text-rose-400 cursor-not-allowed opacity-70"
+                              : "border-indigo-300 dark:border-indigo-700/70 bg-indigo-50/70 hover:bg-indigo-100 dark:bg-indigo-950/30 dark:hover:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 active:scale-[0.98] cursor-pointer"
+                          }`}
+                          title={
+                            column.isClass && isFull
+                              ? `Ca này của ${column.name} đã đủ sĩ số (${occupiedCount}/${column.maxStudents})`
+                              : `Thêm học viên trực tiếp vào ${column.name} tại ca này`
+                          }
                         >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span className="truncate">Thêm học viên vào {column.name}</span>
+                          {column.isClass && isFull ? (
+                            <span className="truncate">
+                              Đã đầy ca ({occupiedCount}/{column.maxStudents})
+                            </span>
+                          ) : (
+                            <>
+                              <Plus className="w-3.5 h-3.5" />
+                              <span className="truncate">Thêm học viên vào {column.name}</span>
+                            </>
+                          )}
                         </button>
                       </div>
                     )}
@@ -476,14 +510,18 @@ export const SlotZoomModal: React.FC<SlotZoomModalProps> = ({
               lớp có học viên
             </span>
             {canViewTuition &&
-              zoomSlotData.entries.filter((entry) => entry.student.payment_status !== "paid")
-                .length > 0 && (
+              zoomSlotData.entries.filter(
+                (entry) =>
+                  entry.student.status !== "reserved" && entry.student.payment_status !== "paid"
+              ).length > 0 && (
                 <>
                   <span className="text-slate-300 dark:text-slate-700">•</span>
                   <span className="text-amber-600 dark:text-amber-400 font-bold">
                     {
                       zoomSlotData.entries.filter(
-                        (entry) => entry.student.payment_status !== "paid"
+                        (entry) =>
+                          entry.student.status !== "reserved" &&
+                          entry.student.payment_status !== "paid"
                       ).length
                     }{" "}
                     chưa đóng phí

@@ -1,13 +1,13 @@
 /**
  * scheduleDetailParser.ts — Bộ phân tích chuẩn hóa chuỗi lịch học tiếng Việt dùng chung
- * cho Client (`StudentFormModal`) và Server (`shiftDetection`, `teacher.service`).
+ * cho Client (`StudentFormModal`) và Server (`shiftDetection`, `teacher.service`, `tuition/schedule`).
  *
  * Hỗ trợ các định dạng tự nhiên:
- * - Chỉ giờ: "18:00 - 19:30", "17h-18h", "17h30 - 19h"
+ * - Chỉ giờ: "18:00 - 19:30", "17h-18h", "17h30 - 19h", "18g30 - 20g", "18h den 19h30"
  * - Nhiều thứ chung 1 giờ: "T4, T5 (18h-19h30)", "T4, 5 (18h-19h30)", "T4-5 (18h-19h30)",
- *   "T2-4-6 (17h-18h)", "Thứ 2, 4, 6 (17h-18h)", "T7, CN (9h-10h30)", "2-4-6 (17h-18h)"
+ *   "T2-4-6 (17h-18h)", "Thứ 2, 4, 6 (17h-18h)", "T7, CN (9h-10h30)", "ST7, SCN (9h-10h30)"
  * - Nhiều mệnh đề khác giờ theo từng ngày: "T6 18h-19h30, t7 9h-10h30",
- *   "T4 (17h-18h), T5 (18h-19h30)", "T2 17h-18h | T5 18h-19h30"
+ *   "T5 (17h-18h30), ST7 (9h-10h30)", "CT7 (2h-3h30), SCN (9h-10h30)"
  */
 
 export const DAYS_ORDER_MAP: Record<string, number> = {
@@ -54,6 +54,8 @@ export interface ResolvedFormSchedule {
   effectiveDays: string[];
   hasExplicitDays: boolean;
   hasExplicitTime: boolean;
+  hasInvalidTime: boolean;
+  invalidTimeReason: string | null;
   totalSessions: number;
   totalHoursPerWeek: number;
   avgHoursPerSession: number;
@@ -62,32 +64,68 @@ export interface ResolvedFormSchedule {
 }
 
 /**
- * Chuẩn hóa tên Thứ trong tuần: "T3" -> "Thứ 3", "CN" -> "Chủ Nhật"
+ * Chuẩn hóa tên Thứ trong tuần: "T3" / "ST3" / "CT3" -> "Thứ 3", "CN" / "SCN" / "CCN" -> "Chủ Nhật"
  */
 export function normalizeDayOfWeek(d?: string): string {
   if (!d) return "";
   const s = d.trim().toLowerCase();
-  if (s.includes("chủ nhật") || s.includes("chu nhat") || s === "cn") return "Chủ Nhật";
-  if (s.includes("thứ 2") || s.includes("thu 2") || s === "t2" || s === "2") return "Thứ 2";
-  if (s.includes("thứ 3") || s.includes("thu 3") || s === "t3" || s === "3") return "Thứ 3";
-  if (s.includes("thứ 4") || s.includes("thu 4") || s === "t4" || s === "4") return "Thứ 4";
-  if (s.includes("thứ 5") || s.includes("thu 5") || s === "t5" || s === "5") return "Thứ 5";
-  if (s.includes("thứ 6") || s.includes("thu 6") || s === "t6" || s === "6") return "Thứ 6";
   if (
-    s.includes("thứ 7") ||
-    s.includes("thu 7") ||
-    s === "t7" ||
-    s === "7" ||
-    s === "s7" ||
-    s === "c7"
+    s.includes("chủ nhật") ||
+    s.includes("chu nhat") ||
+    /^(?:sáng\s*|sang\s*|chiều\s*|chieu\s*|tối\s*|toi\s*)?cn$/.test(s) ||
+    /^[sct]cn$/.test(s)
   ) {
-    return "Thứ 7";
+    return "Chủ Nhật";
+  }
+  const numMatch = s.match(/(?:thứ|thu)\s*([2-7])\b/) || s.match(/^(?:[sct]?t|[sc])?([2-7])$/);
+  if (numMatch) {
+    return `Thứ ${numMatch[1]}`;
   }
   return d.trim();
 }
 
+/**
+ * Kiểm tra chuỗi ngày cấu hình của lớp/ca (`"Thứ 2"`, `"Thứ 2, Thứ 4"`, `"Tất cả các ngày"`, `"T2-4-6"`)
+ * có khớp với `targetDayName` (`"Thứ 2"`..`"Chủ Nhật"`) hay không.
+ */
+export function doesScheduleDayMatch(rawDay: unknown, targetDayName: string): boolean {
+  const target = normalizeDayOfWeek(targetDayName);
+  if (!target) return false;
+  const text = String(rawDay ?? "").trim();
+  if (!text || text === "Tất cả các ngày") return true;
+  if (normalizeDayOfWeek(text) === target) return true;
+  const extracted = extractDaysFromScheduleClause(text);
+  if (extracted.length > 0) return extracted.includes(target);
+  return text.split(/[,|;/]+/).some((part) => normalizeDayOfWeek(part) === target);
+}
+
+/**
+ * Làm sạch dấu phẩy/chấm phẩy thừa ở cuối và ngoặc đóng `)` dư (VD: `"T2,4 (18h30-20h)),"`).
+ */
+export function sanitizeStudyTimeDetail(raw?: string): string {
+  let s = String(raw || "")
+    .trim()
+    .replace(/[,;|]+$/g, "")
+    .trim();
+  if (!s) return "";
+  let openCount = 0;
+  let closeCount = 0;
+  for (const ch of s) {
+    if (ch === "(") openCount++;
+    else if (ch === ")") closeCount++;
+  }
+  while (closeCount > openCount && s.endsWith(")")) {
+    s = s
+      .slice(0, -1)
+      .replace(/[,;|]+$/g, "")
+      .trim();
+    closeCount--;
+  }
+  return s;
+}
+
 function formatRangeFromMinutes(startMin: number, rawEndMin: number): ParsedTimeRange {
-  const safeStart = Math.max(0, Math.min(23 * 60 + 59, Math.round(startMin)));
+  const safeStart = Math.max(0, Math.min(23 * 60 + 30, Math.round(startMin)));
   let safeEnd = Math.round(rawEndMin);
   if (safeEnd <= safeStart) safeEnd = safeStart + 60;
   safeEnd = Math.min(23 * 60 + 59, safeEnd);
@@ -110,21 +148,30 @@ function formatRangeFromMinutes(startMin: number, rawEndMin: number): ParsedTime
   };
 }
 
+const DAY_LOOKAHEAD_PATTERN =
+  "(?:(?:Sáng|Sang|Chiều|Chieu|Tối|Toi)\\s*)?(?:Thứ\\s*[2-7]|Thu\\s*[2-7]|Chủ\\s*Nhật|Chu\\s*Nhat|[SCT]?CN|[SCT]?T[2-7]|[SC][2-7])\\b";
+
 /**
  * Tách chuỗi lịch nhiều mệnh đề:
  * - "T4 17h-18h | T5 18h-19h30" -> ["T4 17h-18h", "T5 18h-19h30"]
  * - "T4 (17h-18h), T5 (18h-19h30)" -> ["T4 (17h-18h)", "T5 (18h-19h30)"]
+ * - "T5 (17h-18h30), ST7 (9h-10h30)" -> ["T5 (17h-18h30)", "ST7 (9h-10h30)"]
  * - "T6 18h-19h30, t7 9h-10h30" -> ["T6 18h-19h30", "t7 9h-10h30"]
- * - Giữ nguyên "T4, T5 (18h-19h30)" thành 1 mệnh đề duy nhất.
+ * - Giữ nguyên "T4, T5 (18h-19h30)" hoặc "ST7, SCN (9h-10h30)" thành 1 mệnh đề.
  */
 export function splitScheduleClauses(raw: string): string[] {
-  const trimmed = String(raw || "").trim();
+  const trimmed = sanitizeStudyTimeDetail(raw);
   if (!trimmed) return [];
 
   const primaryParts = trimmed
-    .split(/[|;]+/)
+    .split(/[|;\n]+/)
     .map((s) => s.trim())
     .filter(Boolean);
+
+  const clauseSplitRe = new RegExp(
+    `(?<=\\d\\s*(?:(?:h|giờ|gio|g)\\s*\\d{0,2}|:\\s*\\d{1,2}))\\s*,\\s*(?=${DAY_LOOKAHEAD_PATTERN})`,
+    "i"
+  );
 
   const result: string[] = [];
   for (const part of primaryParts) {
@@ -141,15 +188,9 @@ export function splitScheduleClauses(raw: string): string[] {
       continue;
     }
 
-    if (
-      /(?:\d\s*(?:h\d{0,2}|:\d{2}))\s*,\s*(?=(?:Thứ\s*[2-7]|Thu\s*[2-7]|Chủ\s*Nhật|Chu\s*Nhat|CN|T[2-7]|S7|C7)\b)/i.test(
-        part
-      )
-    ) {
+    if (clauseSplitRe.test(part)) {
       const sub = part
-        .split(
-          /(?<=\d\s*(?:h\d{0,2}|:\d{2}))\s*,\s*(?=(?:Thứ\s*[2-7]|Thu\s*[2-7]|Chủ\s*Nhật|Chu\s*Nhat|CN|T[2-7]|S7|C7)\b)/i
-        )
+        .split(clauseSplitRe)
         .map((s) => s.trim())
         .filter(Boolean);
       result.push(...sub);
@@ -162,32 +203,47 @@ export function splitScheduleClauses(raw: string): string[] {
   return result;
 }
 
+function stripDayTokensForTimeParsing(str: string): string {
+  return str
+    .replace(
+      /(?:(?:Sáng|Sang|Chiều|Chieu|Tối|Toi)\s*)?(?:Thứ\s*|Thu\s*|\b[SCT]?T|\b[SC])[2-7](?:\s*[-_,/&+]\s*(?:(?:Sáng|Sang|Chiều|Chieu|Tối|Toi)\s*)?(?:Thứ\s*|Thu\s*|[SCT]?T|[SC])?(?:[2-7]|CN))+(?!\d)/gi,
+      " "
+    )
+    .replace(
+      /(?:(?:Sáng|Sang|Chiều|Chieu|Tối|Toi)\s*)?(?:Thứ\s*[2-7]|Thu\s*[2-7]|Chủ\s*Nhật|Chu\s*Nhat|\b[SCT]?CN\b|\b[SCT]?T[2-7]\b|\b[SC][2-7]\b)/gi,
+      " "
+    )
+    .replace(/\b(?:2\s*[-,/]\s*4\s*[-,/]\s*6|3\s*[-,/]\s*5\s*[-,/]\s*7)\b/g, " ");
+}
+
 /**
  * Trích xuất tất cả các Thứ được ghi tường minh trong 1 mệnh đề lịch học.
- * Loại bỏ biểu thức giờ trước khi dò để không nhầm số giờ (17h-18h, 9h-10h30) thành Thứ.
+ * Hỗ trợ T2..T7, Thứ 2..7, CN, Chủ Nhật, ST2..ST7, CT2..CT7, TT2..TT7, S2..S7, C2..C7, SCN, CCN, TCN.
  */
 export function extractDaysFromScheduleClause(clause: string): string[] {
   if (!clause) return [];
 
-  // Gỡ các cụm giờ tường minh có 'h', 'giờ', ':' trước để không bắt nhầm chữ số
   const stripped = clause
     .replace(
-      /\b\d{1,2}\s*(?:h|giờ|gio|:)\s*\d{0,2}\s*[-–—~tođến]+\s*\d{1,2}(?:\s*(?:h|giờ|gio|:)\s*\d{0,2})?\b/gi,
+      /(?<!\d)\d+\s*(?:h|giờ|gio|g|:)\s*\d*(?:\s*(?:[-–—~]+|\bto\b|\bđến\b|\bden\b)\s*\d+(?:\s*(?:h|giờ|gio|g|:)\s*\d*)?)?/gi,
       " "
     )
-    .replace(/\b\d{1,2}\s*[-–—~tođến]+\s*\d{1,2}\s*(?:h|giờ|gio|:)\s*\d{0,2}\b/gi, " ")
-    .replace(/\b\d{1,2}\s*(?:h|giờ|gio|:)\s*\d{0,2}\b/gi, " ");
+    .replace(
+      /(?<!\d)\d+\s*(?:[-–—~]+|\bto\b|\bđến\b|\bden\b)\s*\d+\s*(?:h|giờ|gio|g|:)\s*\d*/gi,
+      " "
+    );
 
   const picked = new Set<string>();
 
-  // 1. Chuỗi nhiều thứ có tiền tố Thứ / Thu / T: "T2-4-6", "T4, 5", "T4-T5", "Thứ 2, 4, 6"
+  // 1. Chuỗi nhiều thứ nối tiếp: "T2-4-6", "T4, 5", "ST7, SCN", "Thứ 2, 4, CN"
   const chainRegex =
-    /(?:Thứ\s*|Thu\s*|\bT)([2-7])((?:\s*[-_,/&+]\s*(?:Thứ\s*|Thu\s*|T)?[2-7])+)(?!\d)/gi;
+    /(?:(?:Sáng|Sang|Chiều|Chieu|Tối|Toi)\s*)?(?:Thứ\s*|Thu\s*|\b[SCT]?T|\b[SC])([2-7])((?:\s*[-_,/&+]\s*(?:(?:Sáng|Sang|Chiều|Chieu|Tối|Toi)\s*)?(?:Thứ\s*|Thu\s*|[SCT]?T|[SC])?(?:[2-7]|CN))+)(?!\d)/gi;
   for (const m of stripped.matchAll(chainRegex)) {
     picked.add(`Thứ ${m[1]}`);
-    const restDigits = m[2].match(/[2-7]/g) || [];
-    for (const d of restDigits) {
-      picked.add(`Thứ ${d}`);
+    const restTokens = m[2].match(/CN|[2-7]/gi) || [];
+    for (const tok of restTokens) {
+      if (tok.toUpperCase() === "CN") picked.add("Chủ Nhật");
+      else picked.add(`Thứ ${tok}`);
     }
   }
 
@@ -195,13 +251,10 @@ export function extractDaysFromScheduleClause(clause: string): string[] {
   for (const m of stripped.matchAll(/(?:Thứ|Thu)\s*([2-7])\b/gi)) {
     picked.add(`Thứ ${m[1]}`);
   }
-  for (const m of stripped.matchAll(/\bT([2-7])\b/gi)) {
+  for (const m of stripped.matchAll(/\b(?:[SCT]?T|[SC])([2-7])\b/gi)) {
     picked.add(`Thứ ${m[1]}`);
   }
-  if (/\b(?:S7|C7)\b/i.test(stripped)) {
-    picked.add("Thứ 7");
-  }
-  if (/(?:Chủ\s*Nhật|Chu\s*Nhat|\bCN\b)/i.test(stripped)) {
+  if (/(?:Chủ\s*Nhật|Chu\s*Nhat|\b[SCT]?CN\b)/i.test(stripped)) {
     picked.add("Chủ Nhật");
   }
 
@@ -220,70 +273,129 @@ export function extractDaysFromScheduleClause(clause: string): string[] {
   return Array.from(picked).sort((a, b) => (DAYS_ORDER_MAP[a] || 99) - (DAYS_ORDER_MAP[b] || 99));
 }
 
+const TIME_RANGE_SEP = "(?:\\s*(?:[-–—~]+|\\bto\\b|\\bđến\\b|\\bden\\b)\\s*)";
+const EXPLICIT_UNIT_FIRST_RE = new RegExp(
+  `(?<!\\d)(\\d+)\\s*(?:(?:h|giờ|gio|g)\\s*(\\d+)?|:\\s*(\\d+))(?!\\d)${TIME_RANGE_SEP}(\\d+)(?:\\s*(?:(?:h|giờ|gio|g)\\s*(\\d+)?|:\\s*(\\d+)))?(?!\\d)`,
+  "i"
+);
+const EXPLICIT_UNIT_SECOND_RE = new RegExp(
+  `(?<!\\d)(\\d+)(?!\\d)${TIME_RANGE_SEP}(\\d+)\\s*(?:(?:h|giờ|gio|g)\\s*(\\d+)?|:\\s*(\\d+))(?!\\d)`,
+  "i"
+);
+const BARE_RANGE_RE = new RegExp(`(?<!\\d)(\\d+)(?!\\d)${TIME_RANGE_SEP}(\\d+)(?!\\d)`, "i");
+const SINGLE_TIME_RE = /(?<!\d)(\d+)\s*(?:(?:h|giờ|gio|g)\s*(\d+)?|:\s*(\d+))(?!\d)/i;
+
+function hasAfternoonEveningHint(str: string): boolean {
+  return /\b(?:CT[2-7]|C[2-7]|CCN|TT[2-7]|TCN|Chiều|Chieu|Tối|Toi)\b/i.test(str);
+}
+
+/**
+ * Kiểm tra chuỗi lịch có chứa biểu thức giờ bị lỗi (VD: `177h30`, `18h75`, `19h-18h`, `17h-25h`) không.
+ * Trả về thông báo lỗi tiếng Việt nếu phát hiện lỗi, hoặc `null` nếu hợp lệ.
+ */
+export function detectInvalidScheduleTime(str?: string): string | null {
+  if (!str || !str.trim()) return null;
+  const clauses = splitScheduleClauses(str);
+  for (const clause of clauses) {
+    const clean = stripDayTokensForTimeParsing(clause);
+    const pmHint = hasAfternoonEveningHint(clause);
+    const m1 = clean.match(EXPLICIT_UNIT_FIRST_RE);
+    if (m1) {
+      let sh = parseInt(m1[1], 10);
+      const sm = parseInt(m1[2] || m1[3] || "0", 10);
+      let eh = parseInt(m1[4], 10);
+      const em = parseInt(m1[5] || m1[6] || "0", 10);
+      if (sh > 23 || eh > 23 || sm > 59 || em > 59) {
+        return `Giờ hoặc phút không hợp lệ trong "${clause}" (phải nằm trong 00:00 - 23:59)!`;
+      }
+      if (pmHint && sh >= 1 && sh <= 6) sh += 12;
+      if (eh < sh && eh <= 7) eh += 12;
+      if (eh * 60 + em <= sh * 60 + sm) {
+        return `Giờ kết thúc phải lớn hơn giờ bắt đầu trong "${clause}"!`;
+      }
+      continue;
+    }
+    const m2 = clean.match(EXPLICIT_UNIT_SECOND_RE);
+    if (m2) {
+      let sh = parseInt(m2[1], 10);
+      let eh = parseInt(m2[2], 10);
+      const em = parseInt(m2[3] || m2[4] || "0", 10);
+      if (sh > 23 || eh > 23 || em > 59) {
+        return `Giờ hoặc phút không hợp lệ trong "${clause}" (phải nằm trong 00:00 - 23:59)!`;
+      }
+      if (pmHint && sh >= 1 && sh <= 6) sh += 12;
+      if (eh < sh && eh <= 7) eh += 12;
+      if (eh * 60 + em <= sh * 60) {
+        return `Giờ kết thúc phải lớn hơn giờ bắt đầu trong "${clause}"!`;
+      }
+      continue;
+    }
+    const mSingle = clean.match(SINGLE_TIME_RE);
+    if (mSingle) {
+      const sh = parseInt(mSingle[1], 10);
+      const sm = parseInt(mSingle[2] || mSingle[3] || "0", 10);
+      if (sh > 23 || sm > 59) {
+        return `Giờ hoặc phút không hợp lệ trong "${clause}" (phải nằm trong 00:00 - 23:59)!`;
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Trích xuất khoảng thời gian tường minh từ chuỗi văn bản.
- * Hỗ trợ: "18:00 - 19:30", "T4, T5 (18h-19h30)", "Thứ 2-4-6 (17h-18h)", "18h", "18:00".
- * Trả về `null` nếu chuỗi không chứa mốc giờ cụ thể.
+ * Trả về `null` nếu chuỗi không chứa mốc giờ hợp lệ.
  */
 export function parseExplicitTimeRangeMinutes(str?: string): ParsedTimeRange | null {
   if (!str) return null;
-  const clean = str
-    .replace(/(?:Thứ\s*|Thu\s*|\bT)[2-7](?:\s*[-_,/&+]\s*(?:Thứ\s*|Thu\s*|T)?[2-7])+(?!\d)/gi, " ")
-    .replace(
-      /(?:Thứ\s*[2-7]|Thu\s*[2-7]|Chủ\s*Nhật|Chu\s*Nhat|\bCN\b|\bT[2-7]\b|\bS7\b|\bC7\b)/gi,
-      " "
-    )
-    .replace(/\b(?:2\s*[-,/]\s*4\s*[-,/]\s*6|3\s*[-,/]\s*5\s*[-,/]\s*7)\b/g, " ");
+  const pmHint = hasAfternoonEveningHint(str);
+  const clean = stripDayTokensForTimeParsing(str);
 
   let sH: number | null = null;
   let sM = 0;
   let eH = 0;
   let eM = 0;
 
-  // 1. Ưu tiên khớp khoảng giờ có ít nhất 1 dấu hiệu giờ ('h', 'giờ', ':') để tránh nhầm dãy số thứ
-  const explicitUnitRangeMatch =
-    clean.match(
-      /(\d{1,2})\s*(?:h\s*(\d{2})?|giờ\s*(\d{2})?|:\s*(\d{2}))\s*[-–—~tođến]+\s*(\d{1,2})(?:\s*(?:h\s*(\d{2})?|giờ\s*(\d{2})?|:\s*(\d{2})))?/i
-    ) ||
-    clean.match(
-      /(\d{1,2})()()()\s*[-–—~tođến]+\s*(\d{1,2})\s*(?:h\s*(\d{2})?|giờ\s*(\d{2})?|:\s*(\d{2}))/i
-    );
+  const m1 = clean.match(EXPLICIT_UNIT_FIRST_RE);
+  const m2 = !m1 ? clean.match(EXPLICIT_UNIT_SECOND_RE) : null;
 
-  if (explicitUnitRangeMatch) {
-    const parsedSH = parseInt(explicitUnitRangeMatch[1], 10);
-    const parsedSM = parseInt(
-      explicitUnitRangeMatch[2] || explicitUnitRangeMatch[3] || explicitUnitRangeMatch[4] || "0",
-      10
-    );
-    let parsedEH = parseInt(explicitUnitRangeMatch[5], 10);
-    const parsedEM = parseInt(
-      explicitUnitRangeMatch[6] || explicitUnitRangeMatch[7] || explicitUnitRangeMatch[8] || "0",
-      10
-    );
-    if (
-      !isNaN(parsedSH) &&
-      parsedSH >= 0 &&
-      parsedSH <= 23 &&
-      parsedSM >= 0 &&
-      parsedSM <= 59 &&
-      parsedEM >= 0 &&
-      parsedEM <= 59
-    ) {
-      if (!isNaN(parsedEH) && parsedEH < parsedSH && parsedEH <= 5) parsedEH += 12;
-      const validEH = !isNaN(parsedEH) && parsedEH <= 23 ? parsedEH : parsedSH + 1;
-      sH = parsedSH;
-      sM = parsedSM;
-      eH = validEH;
-      eM = parsedEM;
+  if (m1) {
+    let parsedSH = parseInt(m1[1], 10);
+    const parsedSM = parseInt(m1[2] || m1[3] || "0", 10);
+    let parsedEH = parseInt(m1[4], 10);
+    const parsedEM = parseInt(m1[5] || m1[6] || "0", 10);
+    if (parsedSH <= 23 && parsedEH <= 23 && parsedSM <= 59 && parsedEM <= 59) {
+      if (pmHint && parsedSH >= 1 && parsedSH <= 6) parsedSH += 12;
+      if (parsedEH < parsedSH && parsedEH <= 7) parsedEH += 12;
+      if (parsedEH * 60 + parsedEM > parsedSH * 60 + parsedSM) {
+        sH = parsedSH;
+        sM = parsedSM;
+        eH = parsedEH;
+        eM = parsedEM;
+      }
+    }
+  } else if (m2) {
+    let parsedSH = parseInt(m2[1], 10);
+    let parsedEH = parseInt(m2[2], 10);
+    const parsedEM = parseInt(m2[3] || m2[4] || "0", 10);
+    if (parsedSH <= 23 && parsedEH <= 23 && parsedEM <= 59) {
+      if (pmHint && parsedSH >= 1 && parsedSH <= 6) parsedSH += 12;
+      if (parsedEH < parsedSH && parsedEH <= 7) parsedEH += 12;
+      if (parsedEH * 60 + parsedEM > parsedSH * 60) {
+        sH = parsedSH;
+        sM = 0;
+        eH = parsedEH;
+        eM = parsedEM;
+      }
     }
   } else {
-    // 2. Fallback khoảng số trần hợp lệ như "17-18" hoặc "18 - 19"
-    const bareRangeMatch = clean.match(/\b(\d{1,2})\s*[-–—~tođến]+\s*(\d{1,2})\b/i);
-    if (bareRangeMatch) {
-      const parsedSH = parseInt(bareRangeMatch[1], 10);
-      let parsedEH = parseInt(bareRangeMatch[2], 10);
-      if (!isNaN(parsedSH) && !isNaN(parsedEH) && parsedSH >= 6 && parsedSH <= 22) {
-        if (parsedEH < parsedSH && parsedEH <= 5) parsedEH += 12;
+    const bareMatch = clean.match(BARE_RANGE_RE);
+    if (bareMatch) {
+      let parsedSH = parseInt(bareMatch[1], 10);
+      let parsedEH = parseInt(bareMatch[2], 10);
+      if (pmHint && parsedSH >= 1 && parsedSH <= 6) parsedSH += 12;
+      if (parsedSH >= 6 && parsedSH <= 22) {
+        if (parsedEH < parsedSH && parsedEH <= 7) parsedEH += 12;
         if (parsedEH > parsedSH && parsedEH <= 23) {
           sH = parsedSH;
           sM = 0;
@@ -292,22 +404,17 @@ export function parseExplicitTimeRangeMinutes(str?: string): ParsedTimeRange | n
         }
       }
     } else {
-      // 3. Khớp mốc giờ đơn tường minh: "18h", "18h30", "18:00"
-      const singleMatch = clean.match(/(\d{1,2})\s*(?:h\s*(\d{2})?|giờ\s*(\d{2})?|:\s*(\d{2}))/i);
+      const singleMatch = clean.match(SINGLE_TIME_RE);
       if (singleMatch) {
-        const parsedSH = parseInt(singleMatch[1], 10);
-        const parsedSM = parseInt(singleMatch[2] || singleMatch[3] || singleMatch[4] || "0", 10);
-        if (
-          !isNaN(parsedSH) &&
-          parsedSH >= 0 &&
-          parsedSH <= 23 &&
-          parsedSM >= 0 &&
-          parsedSM <= 59
-        ) {
+        let parsedSH = parseInt(singleMatch[1], 10);
+        const parsedSM = parseInt(singleMatch[2] || singleMatch[3] || "0", 10);
+        if (parsedSH <= 23 && parsedSM <= 59) {
+          if (pmHint && parsedSH >= 1 && parsedSH <= 6) parsedSH += 12;
           sH = parsedSH;
           sM = parsedSM;
-          eH = Math.min(23, parsedSH + 1);
-          eM = parsedSM;
+          const endTotal = Math.min(23 * 60 + 59, parsedSH * 60 + parsedSM + 60);
+          eH = Math.floor(endTotal / 60);
+          eM = endTotal % 60;
         }
       }
     }
@@ -317,19 +424,21 @@ export function parseExplicitTimeRangeMinutes(str?: string): ParsedTimeRange | n
   return formatRangeFromMinutes(sH * 60 + sM, eH * 60 + eM);
 }
 
-export function extractTimeRangeMinutes(str?: string, fallbackHours = 1.5): ParsedTimeRange {
+export function extractTimeRangeMinutes(
+  str?: string,
+  fallbackHours = 1.5,
+  defaultStartHour = 18
+): ParsedTimeRange {
   const parsed = parseExplicitTimeRangeMinutes(str);
   if (parsed) return parsed;
   const durationMin = Math.max(30, Math.round((fallbackHours || 1.5) * 60));
-  return formatRangeFromMinutes(18 * 60, 18 * 60 + durationMin);
+  const startMin = Math.max(0, Math.min(22, defaultStartHour)) * 60;
+  return formatRangeFromMinutes(startMin, startMin + durationMin);
 }
 
 /**
  * Hợp nhất chuỗi `Khung giờ vào lớp mỗi buổi` với danh sách ngày dự phòng (`selectedDays`)
- * thành danh sách ca học chuẩn hóa theo từng ngày để dùng đồng nhất cho:
- * 1) Ma trận thời lượng tự động (`StudentFormModal`)
- * 2) Kiểm tra sĩ số ca lớp thực tế (`checkClassCapacityForSchedule`)
- * 3) Dữ liệu lưu DB (`registered_days`, `sessions_per_week`, `hours_per_week`, `schedule_details_json`)
+ * thành danh sách ca học chuẩn hóa theo từng ngày.
  */
 export function resolveFormScheduleEntries(params: {
   sessionTimeStr?: string;
@@ -341,10 +450,10 @@ export function resolveFormScheduleEntries(params: {
     new Set(fallbackDays.map((d) => normalizeDayOfWeek(d)).filter(Boolean))
   ).sort((a, b) => (DAYS_ORDER_MAP[a] || 99) - (DAYS_ORDER_MAP[b] || 99));
 
-  const raw = sessionTimeStr.trim();
+  const raw = sanitizeStudyTimeDetail(sessionTimeStr);
+  const invalidTimeReason = detectInvalidScheduleTime(raw);
   const clauses = splitScheduleClauses(raw);
   const wholeParsedTime = parseExplicitTimeRangeMinutes(raw);
-  const fallbackRange = wholeParsedTime || extractTimeRangeMinutes("", fallbackSessionHours);
 
   const parsedClauses = clauses.map((clause) => ({
     days: extractDaysFromScheduleClause(clause),
@@ -357,12 +466,15 @@ export function resolveFormScheduleEntries(params: {
   const rawEntries: ResolvedScheduleEntry[] = [];
 
   if (hasExplicitDays) {
-    // Ưu tiên mốc giờ của mệnh đề có giờ gần nhất nếu một mệnh đề chỉ liệt kê Thứ
-    const firstClauseTime = parsedClauses.find((c) => c.time !== null)?.time || fallbackRange;
+    const firstExplicitTime = parsedClauses.find((c) => c.time !== null)?.time || wholeParsedTime;
     for (const c of parsedClauses) {
       if (c.days.length === 0) continue;
-      const range = c.time || firstClauseTime;
       for (const day of c.days) {
+        const isWeekend = day === "Thứ 7" || day === "Chủ Nhật";
+        const range =
+          c.time ||
+          firstExplicitTime ||
+          extractTimeRangeMinutes("", fallbackSessionHours, isWeekend ? 9 : 18);
         rawEntries.push({
           day,
           startMin: range.startMin,
@@ -376,19 +488,21 @@ export function resolveFormScheduleEntries(params: {
     }
   } else {
     for (const day of normalizedFallbackDays) {
+      const isWeekend = day === "Thứ 7" || day === "Chủ Nhật";
+      const range =
+        wholeParsedTime || extractTimeRangeMinutes("", fallbackSessionHours, isWeekend ? 9 : 18);
       rawEntries.push({
         day,
-        startMin: fallbackRange.startMin,
-        endMin: fallbackRange.endMin,
-        startTime: fallbackRange.startTime,
-        endTime: fallbackRange.endTime,
-        display: fallbackRange.display,
-        hours: fallbackRange.hours,
+        startMin: range.startMin,
+        endMin: range.endMin,
+        startTime: range.startTime,
+        endTime: range.endTime,
+        display: range.display,
+        hours: range.hours,
       });
     }
   }
 
-  // Khử trùng lặp theo (day, startTime, endTime) và sắp xếp theo thứ trong tuần -> giờ bắt đầu
   const seen = new Set<string>();
   const entries = rawEntries
     .filter((item) => {
@@ -416,6 +530,8 @@ export function resolveFormScheduleEntries(params: {
 
   const uniqueDisplays = Array.from(new Set(entries.map((e) => e.display)));
   const isUniformTime = uniqueDisplays.length <= 1;
+  const fallbackDisplay =
+    wholeParsedTime?.display || extractTimeRangeMinutes("", fallbackSessionHours).display;
   const timeRangeDisplay =
     uniqueDisplays.length === 1
       ? uniqueDisplays[0]
@@ -423,13 +539,15 @@ export function resolveFormScheduleEntries(params: {
         ? entries
             .map((e) => `${SHORT_DAY_LABEL[e.day] || e.day} ${e.startTime}-${e.endTime}`)
             .join(" • ")
-        : fallbackRange.display;
+        : fallbackDisplay;
 
   return {
     entries,
     effectiveDays,
     hasExplicitDays,
     hasExplicitTime,
+    hasInvalidTime: Boolean(invalidTimeReason),
+    invalidTimeReason,
     totalSessions,
     totalHoursPerWeek,
     avgHoursPerSession,

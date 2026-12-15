@@ -28,6 +28,7 @@ interface AdminAiAssistantModalProps {
   schoolName?: string;
   adminName?: string;
   canViewRevenue?: boolean;
+  canViewTuition?: boolean;
   onDataChanged?: () => void;
 }
 
@@ -44,36 +45,45 @@ const DEFAULT_PROMPT_CHIPS = [
     icon: BarChart3,
     label: "Doanh thu & ai chưa đóng?",
     query: "Doanh thu tháng này của trường là bao nhiêu và còn những ai chưa đóng tiền?",
-    requiresRevenue: true,
+    visibility: "revenue" as const,
+  },
+  {
+    icon: BarChart3,
+    label: "Ai chưa đóng học phí?",
+    query: "Tháng này còn những học sinh nào chưa đóng tiền học phí?",
+    visibility: "tuition_only" as const,
   },
   {
     icon: HelpCircle,
     label: "Lịch & chỗ trống lớp hôm nay",
     query: "Xem lịch học hôm nay và tình trạng sĩ số chỗ trống các lớp học hiện tại",
-    requiresRevenue: false,
+    visibility: "always" as const,
   },
   {
     icon: BookOpen,
     label: "Đơn nghỉ & việc chờ xử lý",
     query: "Kiểm tra các đơn xin nghỉ giáo viên, học bù và góp ý phụ huynh đang chờ xử lý",
-    requiresRevenue: false,
+    visibility: "always" as const,
   },
   {
     icon: MessageSquare,
     label: "Mẹo ra lệnh nhanh (/menu)",
     query: "/menu",
-    requiresRevenue: false,
+    visibility: "always" as const,
   },
 ];
 
 function createWelcomeMessage(
   adminName: string,
   schoolName: string,
-  canViewRevenue: boolean
+  canViewRevenue: boolean,
+  canViewTuition: boolean
 ): ChatMessage {
   const queryLine = canViewRevenue
     ? "• Tra cứu & vận hành tức thì: Doanh thu, công nợ, giao dịch SePay, lớp học, lịch dạy..."
-    : "• Tra cứu & vận hành tức thì: Học sinh, giáo viên, lớp học, lịch dạy, điểm danh & học bù...";
+    : canViewTuition
+      ? "• Tra cứu & vận hành tức thì: Học phí học sinh, công nợ chưa đóng, lớp học, lịch dạy..."
+      : "• Tra cứu & vận hành tức thì: Học sinh, giáo viên, lớp học, lịch dạy, điểm danh & học bù...";
   return {
     id: "welcome",
     role: "assistant",
@@ -92,6 +102,7 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
   schoolName = "Trung tâm",
   adminName = "Quản lý",
   canViewRevenue = true,
+  canViewTuition = true,
   onDataChanged,
 }) => {
   const { showToast } = useToast();
@@ -118,7 +129,7 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
       checkAiStatus();
       if (messages.length === 0) {
         // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo/tải dữ liệu một lần khi mount; modal remount bằng `key` mỗi lần mở nên không đồng bộ theo prop.
-        setMessages([createWelcomeMessage(adminName, schoolName, canViewRevenue)]);
+        setMessages([createWelcomeMessage(adminName, schoolName, canViewRevenue, canViewTuition)]);
       }
     }
 
@@ -214,8 +225,24 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
     }
   };
 
-  const handleCopy = (id: string, text: string) => {
-    navigator.clipboard.writeText(text);
+  const handleCopy = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const textArea = document.createElement("textarea");
+      textArea.value = text;
+      textArea.style.position = "fixed";
+      textArea.style.opacity = "0";
+      document.body.appendChild(textArea);
+      textArea.focus();
+      textArea.select();
+      try {
+        document.execCommand("copy");
+      } catch {
+        /* Trình duyệt chặn hoàn toàn thao tác clipboard */
+      }
+      document.body.removeChild(textArea);
+    }
     setCopiedId(id);
     showToast("Đã sao chép câu trả lời!", "success");
     setTimeout(() => setCopiedId(null), 2000);
@@ -254,7 +281,9 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
             <button
               type="button"
               onClick={() => {
-                setMessages([createWelcomeMessage(adminName, schoolName, canViewRevenue)]);
+                setMessages([
+                  createWelcomeMessage(adminName, schoolName, canViewRevenue, canViewTuition),
+                ]);
                 const token =
                   typeof window !== "undefined" ? localStorage.getItem("admin_token") : null;
                 void fetch("/api/ai/chat", {
@@ -355,8 +384,9 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
                     <div className="flex items-center gap-2 mt-1 px-1 text-[10px] text-slate-400">
                       <span>{m.timestamp}</span>
                       <button
+                        type="button"
                         onClick={() => handleCopy(m.id, m.content)}
-                        className="hover:text-slate-700 dark:hover:text-slate-200 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition"
+                        className="hover:text-slate-700 dark:hover:text-slate-200 flex items-center gap-0.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition cursor-pointer"
                         title="Sao chép nội dung"
                       >
                         {copiedId === m.id ? (
@@ -393,23 +423,25 @@ export const AdminAiAssistantModal: React.FC<AdminAiAssistantModalProps> = ({
 
         {/* PROMPT CHIPS */}
         <div className="px-3 pt-2 pb-1 border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-950/30 overflow-x-auto scrollbar-none flex items-center gap-1.5">
-          {DEFAULT_PROMPT_CHIPS.filter((c) => canViewRevenue || !c.requiresRevenue).map(
-            (chip, idx) => {
-              const IconComponent = chip.icon;
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  disabled={isLoading || isReady === false}
-                  onClick={() => handleSendMessage(chip.query)}
-                  className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-purple-400 dark:hover:border-purple-500 transition shrink-0 shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
-                >
-                  <IconComponent className="w-3 h-3 text-purple-600 dark:text-purple-400" />
-                  <span>{chip.label}</span>
-                </button>
-              );
-            }
-          )}
+          {DEFAULT_PROMPT_CHIPS.filter((c) => {
+            if (c.visibility === "revenue") return canViewRevenue;
+            if (c.visibility === "tuition_only") return !canViewRevenue && canViewTuition;
+            return true;
+          }).map((chip, idx) => {
+            const IconComponent = chip.icon;
+            return (
+              <button
+                key={idx}
+                type="button"
+                disabled={isLoading || isReady === false}
+                onClick={() => handleSendMessage(chip.query)}
+                className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:border-purple-400 dark:hover:border-purple-500 transition shrink-0 shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
+              >
+                <IconComponent className="w-3 h-3 text-purple-600 dark:text-purple-400" />
+                <span>{chip.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         {/* INPUT FORM */}

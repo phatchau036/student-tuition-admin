@@ -28,20 +28,26 @@ export function getNextMonthStr(monthStr: string): string {
   return `${y}-${String(m).padStart(2, "0")}`;
 }
 
-export function getCurrentMonthStr(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  return `${year}-${month}`;
+function getVietnamDateIso(): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === "year")?.value || "2026";
+  const m = parts.find((p) => p.type === "month")?.value || "01";
+  const d = parts.find((p) => p.type === "day")?.value || "01";
+  return `${y}-${m}-${d}`;
 }
 
-/** Ngày hôm nay theo định dạng `YYYY-MM-DD` (múi giờ máy). */
+export function getCurrentMonthStr(): string {
+  return getVietnamDateIso().slice(0, 7);
+}
+
+/** Ngày hôm nay theo định dạng `YYYY-MM-DD` (múi giờ Việt Nam `Asia/Ho_Chi_Minh`). */
 export function getTodayDateStr(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return getVietnamDateIso();
 }
 
 /**

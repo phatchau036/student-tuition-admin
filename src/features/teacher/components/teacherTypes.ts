@@ -90,6 +90,7 @@ export interface AttendanceShiftStudentInput {
   level_name?: string;
   time_label?: string;
   start_time?: string;
+  planned_minutes?: number;
   is_makeup?: boolean;
   makeup_id?: string;
 }

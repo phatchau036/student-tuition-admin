@@ -1,5 +1,5 @@
 import { getDb, initDb } from "@/lib/db";
-import { formatVND } from "@/lib/tuition";
+import { countCoveredMonths, formatVND, proRatePaymentAmount } from "@/lib/tuition";
 import { AI_ADMIN_TOOLS, AI_TOOL_PERMISSION_MAP, executeAiAdminTool } from "@/lib/aiTools";
 import { SYSTEM_FEATURE_KNOWLEDGE_BASE } from "@/lib/aiKnowledgeBase";
 import {
@@ -129,7 +129,7 @@ export async function getSchoolOperationalContext(
 
     if (canViewRevenue || canViewTuition) {
       const paymentsRes = await db.execute({
-        sql: `SELECT p.student_id, p.amount
+        sql: `SELECT p.student_id, p.amount, p.start_period, p.end_period
               FROM student_payments p
               JOIN students s ON s.id = p.student_id
               WHERE ? >= p.start_period AND ? <= p.end_period AND p.status = 'paid'
@@ -138,7 +138,11 @@ export async function getSchoolOperationalContext(
       });
       paidStudentIds = new Set(paymentsRes.rows.map((p) => String(p.student_id)));
       for (const p of paymentsRes.rows) {
-        totalRevenue += Number(p.amount || 0);
+        const covered = countCoveredMonths(
+          String(p.start_period || currentMonth),
+          String(p.end_period || currentMonth)
+        );
+        totalRevenue += proRatePaymentAmount(Number(p.amount || 0), covered, 1);
       }
 
       // 4. Danh sách học sinh chưa đóng tiền kỳ này

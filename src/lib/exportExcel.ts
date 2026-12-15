@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
 import { Student } from "./types";
 import { formatVND } from "./tuition";
+import { extractDaysFromScheduleClause } from "./scheduleDetailParser";
 import type { DbRow } from "@/lib/types";
 
 function sanitizeExcelText(val: unknown): string {
@@ -38,7 +39,13 @@ export function exportStudentsToExcel(
       "Trình Độ / Level": sanitizeExcelText(s.level_name || ""),
       "Phụ Thu Level": s.level_surcharge || 0,
       "Giáo Viên": sanitizeExcelText(s.teacher_name || "Chưa gán GV"),
-      "Lịch Học Tuần": sanitizeExcelText(s.study_time_detail || s.registered_days || ""),
+      "Lịch Học Tuần": sanitizeExcelText(
+        s.study_time_detail
+          ? extractDaysFromScheduleClause(s.study_time_detail).length > 0 || !s.registered_days
+            ? s.study_time_detail
+            : `${s.registered_days} (${s.study_time_detail})`
+          : s.registered_days || ""
+      ),
       "Gói Học Phí": sanitizeExcelText(s.tuition_package_name || "Học phí chuẩn"),
       "Chiết Khấu (%)": s.discount_percent || 0,
       "Lý Do Giảm": sanitizeExcelText(s.discount_reason || ""),

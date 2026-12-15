@@ -18,8 +18,9 @@ import { syncPendingMakeupsToWallet } from "@/lib/wallet";
 import { getParentFromRequest, resolveSchoolIdByHost } from "@/lib/authHelper";
 import { createParentToken } from "@/lib/sessionToken";
 import { createLogger } from "@/lib/logger";
-import { getSchoolSettings } from "@/server/settings/schoolSettings";
+import { getSchoolSettings, resolveEffectiveBaseTuition } from "@/server/settings/schoolSettings";
 import { getVietnamNowParts } from "@/lib/sepayWebhookParser";
+import { parseZaloChatIdInput } from "@/lib/zaloBotPayload";
 
 const log = createLogger("api/parent");
 
@@ -229,12 +230,15 @@ export async function handleParentPost(req: Request) {
         new Set(studentsRes.rows.map((r) => String(r.school_id || resolvedSchoolId)))
       );
       const schoolCfgMap = new Map<string, Awaited<ReturnType<typeof getSchoolSettings>>>();
+      const baseTuitionMap = new Map<string, number>();
       await Promise.all(
         distinctSchoolIds.map(async (scId) => {
-          schoolCfgMap.set(
-            scId,
-            scId === resolvedSchoolId ? schoolCfg : await getSchoolSettings(scId)
-          );
+          const [cfg, effBase] = await Promise.all([
+            scId === resolvedSchoolId ? Promise.resolve(schoolCfg) : getSchoolSettings(scId),
+            resolveEffectiveBaseTuition(scId),
+          ]);
+          schoolCfgMap.set(scId, cfg);
+          baseTuitionMap.set(scId, effBase);
         })
       );
       const teachersBySchoolMap = new Map<
@@ -315,18 +319,23 @@ export async function handleParentPost(req: Request) {
           args: [studentId],
         });
 
-        const pkgAmount = Number(st.tuition_package_amount || 0);
-        const pkgCycleMonths =
-          st.tuition_package_id && pkgAmount > 0
-            ? getPackageCycleMonths(
-                st.tuition_package_cycle_unit ? String(st.tuition_package_cycle_unit) : "month",
-                Number(st.tuition_package_cycle_value || 1)
-              )
-            : 1;
+        const hasPkg =
+          Boolean(st.tuition_package_id) &&
+          st.tuition_package_amount !== null &&
+          st.tuition_package_amount !== undefined &&
+          Number(st.tuition_package_amount) >= 0;
+        const pkgAmount = hasPkg ? Number(st.tuition_package_amount) : 0;
+        const pkgCycleMonths = hasPkg
+          ? getPackageCycleMonths(
+              st.tuition_package_cycle_unit ? String(st.tuition_package_cycle_unit) : "month",
+              Number(st.tuition_package_cycle_value || 1)
+            )
+          : 1;
+        const effectiveBaseTuition = baseTuitionMap.get(stSchoolId) ?? stSchoolCfg.base_tuition;
         const breakdown = calculateStudentTuition({
-          packageAmount: st.tuition_package_id && pkgAmount > 0 ? pkgAmount : null,
+          packageAmount: hasPkg ? pkgAmount : null,
           packageName: st.tuition_package_name ? String(st.tuition_package_name) : null,
-          baseTuition: stSchoolCfg.base_tuition,
+          baseTuition: effectiveBaseTuition,
           levelSurcharge: Number(st.level_surcharge || 0),
           levelSurchargeType: (st.level_surcharge_type as "fixed" | "percent") || "fixed",
           levelName: st.level_name ? String(st.level_name) : null,
@@ -350,12 +359,14 @@ export async function handleParentPost(req: Request) {
 
         // Check historical unpaid months & overdue debt
         const stStatus = String(st.status || "studying");
-        let unpaidCount = isPaidThisMonth || stStatus !== "studying" ? 0 : 1;
-        let pastDebt = 0;
-        const stStart =
+        const rawEnrollmentStart =
           (st.start_date ? String(st.start_date).slice(0, 7) : "") ||
-          (st.created_at ? String(st.created_at).slice(0, 7) : "") ||
-          currentMonth;
+          (st.created_at ? String(st.created_at).slice(0, 7) : "");
+        const hasExplicitEnrollmentStart = Boolean(rawEnrollmentStart);
+        const stStart = rawEnrollmentStart || currentMonth;
+        let unpaidCount =
+          isPaidThisMonth || stStatus !== "studying" || currentMonth < stStart ? 0 : 1;
+        let pastDebt = 0;
         let cursor = getPreviousMonthStr(currentMonth);
         let lookback = 0;
 
@@ -375,7 +386,7 @@ export async function handleParentPost(req: Request) {
             });
             pastDebt +=
               pastOvr.rows.length > 0 ? Number(pastOvr.rows[0].amount) : monthlyStdTuition;
-          } else {
+          } else if (!hasExplicitEnrollmentStart) {
             break;
           }
 
@@ -399,6 +410,8 @@ export async function handleParentPost(req: Request) {
           school_name: String(st.school_name || "Trung Tâm Đào Tạo"),
           school_address: String(st.school_address || ""),
           school_phone: String(st.school_phone || ""),
+          class_name: st.class_name ? String(st.class_name) : "",
+          class_room: st.class_room ? String(st.class_room) : "",
           subject_name: st.subject_name ? String(st.subject_name) : "",
           level_name: String(st.level_name || "Chưa phân loại"),
           teacher_name: resolvedTeacherName,
@@ -551,7 +564,14 @@ export async function handleParentPost(req: Request) {
         );
       }
 
-      const val = zalo_chat_id ? String(zalo_chat_id).trim() : null;
+      const parsedChatId = parseZaloChatIdInput(zalo_chat_id);
+      if (!parsedChatId.ok) {
+        return NextResponse.json(
+          { success: false, message: parsedChatId.error || "Mã Zalo Chat ID không hợp lệ!" },
+          { status: 400 }
+        );
+      }
+      const val = parsedChatId.chatId;
       await db.execute({
         sql: "UPDATE students SET zalo_chat_id = ? WHERE id = ?",
         args: [val, student_id],

@@ -396,3 +396,45 @@ export function shouldSendZaloChatIdWelcome(params: {
   }
   return ["id", "chatid", "chat id", "mã", "ma"].includes(lower);
 }
+
+/**
+ * Chuẩn hóa & kiểm tra mã Zalo Chat ID người dùng nhập (Admin / Giáo viên / Phụ huynh).
+ * Chặn nhầm lẫn phổ biến khi dán Số điện thoại di động thay vì Chat ID của Zalo Bot.
+ */
+export function parseZaloChatIdInput(rawInput: unknown): {
+  ok: boolean;
+  chatId: string | null;
+  error?: string;
+} {
+  if (rawInput === null || rawInput === undefined) {
+    return { ok: true, chatId: null };
+  }
+  const trimmed = String(rawInput)
+    .trim()
+    .replace(/^(?:mã\s*)?chat\s*id\s*[:=-]\s*/i, "")
+    .trim();
+  if (!trimmed) {
+    return { ok: true, chatId: null };
+  }
+
+  const digitsOnly = trimmed.replace(/[\s.()-]/g, "").replace(/^\+/, "");
+  if (/^(?:0[35789]\d{8}|84[35789]\d{8})$/.test(digitsOnly)) {
+    return {
+      ok: false,
+      chatId: null,
+      error:
+        "Đây là số điện thoại, không phải Zalo Chat ID! Vui lòng mở Zalo bấm Quan tâm hoặc nhắn tin cho Bot để nhận mã Chat ID rồi dán vào.",
+    };
+  }
+
+  if (!/^[a-zA-Z0-9_.-]{6,128}$/.test(trimmed)) {
+    return {
+      ok: false,
+      chatId: null,
+      error:
+        "Mã Zalo Chat ID không hợp lệ (chỉ gồm chữ/số từ 6 ký tự trở lên, không chứa khoảng trắng). Vui lòng sao chép đúng mã Chat ID từ Zalo Bot.",
+    };
+  }
+
+  return { ok: true, chatId: trimmed };
+}

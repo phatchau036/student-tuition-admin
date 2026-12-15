@@ -315,6 +315,7 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
               className="w-full px-3 py-2 text-xs font-medium rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 outline-none"
             >
               <option value="all">{t.filter_all_subjects || "Tất cả môn học"}</option>
+              <option value="__unassigned__">-- Chưa phân môn --</option>
               {subjects.map((sub) => (
                 <option key={sub.id} value={sub.id}>
                   {sub.name}
@@ -333,6 +334,7 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
               className="w-full px-3 py-2 text-xs font-medium rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 outline-none"
             >
               <option value="all">Tất cả lớp ({classes.length})</option>
+              <option value="__unassigned__">-- Chưa gán lớp --</option>
               {classes.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name} {c.room ? `(${c.room})` : ""}
@@ -351,6 +353,7 @@ export const DashboardFilterBar: React.FC<DashboardFilterBarProps> = ({
               className="w-full px-3 py-2 text-xs font-medium rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 outline-none"
             >
               <option value="all">{t.filter_all_teachers || "Tất cả giáo viên"}</option>
+              <option value="__unassigned__">-- Chưa phân công GV --</option>
               {teachers.map((tc) => (
                 <option key={tc.id} value={tc.id}>
                   {tc.name}

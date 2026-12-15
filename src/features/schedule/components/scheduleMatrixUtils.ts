@@ -1,4 +1,5 @@
 import type { ClassRoom, DbRow, Student, Teacher } from "@/lib/types";
+import { doesScheduleDayMatch } from "@/lib/scheduleDetailParser";
 import { parseStudentScheduleSlots } from "@/lib/tuition";
 import { DAYS_OF_WEEK, type StudentSlotEntry } from "./matrix/matrixTypes";
 
@@ -22,7 +23,8 @@ export function matchClassTeachersForCell(
     if (!Array.isArray(assignments)) return [];
     return assignments
       .filter((a: DbRow) => {
-        const matchDay = !a.day || a.day === "Tất cả các ngày" || String(a.day).includes(day);
+        const matchDay =
+          !a.day || a.day === "Tất cả các ngày" || doesScheduleDayMatch(String(a.day), day);
         if (!matchDay) return false;
         if (!a.start_time || !a.end_time) return true;
         return (
@@ -53,7 +55,8 @@ export function resolveZoomShiftTeacher(
       const assignments = JSON.parse(cls.teacher_assignments_json);
       if (Array.isArray(assignments) && assignments.length > 0) {
         const active = assignments.filter((a: DbRow) => {
-          const matchDay = !a.day || a.day === "Tất cả các ngày" || String(a.day).includes(day);
+          const matchDay =
+            !a.day || a.day === "Tất cả các ngày" || doesScheduleDayMatch(String(a.day), day);
           if (!matchDay) return false;
           if (!a.start_time || !a.end_time) return true;
           return (
@@ -88,6 +91,48 @@ export function resolveZoomShiftTeacher(
     teacherName: cls.teacher_name,
     matchedIds: cls.teacher_id ? [cls.teacher_id] : [],
   };
+}
+
+/** Kiểm tra lớp học có mở ca tại Thứ và Khung giờ đang phóng to hay không. */
+export function isClassOpenAtDayHour(cls: ClassRoom, day: string, hourLabel: string): boolean {
+  const hourNum = parseInt(hourLabel.replace("h", ""), 10);
+  if (isNaN(hourNum)) return true;
+  const startMin = hourNum * 60;
+  const endMin = (hourNum + 1) * 60;
+
+  let schList: DbRow[] = [];
+  let assList: DbRow[] = [];
+  try {
+    if (cls.schedule_json) {
+      const p = JSON.parse(cls.schedule_json);
+      if (Array.isArray(p)) schList = p;
+    }
+    if (cls.teacher_assignments_json) {
+      const p = JSON.parse(cls.teacher_assignments_json);
+      if (Array.isArray(p)) assList = p;
+    }
+  } catch {
+    /* Bỏ qua JSON lỗi */
+  }
+
+  if (schList.length === 0 && assList.length === 0) return true;
+
+  const checkWindows = (list: DbRow[]) =>
+    list.some((w) => {
+      if (!w) return false;
+      const matchDay =
+        !w.day || w.day === "Tất cả các ngày" || doesScheduleDayMatch(String(w.day), day);
+      if (!matchDay) return false;
+      if (!w.start_time || !w.end_time) return true;
+      return (
+        Math.max(startMin, hmToMinutes(String(w.start_time))) <
+        Math.min(endMin, hmToMinutes(String(w.end_time)))
+      );
+    });
+
+  if (schList.length > 0 && checkWindows(schList)) return true;
+  if (assList.length > 0 && checkWindows(assList)) return true;
+  return false;
 }
 
 /** Xây dựng dữ liệu ma trận lịch tuần (ngày -> giờ -> giáo viên -> danh sách ca học viên). */

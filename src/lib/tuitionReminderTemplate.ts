@@ -13,6 +13,11 @@ export interface TuitionReminderContext {
 }
 
 export function getEffectiveReminderAmount(student: Student): number {
+  if (student.payment_status === "paid") {
+    return student.previous_debt_amount && student.previous_debt_amount > 0
+      ? student.previous_debt_amount
+      : 0;
+  }
   if (student.is_overdue && student.total_tuition_due && student.total_tuition_due > 0) {
     return student.total_tuition_due;
   }
@@ -113,8 +118,18 @@ export function buildTuitionReminderMessage(ctx: TuitionReminderContext): {
   } catch {
     /* Bỏ qua JSON lỗi để không gián đoạn mẫu tin nhắn */
   }
-  if (student.monthly_override && !addedOverrideItem && student.monthly_override.note?.trim()) {
-    breakdownParts.push(`  • Điều chỉnh tháng: ${student.monthly_override.note.trim()}`);
+  if (student.monthly_override && !addedOverrideItem) {
+    const monthlyBase = student.monthly_standard_tuition ?? student.standard_tuition ?? 0;
+    const diff = student.monthly_override.amount - monthlyBase;
+    const noteLabel = student.monthly_override.note?.trim();
+    if (diff !== 0 || noteLabel) {
+      const diffStr = `${diff >= 0 ? "+" : "-"}${formatVND(Math.abs(diff))}`;
+      breakdownParts.push(
+        noteLabel
+          ? `  • Điều chỉnh tháng (${noteLabel}): ${diffStr}`
+          : `  • Điều chỉnh riêng tháng này: ${diffStr}`
+      );
+    }
   }
   const breakdownBlock =
     breakdownParts.length > 0 ? `\n- Chi tiết cấu thành:\n${breakdownParts.join("\n")}` : "";

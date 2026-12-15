@@ -1,9 +1,10 @@
 import { getDb, initDb } from "@/lib/db";
-import { formatMinutes, formatVND, getTodayDateStr } from "@/lib/tuition";
-import { appendLedger, getStudentSessionMinutes } from "@/lib/wallet";
+import { formatMinutes, formatVND, getDayNameVi, getTodayDateStr } from "@/lib/tuition";
+import { appendLedger, getStudentSessionMinutes, getWalletBalance } from "@/lib/wallet";
 import { normalizeVietnameseTimeRange } from "@/lib/aiStudentSchedule";
 import { findScopedCatalog } from "@/lib/aiCatalogDb";
 import { formatConfirmationPrompt } from "@/lib/aiConfirmGuard";
+import { checkAiClassScheduleCapacity } from "@/lib/aiPaymentAndCapacityHelpers";
 import { findStudentInSchool, normalizeMonthParam } from "@/lib/aiToolsQuery";
 import type { AiToolExecutionResult } from "@/lib/aiCenterManageTool";
 import type { DbRow } from "@/lib/types";
@@ -154,9 +155,18 @@ export async function scheduleMakeupAction(
     const plannedMin = (await getStudentSessionMinutes(st.id)) || 90;
     const mkId = `mk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     await db.execute({
-      sql: `INSERT INTO makeup_classes (id, student_id, absence_date, absence_reason, absence_minutes, status)
-            VALUES (?, ?, ?, ?, ?, 'pending')`,
-      args: [mkId, st.id, absDate, note || "Báo nghỉ qua Trợ lý AI/Zalo", plannedMin],
+      sql: `INSERT INTO makeup_classes (
+              id, student_id, student_name, student_phone, absence_date, absence_reason, absence_minutes, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`,
+      args: [
+        mkId,
+        st.id,
+        st.name,
+        st.phone || "",
+        absDate,
+        note || "Báo nghỉ qua Trợ lý AI/Zalo",
+        plannedMin,
+      ],
     });
     await appendLedger({
       studentId: st.id,
@@ -263,28 +273,82 @@ export async function scheduleMakeupAction(
 
   const timeRange = normalizeVietnameseTimeRange(args.makeup_time || "18:00 - 19:30");
   const plannedMin = Math.max(30, Math.round(timeRange.hoursPerSession * 60));
+  const clsMatch = args.class_name
+    ? await findScopedCatalog("class", schoolId, args.class_name, false)
+    : null;
+  const targetClassId = clsMatch?.id || st.class_id || null;
 
-  const pendingRes = await db.execute({
-    sql: `SELECT id, absence_date FROM makeup_classes WHERE student_id = ? AND status = 'pending' ORDER BY created_at ASC LIMIT 1`,
-    args: [st.id],
-  });
+  const [wallet, pendingRes] = await Promise.all([
+    getWalletBalance(st.id),
+    db.execute({
+      sql: `SELECT id, absence_date, absence_reason, absence_minutes
+            FROM makeup_classes WHERE student_id = ? AND status = 'pending' ORDER BY created_at ASC LIMIT 1`,
+      args: [st.id],
+    }),
+  ]);
 
-  let makeupId = pendingRes.rows[0]?.id ? String(pendingRes.rows[0].id) : "";
-  let absenceDate = pendingRes.rows[0]?.absence_date ? String(pendingRes.rows[0].absence_date) : "";
+  if (wallet.available_minutes < plannedMin) {
+    return {
+      success: false,
+      message: `Học sinh **${st.name}** (\`${st.student_code}\`) hiện chỉ còn **${formatMinutes(wallet.available_minutes)}** trong Ví giờ học bù (cần **${formatMinutes(plannedMin)}**). Vui lòng ghi nhận báo nghỉ buổi chính khóa trước khi xếp bù!`,
+    };
+  }
+
+  if (targetClassId) {
+    const capCheck = await checkAiClassScheduleCapacity({
+      classId: targetClassId,
+      scheduleSlots: [
+        {
+          day: getDayNameVi(makeupDate),
+          start_time: timeRange.startTime,
+          end_time: timeRange.endTime,
+        },
+      ],
+      makeupDate,
+    });
+    if (!capCheck.ok) {
+      return { success: false, message: capCheck.error || "Lớp học bù đã đầy sĩ số!" };
+    }
+  }
+
+  const pendingRow = pendingRes.rows[0];
+  let makeupId = pendingRow?.id ? String(pendingRow.id) : "";
+  let absenceDate = pendingRow?.absence_date ? String(pendingRow.absence_date) : "";
+  const origMinutes = Number(pendingRow?.absence_minutes || 0);
 
   if (!makeupId) {
     const reqAbs = String(args.absence_date || "").trim();
     absenceDate = /^\d{4}-\d{2}-\d{2}$/.test(reqAbs) ? reqAbs : getTodayDateStr();
     makeupId = `mk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     await db.execute({
-      sql: `INSERT INTO makeup_classes (id, student_id, absence_date, absence_reason, absence_minutes, status)
-            VALUES (?, ?, ?, ?, ?, 'pending')`,
+      sql: `INSERT INTO makeup_classes (
+              id, student_id, student_name, student_phone, absence_date, absence_reason, absence_minutes, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`,
       args: [
         makeupId,
         st.id,
+        st.name,
+        st.phone || "",
         absenceDate,
-        note || "Xếp bù trực tiếp qua Trợ lý AI/Zalo",
+        note || "Sử dụng quỹ giờ tích lũy qua Trợ lý AI/Zalo",
         plannedMin,
+      ],
+    });
+  } else if (origMinutes > plannedMin) {
+    const remMin = origMinutes - plannedMin;
+    const remId = `mk-rem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    await db.execute({
+      sql: `INSERT INTO makeup_classes (
+              id, student_id, student_name, student_phone, absence_date, absence_reason, absence_minutes, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`,
+      args: [
+        remId,
+        st.id,
+        st.name,
+        st.phone || "",
+        absenceDate,
+        `Phần dư còn lại (${remMin} phút) từ ca nghỉ ${absenceDate}`,
+        remMin,
       ],
     });
   }
@@ -309,7 +373,7 @@ export async function scheduleMakeupAction(
       makeupDate,
       timeRange.startTime,
       plannedMin,
-      st.class_id || null,
+      targetClassId,
       teacherId,
       note || `Bù buổi nghỉ ${absenceDate}`,
     ],
@@ -318,7 +382,7 @@ export async function scheduleMakeupAction(
   await db.execute({
     sql: `UPDATE makeup_classes
           SET makeup_date = ?, makeup_time = ?, makeup_start_time = ?, makeup_end_time = ?,
-              makeup_minutes = ?, makeup_teacher_id = ?, lesson_id = ?, note = ?, status = 'scheduled'
+              makeup_minutes = ?, class_id = ?, makeup_teacher_id = ?, lesson_id = ?, note = ?, status = 'scheduled'
           WHERE id = ?`,
     args: [
       makeupDate,
@@ -326,6 +390,7 @@ export async function scheduleMakeupAction(
       timeRange.startTime,
       timeRange.endTime,
       plannedMin,
+      targetClassId,
       teacherId,
       lessonId,
       note,

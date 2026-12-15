@@ -1,8 +1,9 @@
 import { getDb, initDb } from "@/lib/db";
 import { appendLedger, getStudentSessionMinutes } from "@/lib/wallet";
-import { formatMinutes, formatVND, getTodayDateStr } from "@/lib/tuition";
+import { formatMinutes, formatVND, getDayNameVi, getTodayDateStr } from "@/lib/tuition";
 import { sendZaloBotTextMessage } from "@/lib/zaloBot";
 import { getSchoolSettings } from "@/server/settings/schoolSettings";
+import { resolveStudentShiftSlotOnDay } from "@/server/services/teacher-attendance";
 import { findScopedCatalog } from "@/lib/aiCatalogDb";
 import {
   computeStudentMonthTuition,
@@ -50,51 +51,89 @@ export async function executeAiCoreActionTool(
     const homework = args.homework ? String(args.homework).trim() : "";
     const rating = Math.min(5, Math.max(1, Number(args.rating) || 5));
 
+    const schoolCfg = await getSchoolSettings(schoolId);
+    const defaultSessionMin = Number(schoolCfg.default_minutes_per_session || 90);
+    const dayName = getDayNameVi(targetDate);
+
     const markSingleStudent = async (st: {
       id: string;
       student_code: string;
       name: string;
+      phone?: string;
       class_id: string | null;
       teacher_id: string | null;
+      registered_days?: string;
       study_time_detail: string;
+      schedule_details_json?: string;
     }): Promise<string> => {
-      let startTime = args.start_time ? String(args.start_time).trim() : "";
-      if (!startTime && st.study_time_detail) {
-        const m = st.study_time_detail.match(/(\d{1,2}:\d{2})/);
-        if (m) startTime = m[1];
-      }
-      if (!startTime) startTime = "18:00";
+      const slotInfo = resolveStudentShiftSlotOnDay(
+        st,
+        dayName,
+        args.start_time ? String(args.start_time).trim() : undefined,
+        defaultSessionMin
+      );
+      const startTime =
+        (args.start_time ? String(args.start_time).trim() : "") || slotInfo.start_time || "18:00";
 
-      const plannedMinutes = (await getStudentSessionMinutes(st.id)) || 90;
+      const plannedMinutes =
+        slotInfo.planned_minutes || (await getStudentSessionMinutes(st.id)) || defaultSessionMin;
       const actualMinutes = status === "attended" ? plannedMinutes : 0;
-      const lessonId = `les-${st.id.slice(0, 8)}-${targetDate}-${startTime.replace(":", "")}`;
 
-      await db.execute({
-        sql: `INSERT INTO lessons (
-          id, student_id, date, start_time, planned_minutes, actual_minutes,
-          class_id, teacher_id, kind, status, teacher_notes, homework, rating, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'regular', ?, ?, ?, ?, 'ai_assistant')
-        ON CONFLICT(student_id, date, start_time) DO UPDATE SET
-          status = excluded.status,
-          actual_minutes = excluded.actual_minutes,
-          teacher_notes = excluded.teacher_notes,
-          homework = CASE WHEN excluded.homework != '' THEN excluded.homework ELSE lessons.homework END,
-          rating = excluded.rating`,
-        args: [
-          lessonId,
-          st.id,
-          targetDate,
-          startTime,
-          plannedMinutes,
-          actualMinutes,
-          st.class_id,
-          st.teacher_id,
-          status,
-          notes,
-          homework,
-          rating,
-        ],
+      const existingReg = await db.execute({
+        sql: `SELECT id FROM lessons
+              WHERE student_id = ? AND date = ? AND COALESCE(kind, 'regular') = 'regular'
+              ORDER BY CASE WHEN start_time = ? THEN 0 ELSE 1 END LIMIT 1`,
+        args: [st.id, targetDate, startTime],
       });
+
+      if (existingReg.rows.length > 0) {
+        await db.execute({
+          sql: `UPDATE lessons
+                SET status = ?, planned_minutes = ?, actual_minutes = ?,
+                    teacher_notes = ?,
+                    homework = CASE WHEN ? != '' THEN ? ELSE homework END,
+                    rating = ?
+                WHERE id = ?`,
+          args: [
+            status,
+            plannedMinutes,
+            actualMinutes,
+            notes,
+            homework,
+            homework,
+            rating,
+            String(existingReg.rows[0].id),
+          ],
+        });
+      } else {
+        const lessonId = `les-${st.id.slice(0, 8)}-${targetDate}-${startTime.replace(":", "")}`;
+        await db.execute({
+          sql: `INSERT INTO lessons (
+            id, student_id, date, start_time, planned_minutes, actual_minutes,
+            class_id, teacher_id, kind, status, teacher_notes, homework, rating, created_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'regular', ?, ?, ?, ?, 'ai_assistant')
+          ON CONFLICT(student_id, date, start_time) DO UPDATE SET
+            status = excluded.status,
+            actual_minutes = excluded.actual_minutes,
+            teacher_notes = excluded.teacher_notes,
+            homework = CASE WHEN excluded.homework != '' THEN excluded.homework ELSE lessons.homework END,
+            rating = excluded.rating`,
+          args: [
+            lessonId,
+            st.id,
+            targetDate,
+            startTime,
+            plannedMinutes,
+            actualMinutes,
+            st.class_id,
+            st.teacher_id,
+            status,
+            notes,
+            homework,
+            rating,
+          ],
+        });
+      }
 
       if (status === "attended") {
         const mkCheck = await db.execute({
@@ -136,14 +175,18 @@ export async function executeAiCoreActionTool(
           const mkId = `mk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
           await db.execute({
             sql: `INSERT INTO makeup_classes (
-              id, student_id, absence_date, absence_reason, absence_start_time, absence_minutes, status
-            ) VALUES (?, ?, ?, ?, ?, ?, 'pending')`,
+              id, student_id, student_name, student_phone, absence_date, absence_reason,
+              absence_start_time, absence_end_time, absence_minutes, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
             args: [
               mkId,
               st.id,
+              st.name,
+              st.phone || "",
               targetDate,
               notes || "Trợ lý AI điểm danh vắng có phép",
               startTime,
+              slotInfo.end_time || null,
               plannedMinutes,
             ],
           });
@@ -155,6 +198,21 @@ export async function executeAiCoreActionTool(
             refId: mkId,
             note: `AI hoàn giờ nghỉ ngày ${targetDate} (+${formatMinutes(plannedMinutes)})`,
             createdBy: "ai_assistant",
+          });
+        }
+      } else {
+        const pendingMks = await db.execute({
+          sql: `SELECT id FROM makeup_classes WHERE student_id = ? AND absence_date = ? AND status = 'pending'`,
+          args: [st.id, targetDate],
+        });
+        for (const pm of pendingMks.rows) {
+          await db.execute({
+            sql: `DELETE FROM hour_ledger WHERE student_id = ? AND ref_type = 'absence' AND ref_id = ?`,
+            args: [st.id, String(pm.id)],
+          });
+          await db.execute({
+            sql: `DELETE FROM makeup_classes WHERE id = ?`,
+            args: [pm.id],
           });
         }
       }
@@ -174,7 +232,7 @@ export async function executeAiCoreActionTool(
         return { success: false, message: `Không tìm thấy lớp học nào khớp với "${classQuery}"!` };
       }
       const clsStRes = await db.execute({
-        sql: `SELECT id, student_code, name, class_id, teacher_id, study_time_detail
+        sql: `SELECT id, student_code, name, phone, class_id, teacher_id, registered_days, study_time_detail, schedule_details_json
               FROM students
               WHERE class_id = ? AND COALESCE(status, 'studying') = 'studying'
               ORDER BY name ASC`,
@@ -190,9 +248,12 @@ export async function executeAiCoreActionTool(
             id: String(r.id),
             student_code: String(r.student_code || ""),
             name: String(r.name || ""),
+            phone: String(r.phone || ""),
             class_id: r.class_id ? String(r.class_id) : null,
             teacher_id: r.teacher_id ? String(r.teacher_id) : null,
+            registered_days: String(r.registered_days || ""),
             study_time_detail: String(r.study_time_detail || ""),
+            schedule_details_json: String(r.schedule_details_json || ""),
           })
         );
       }
@@ -226,8 +287,21 @@ export async function executeAiCoreActionTool(
     const reason = args.reason ? String(args.reason).trim() : "Trợ lý AI cập nhật theo lệnh Admin";
     const returnDate = args.return_date ? String(args.return_date).trim() : null;
     const effDate = getTodayDateStr();
+    if (actionType === "reserve" && returnDate && returnDate < effDate) {
+      return {
+        success: false,
+        message: `Ngày dự kiến đi học lại (${returnDate}) không được nhỏ hơn ngày hiệu lực (${effDate})!`,
+      };
+    }
     const month = effDate.slice(0, 7);
-    const nowTimestamp = new Date().toISOString().replace("T", " ").slice(0, 19);
+    const vnTimeParts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).format(new Date());
+    const nowTimestamp = `${effDate} ${vnTimeParts}`;
 
     const st = await findStudentInSchool(schoolId, searchKey);
     if (!st) {

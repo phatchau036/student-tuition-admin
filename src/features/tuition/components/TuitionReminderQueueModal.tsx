@@ -129,15 +129,13 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component, chỉ gọi khi mở modal/mount hoặc khi Dashboard làm mới dữ liệu.
   }, [isOpen, inlineMode, selectedMonth, refreshVersion]);
 
-  // Lọc danh sách học sinh ĐANG HỌC cần đóng học phí (chưa đóng hoặc còn nợ cũ)
+  // Lọc danh sách học sinh ĐANG HỌC cần đóng học phí > 0 (chưa đóng hoặc còn nợ cũ)
   const unpaidStudents = useMemo(() => {
     return students.filter((s) => {
       const isStudying = (s.status || "studying") === "studying";
       if (!isStudying) return false;
-      const isUnpaid = s.payment_status === "unpaid";
-      const hasDebt =
-        (s.total_tuition_due && s.total_tuition_due > 0) ||
-        (s.previous_debt_amount && s.previous_debt_amount > 0);
+      const isUnpaid = s.payment_status === "unpaid" && (s.current_tuition ?? 0) > 0;
+      const hasDebt = Boolean(s.previous_debt_amount && s.previous_debt_amount > 0);
       return isUnpaid || hasDebt;
     });
   }, [students]);
@@ -374,7 +372,11 @@ export const TuitionReminderQueueModal: React.FC<TuitionReminderQueueModalProps>
 
       const data = await res.json();
       if (data.success) {
-        showToast(data.message || "Đã hoàn tất gửi tin nhắn qua Zalo Bot!", "success");
+        const sentCount = Number(data.sent_count ?? 0);
+        const failedCount = Number(data.failed_count ?? 0);
+        const toastType =
+          sentCount === 0 && failedCount > 0 ? "error" : failedCount > 0 ? "info" : "success";
+        showToast(data.message || "Đã hoàn tất gửi tin nhắn qua Zalo Bot!", toastType);
         fetchReminders(selectedMonth);
       } else {
         showToast(data.message || "Gửi Bot hàng loạt thất bại!", "error");

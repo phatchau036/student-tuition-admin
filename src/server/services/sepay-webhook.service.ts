@@ -342,9 +342,13 @@ export async function handleSepayWebhookPost(req: Request) {
           : 1;
 
     const baseTuition = await resolveSchoolBaseTuition(targetSchool.id, targetSchool.baseTuition);
-    const pkgAmount = Number(stRow.package_amount || 0);
+    const hasExplicitPkg =
+      Boolean(stRow.tuition_package_id) &&
+      stRow.package_amount !== null &&
+      stRow.package_amount !== undefined;
+    const pkgAmount = hasExplicitPkg ? Number(stRow.package_amount || 0) : null;
     const breakdown = calculateStudentTuition({
-      packageAmount: stRow.tuition_package_id && pkgAmount > 0 ? pkgAmount : null,
+      packageAmount: pkgAmount,
       packageName: stRow.package_name ? String(stRow.package_name) : null,
       baseTuition,
       levelSurcharge: Number(stRow.level_surcharge || 0),
@@ -367,7 +371,29 @@ export async function handleSepayWebhookPost(req: Request) {
       }),
     ]);
 
-    if (existingPaidRes.rows.length > 0) {
+    const hasPeriodOverride = curOverrideRes.rows.length > 0;
+    const effectiveCycleMonths = hasPeriodOverride ? 1 : cycleMonths;
+    const monthlyStdTuition = Math.round(breakdown.finalTuition / cycleMonths);
+    const expectedPeriodAmount = hasPeriodOverride
+      ? Number(curOverrideRes.rows[0].amount)
+      : breakdown.finalTuition;
+    const effectiveStartDate = stRow.start_date
+      ? String(stRow.start_date)
+      : stRow.created_at
+        ? String(stRow.created_at)
+        : "";
+
+    const overdueMonths = !parsedPeriod.explicit
+      ? await collectOverdueUnpaidMonths({
+          studentId: matchedStudentId,
+          targetPeriod: parsedPeriod.period,
+          startDate: effectiveStartDate,
+          standardTuition: monthlyStdTuition,
+          currentMonthExpected: expectedPeriodAmount,
+        })
+      : [];
+
+    if (existingPaidRes.rows.length > 0 && (parsedPeriod.explicit || overdueMonths.length === 0)) {
       const exPay = existingPaidRes.rows[0];
       return respondUnmatched({
         base: baseTx,
@@ -380,30 +406,39 @@ export async function handleSepayWebhookPost(req: Request) {
       });
     }
 
-    const expectedPeriodAmount =
-      curOverrideRes.rows.length > 0
-        ? Number(curOverrideRes.rows[0].amount)
-        : breakdown.finalTuition;
+    const isSettlingPastDebtOnly = existingPaidRes.rows.length > 0 && overdueMonths.length > 0;
+    const pastDebtOnlyTotal = isSettlingPastDebtOnly
+      ? overdueMonths.reduce((s, m) => s + m.amount, 0)
+      : 0;
 
-    const overdueMonths =
-      !parsedPeriod.explicit && cycleMonths === 1
-        ? await collectOverdueUnpaidMonths({
-            studentId: matchedStudentId,
-            targetPeriod: parsedPeriod.period,
-            startDate: stRow.start_date ? String(stRow.start_date) : "",
-            standardTuition: breakdown.finalTuition,
-            currentMonthExpected: expectedPeriodAmount,
-          })
-        : [];
-
-    const amountEval = evaluateSepayPaymentAmount({
-      transferAmount,
-      expectedPeriodAmount,
-      overdueMonths,
-      explicitPeriod: parsedPeriod.explicit,
-      targetPeriod: parsedPeriod.period,
-      cycleMonths,
-    });
+    const amountEval = isSettlingPastDebtOnly
+      ? transferAmount >= pastDebtOnlyTotal
+        ? {
+            status: "ok_multi_month" as const,
+            expectedAmount: pastDebtOnlyTotal,
+            overpayment: transferAmount - pastDebtOnlyTotal,
+            startPeriod: overdueMonths[0].month,
+            endPeriod: overdueMonths[overdueMonths.length - 1].month,
+            coveredMonths: overdueMonths.map((m) => m.month),
+            reason: "",
+          }
+        : {
+            status: "underpaid" as const,
+            expectedAmount: pastDebtOnlyTotal,
+            overpayment: 0,
+            startPeriod: overdueMonths[0].month,
+            endPeriod: overdueMonths[overdueMonths.length - 1].month,
+            coveredMonths: [],
+            reason: `Số tiền chuyển (${transferAmount.toLocaleString("vi-VN")}đ) thấp hơn nợ cũ cần thu (${pastDebtOnlyTotal.toLocaleString("vi-VN")}đ).`,
+          }
+      : evaluateSepayPaymentAmount({
+          transferAmount,
+          expectedPeriodAmount,
+          overdueMonths,
+          explicitPeriod: parsedPeriod.explicit,
+          targetPeriod: parsedPeriod.period,
+          cycleMonths: effectiveCycleMonths,
+        });
 
     if (amountEval.status === "underpaid") {
       return respondUnmatched({
@@ -420,8 +455,10 @@ export async function handleSepayWebhookPost(req: Request) {
     const startPeriod = amountEval.startPeriod;
     const endPeriod =
       amountEval.status === "ok_multi_month"
-        ? amountEval.endPeriod
-        : computeEndMonth(startPeriod, cycleMonths);
+        ? isSettlingPastDebtOnly
+          ? amountEval.endPeriod
+          : computeEndMonth(parsedPeriod.period, effectiveCycleMonths)
+        : computeEndMonth(startPeriod, effectiveCycleMonths);
 
     const overlapRes = await db.execute({
       sql: `SELECT start_period, end_period FROM student_payments

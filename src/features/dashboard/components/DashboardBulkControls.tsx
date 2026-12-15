@@ -215,8 +215,9 @@ export const DashboardBulkControls: React.FC<DashboardBulkControlsProps> = ({
                 Bạn có chắc chắn muốn xóa học sinh{" "}
                 <strong className="text-slate-800 dark:text-slate-200">
                   {studentToDelete.name}
-                </strong>{" "}
-                ({studentToDelete.phone})? Hành động này không thể hoàn tác.
+                </strong>
+                {studentToDelete.phone ? ` (${studentToDelete.phone})` : ""}? Hành động này không
+                thể hoàn tác.
               </p>
             </div>
             <div className="flex items-center gap-2 pt-2">

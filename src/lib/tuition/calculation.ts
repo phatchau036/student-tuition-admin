@@ -32,9 +32,14 @@ export function calculateStudentTuition(params: {
   isDiscountEnabled?: boolean | number | null;
   discountPercent?: number | null;
 }): TuitionBreakdown {
-  const pkgAmount = Number(params.packageAmount) || 0;
-  const base = pkgAmount > 0 ? pkgAmount : Number(params.baseTuition) || 0;
-  const baseLabel = pkgAmount > 0 ? params.packageName || "Gói học phí" : "Học phí cơ bản";
+  const hasExplicitPackage =
+    params.packageAmount !== null &&
+    params.packageAmount !== undefined &&
+    Number.isFinite(Number(params.packageAmount)) &&
+    Number(params.packageAmount) >= 0;
+  const pkgAmount = hasExplicitPackage ? Number(params.packageAmount) : 0;
+  const base = hasExplicitPackage ? pkgAmount : Number(params.baseTuition) || 0;
+  const baseLabel = hasExplicitPackage ? params.packageName || "Gói học phí" : "Học phí cơ bản";
   const rawSurchargeVal = Number(params.levelSurcharge) || 0;
   const surchargeType = params.levelSurchargeType || "fixed";
 

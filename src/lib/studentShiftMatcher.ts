@@ -8,9 +8,8 @@ import { timeToMinutes } from "@/lib/tuition";
 import type { DbRow } from "@/lib/types";
 import {
   normalizeDayOfWeek,
-  splitScheduleClauses,
-  extractDaysFromScheduleClause,
   parseExplicitTimeRangeMinutes,
+  resolveFormScheduleEntries,
 } from "./scheduleDetailParser";
 
 export interface StudentShiftMatchResult {
@@ -53,12 +52,17 @@ export function getStudentShiftIntervalsOnDay(
     registered_days?: string;
     study_time_detail?: string;
     schedule_details_json?: string;
+    sessions_per_week?: number;
+    hours_per_week?: number;
   },
   day: string,
   shiftStartMin: number,
   shiftEndMin: number,
   options?: { fallbackToDefaultShift?: boolean }
 ): { intervals: StudentShiftInterval[]; hasExplicitSchedule: boolean } {
+  if (student.sessions_per_week !== undefined && Number(student.sessions_per_week) === 0) {
+    return { intervals: [], hasExplicitSchedule: false };
+  }
   const normalizedDay = normalizeDayOfWeek(day);
 
   // 1. Ưu tiên schedule_details_json (nguồn dữ liệu có cấu trúc chính xác nhất)
@@ -93,45 +97,52 @@ export function getStudentShiftIntervalsOnDay(
     }
   }
 
-  // 2. Kiểm tra study_time_detail (hỗ trợ cả 17h-18h, 18:00-19:30 và nhiều mệnh đề)
+  // 2. Kiểm tra study_time_detail (đồng bộ hoàn toàn với resolveFormScheduleEntries)
   if (student.study_time_detail) {
     const raw = student.study_time_detail.trim();
     if (raw && !raw.toLowerCase().includes("linh hoạt")) {
-      const clauses = splitScheduleClauses(raw);
-      const matchedIntervals: StudentShiftInterval[] = [];
-      let anyClauseHasExplicitDay = false;
-      let anyClauseMatchedDayWithTime = false;
+      const regDays = student.registered_days
+        ? student.registered_days
+            .split(/[,|;]+/)
+            .map((d) => normalizeDayOfWeek(d))
+            .filter(Boolean)
+        : [];
+      const fallbackHours =
+        regDays.length > 0 && student.hours_per_week
+          ? Math.max(0.5, Number(student.hours_per_week) / regDays.length)
+          : 1.5;
+      const resolved = resolveFormScheduleEntries({
+        sessionTimeStr: raw,
+        fallbackDays: regDays,
+        fallbackSessionHours: fallbackHours,
+      });
 
-      for (const clause of clauses) {
-        const explicitDays = extractDaysFromScheduleClause(clause);
-        if (explicitDays.length > 0) anyClauseHasExplicitDay = true;
-
-        let clauseHasDay = false;
-        if (explicitDays.length > 0) {
-          clauseHasDay = explicitDays.includes(normalizedDay);
-        } else if (student.registered_days) {
-          const regDays = student.registered_days.split(/[,|;]+/).map((d) => normalizeDayOfWeek(d));
-          if (regDays.includes(normalizedDay)) clauseHasDay = true;
+      if (resolved.hasExplicitTime || resolved.hasExplicitDays) {
+        // Nếu chỉ có Thứ tường minh mà chưa có Giờ tường minh (VD: "T2, T4") và không bật fallbackToDefaultShift,
+        // khớp toàn khung giờ kiểm tra cho đúng Thứ đó; nếu bật fallbackToDefaultShift thì dùng giờ mặc định của resolved.
+        if (!resolved.hasExplicitTime && !options?.fallbackToDefaultShift) {
+          if (resolved.effectiveDays.includes(normalizedDay)) {
+            return {
+              intervals: [{ startMin: shiftStartMin, endMin: shiftEndMin, timeDetail: "" }],
+              hasExplicitSchedule: true,
+            };
+          }
+          return { intervals: [], hasExplicitSchedule: true };
         }
 
-        if (clauseHasDay) {
-          const parsedClause = parseExplicitTimeRangeMinutes(clause);
-          if (parsedClause) {
-            anyClauseMatchedDayWithTime = true;
-            const clipStart = Math.max(shiftStartMin, parsedClause.startMin);
-            const clipEnd = Math.min(shiftEndMin, parsedClause.endMin);
-            if (clipStart < clipEnd) {
-              matchedIntervals.push({
-                startMin: clipStart,
-                endMin: clipEnd,
-                timeDetail: parsedClause.display,
-              });
-            }
+        const matchedIntervals: StudentShiftInterval[] = [];
+        for (const entry of resolved.entries) {
+          if (entry.day !== normalizedDay) continue;
+          const clipStart = Math.max(shiftStartMin, entry.startMin);
+          const clipEnd = Math.min(shiftEndMin, entry.endMin);
+          if (clipStart < clipEnd) {
+            matchedIntervals.push({
+              startMin: clipStart,
+              endMin: clipEnd,
+              timeDetail: entry.display,
+            });
           }
         }
-      }
-
-      if (matchedIntervals.length > 0 || anyClauseMatchedDayWithTime || anyClauseHasExplicitDay) {
         return { intervals: mergeShiftIntervals(matchedIntervals), hasExplicitSchedule: true };
       }
     }
@@ -139,12 +150,19 @@ export function getStudentShiftIntervalsOnDay(
 
   // 3. Fallback: chỉ chạy khi học viên hoàn toàn chưa có giờ học cụ thể (chỉ có registered_days)
   if (student.registered_days) {
-    const regDays = student.registered_days.split(/[,|;]+/).map((d) => normalizeDayOfWeek(d));
+    const regDays = student.registered_days
+      .split(/[,|;]+/)
+      .map((d) => normalizeDayOfWeek(d))
+      .filter(Boolean);
     if (regDays.includes(normalizedDay)) {
       if (options?.fallbackToDefaultShift) {
         const isWeekend = normalizedDay === "Thứ 7" || normalizedDay === "Chủ Nhật";
+        const durMin =
+          regDays.length > 0 && student.hours_per_week
+            ? Math.max(30, Math.round((Number(student.hours_per_week) / regDays.length) * 60))
+            : 90;
         const sMin = (isWeekend ? 9 : 18) * 60;
-        const eMin = sMin + 90;
+        const eMin = Math.min(23 * 60 + 59, sMin + durMin);
         const clipStart = Math.max(shiftStartMin, sMin);
         const clipEnd = Math.min(shiftEndMin, eMin);
         if (clipStart < clipEnd) {
@@ -172,15 +190,50 @@ export function getStudentShiftIntervalsOnDay(
 }
 
 /**
- * Kiểm tra xem học viên có lịch học giao thoa với khung giờ `[shiftStartMin, shiftEndMin]` vào `day` không.
- * - Khi học viên đã có lịch tường minh (`schedule_details_json` hoặc `study_time_detail`), tuyệt đối không
- *   rơi về fallback `registered_days` (tránh gán nhầm học viên `17h-18h` sang ca mặc định `18:00-19:30`).
+ * Hợp nhất cả `schedule_details_json` và `study_time_detail` + `registered_days` của học sinh đang sửa,
+ * giúp nhận diện chính xác chỗ học viên đã ngồi sẵn kể cả khi dữ liệu cũ trong DB từng bị lệch giữa 2 cột.
  */
+export function getExistingStudentUnionIntervalsOnDay(
+  existingStudent: {
+    registered_days?: string;
+    study_time_detail?: string;
+    schedule_details_json?: string;
+    sessions_per_week?: number;
+    hours_per_week?: number;
+  },
+  day: string,
+  shiftStartMin: number,
+  shiftEndMin: number
+): StudentShiftInterval[] {
+  const fromPrimary = getStudentShiftIntervalsOnDay(
+    existingStudent,
+    day,
+    shiftStartMin,
+    shiftEndMin,
+    { fallbackToDefaultShift: true }
+  ).intervals;
+  const fromTextOnly = getStudentShiftIntervalsOnDay(
+    {
+      registered_days: existingStudent.registered_days,
+      study_time_detail: existingStudent.study_time_detail,
+      sessions_per_week: existingStudent.sessions_per_week,
+      hours_per_week: existingStudent.hours_per_week,
+    },
+    day,
+    shiftStartMin,
+    shiftEndMin,
+    { fallbackToDefaultShift: true }
+  ).intervals;
+  return mergeShiftIntervals([...fromPrimary, ...fromTextOnly]);
+}
+
 export function matchStudentShiftOnDay(
   student: {
     registered_days?: string;
     study_time_detail?: string;
     schedule_details_json?: string;
+    sessions_per_week?: number;
+    hours_per_week?: number;
   },
   day: string,
   shiftStartMin: number,
@@ -200,6 +253,8 @@ export function studentOverlapsShiftOnDay(
     registered_days?: string;
     study_time_detail?: string;
     schedule_details_json?: string;
+    sessions_per_week?: number;
+    hours_per_week?: number;
   },
   day: string,
   shiftStart: string,
@@ -212,10 +267,6 @@ export function studentOverlapsShiftOnDay(
   return matchStudentShiftOnDay(student, day, sMin, eMin, { fallbackToDefaultShift }).matched;
 }
 
-/**
- * Thuật toán sweep-line tính sĩ số đồng thời cực đại trong khoảng [windowStartMin, windowEndMin].
- * Không cộng dồn 2 nhóm học viên học 2 ca nối tiếp không gặp nhau (VD: 17:00-18:00 và 18:00-19:30).
- */
 export function computePeakConcurrentOccupancy<T extends { id: string }>(
   windowStartMin: number,
   windowEndMin: number,

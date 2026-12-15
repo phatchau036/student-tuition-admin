@@ -1,6 +1,7 @@
 import { getDb } from "./db";
 import { calcCycleGrant, getDayNameVi, parseRegisteredDaysToWeekdays } from "./tuition";
 import { normalizeDayOfWeek, parseExplicitTimeRangeMinutes } from "./scheduleDetailParser";
+import { getSchoolSettings } from "@/server/settings/schoolSettings";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("lib/wallet");
@@ -47,48 +48,60 @@ function nextMonthFirst(month: string): string {
 
 /**
  * Lấy kế hoạch học của học sinh: thứ học + phút/buổi.
- * Ưu tiên: student_plans → fallback suy ra từ schedule_details_json → registered_days.
+ * Ưu tiên dữ liệu lịch học trực tiếp trên bảng `students` (luôn cập nhật mới nhất),
+ * sau đó mới fallback sang `student_plans` và `schools.default_minutes_per_session`.
  */
 export async function getStudentWeekdays(studentId: string): Promise<StudentWalletInfo | null> {
   const db = getDb();
 
-  // 1. Đọc từ student_plans nếu đã có
-  const planRes = await db.execute({
-    sql: "SELECT * FROM student_plans WHERE student_id = ? AND active = 1 LIMIT 1",
-    args: [studentId],
-  });
-  if (planRes.rows.length > 0) {
-    let weekdays: number[] = [];
+  const [stRes, planRes] = await Promise.all([
+    db.execute({
+      sql: "SELECT registered_days, schedule_details_json, study_time_detail, hours_per_week, sessions_per_week, subject_id, start_date, status, school_id FROM students WHERE id = ? LIMIT 1",
+      args: [studentId],
+    }),
+    db.execute({
+      sql: "SELECT * FROM student_plans WHERE student_id = ? AND active = 1 LIMIT 1",
+      args: [studentId],
+    }),
+  ]);
+
+  const planRow = planRes.rows[0];
+  let planWeekdays: number[] = [];
+  if (planRow) {
     try {
-      const parsed = JSON.parse(String(planRes.rows[0].weekdays_json || "[]"));
-      if (Array.isArray(parsed)) weekdays = parsed.map(Number).filter(Boolean);
+      const parsed = JSON.parse(String(planRow.weekdays_json || "[]"));
+      if (Array.isArray(parsed)) planWeekdays = parsed.map(Number).filter(Boolean);
     } catch (err) {
       log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (wallet)", { error: err });
     }
-    return {
-      weekdays,
-      minutesPerSession: Number(planRes.rows[0].minutes_per_session || 90),
-      subjectId: planRes.rows[0].subject_id ? String(planRes.rows[0].subject_id) : undefined,
-      startDate: planRes.rows[0].start_date ? String(planRes.rows[0].start_date) : undefined,
-    };
   }
 
-  // 2. Fallback: suy ra từ students.registered_days + schedule_details_json / hours_per_week / study_time_detail
-  const stRes = await db.execute({
-    sql: "SELECT registered_days, schedule_details_json, study_time_detail, hours_per_week, sessions_per_week, subject_id, start_date, status FROM students WHERE id = ?",
-    args: [studentId],
-  });
-  if (stRes.rows.length === 0) return null;
+  if (stRes.rows.length === 0) {
+    if (planRow && planWeekdays.length > 0) {
+      return {
+        weekdays: planWeekdays,
+        minutesPerSession: Number(planRow.minutes_per_session || 90),
+        subjectId: planRow.subject_id ? String(planRow.subject_id) : undefined,
+        startDate: planRow.start_date ? String(planRow.start_date) : undefined,
+      };
+    }
+    return null;
+  }
+
   const st = stRes.rows[0];
-
-  const weekdays = parseRegisteredDaysToWeekdays(String(st.registered_days || ""));
-  if (weekdays.length === 0) return null;
-
-  // minutes_per_session: ưu tiên schedule_details_json -> hours_per_week / sessions_per_week -> study_time_detail -> mặc định 90p
+  let weekdays: number[] = [];
   let minutesPerSession = 0;
+
   try {
     const items = JSON.parse(String(st.schedule_details_json || "[]")) as WalletScheduleItem[];
     if (Array.isArray(items) && items.length > 0) {
+      const dayLabels = items
+        .map((it) => normalizeDayOfWeek(String(it.day || "")))
+        .filter(Boolean)
+        .join(", ");
+      if (dayLabels) {
+        weekdays = parseRegisteredDaysToWeekdays(dayLabels);
+      }
       const totalMin = items.reduce((sum, it: WalletScheduleItem) => {
         if (!it.start_time || !it.end_time) return sum;
         const [sh, sm] = String(it.start_time).split(":").map(Number);
@@ -100,6 +113,15 @@ export async function getStudentWeekdays(studentId: string): Promise<StudentWall
   } catch (err) {
     log.debug("Bỏ qua lỗi không ảnh hưởng luồng chính (wallet)", { error: err });
   }
+
+  if (weekdays.length === 0) {
+    weekdays = parseRegisteredDaysToWeekdays(String(st.registered_days || ""));
+  }
+  if (weekdays.length === 0) {
+    weekdays = planWeekdays;
+  }
+  if (weekdays.length === 0) return null;
+
   if (minutesPerSession <= 0) {
     const h = Number(st.hours_per_week || 0);
     const s = Number(st.sessions_per_week || 0);
@@ -109,7 +131,15 @@ export async function getStudentWeekdays(studentId: string): Promise<StudentWall
     const parsedRange = parseExplicitTimeRangeMinutes(String(st.study_time_detail));
     if (parsedRange) minutesPerSession = Math.max(30, parsedRange.endMin - parsedRange.startMin);
   }
-  if (minutesPerSession <= 0) minutesPerSession = 90;
+  if (minutesPerSession <= 0 && planRow && Number(planRow.minutes_per_session) > 0) {
+    minutesPerSession = Number(planRow.minutes_per_session);
+  }
+  if (minutesPerSession <= 0) {
+    const schoolId = st.school_id ? String(st.school_id) : "school-default";
+    const schoolCfg = await getSchoolSettings(schoolId);
+    minutesPerSession =
+      schoolCfg.default_minutes_per_session > 0 ? schoolCfg.default_minutes_per_session : 90;
+  }
 
   return {
     weekdays,
@@ -478,12 +508,14 @@ export async function getStudentSessionMinutes(
 ): Promise<number> {
   const db = getDb();
   try {
+    let studentSchoolId = "school-default";
     const stRes = await db.execute({
-      sql: "SELECT registered_days, hours_per_week, sessions_per_week, schedule_details_json FROM students WHERE id = ?",
+      sql: "SELECT registered_days, hours_per_week, sessions_per_week, schedule_details_json, school_id FROM students WHERE id = ?",
       args: [studentId],
     });
     if (stRes.rows.length > 0) {
       const st = stRes.rows[0];
+      if (st.school_id) studentSchoolId = String(st.school_id);
       if (st.schedule_details_json) {
         try {
           const items = JSON.parse(String(st.schedule_details_json));
@@ -524,6 +556,11 @@ export async function getStudentSessionMinutes(
     });
     if (planRes.rows.length > 0 && Number(planRes.rows[0].minutes_per_session) > 0) {
       return Number(planRes.rows[0].minutes_per_session);
+    }
+
+    const schoolCfg = await getSchoolSettings(studentSchoolId);
+    if (schoolCfg.default_minutes_per_session > 0) {
+      return schoolCfg.default_minutes_per_session;
     }
 
     const setRes = await db.execute(

@@ -27,7 +27,11 @@ import { TeacherCentricView } from "./matrix/TeacherCentricView";
 import { SlotZoomModal } from "./matrix/SlotZoomModal";
 import { StudentHoverPopover } from "./matrix/StudentHoverPopover";
 import { ScheduleAvailabilityModal } from "./ScheduleAvailabilityModal";
-import { buildScheduleMatrixData, resolveZoomShiftTeacher } from "./scheduleMatrixUtils";
+import {
+  buildScheduleMatrixData,
+  isClassOpenAtDayHour,
+  resolveZoomShiftTeacher,
+} from "./scheduleMatrixUtils";
 
 interface ClassroomScheduleMatrixProps {
   students: Student[];
@@ -55,6 +59,7 @@ interface ClassroomScheduleMatrixProps {
   canViewTuition?: boolean;
   canCreateStudent?: boolean;
   canConsultSchedule?: boolean;
+  hasOverlayModalOpen?: boolean;
 }
 
 export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = ({
@@ -70,6 +75,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
   canViewTuition = true,
   canCreateStudent = true,
   canConsultSchedule = true,
+  hasOverlayModalOpen = false,
 }) => {
   const todayName = useMemo(() => {
     const dayIndex = new Date().getDay();
@@ -118,7 +124,12 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
   // Zoom-in Modal
   const [zoomSlot, setZoomSlot] = useState<{ day: string; hour: string } | null>(null);
 
+  // Hover preview student popover
+  const [hoveredStudent, setHoveredStudent] = useState<HoveredStudentInfo | null>(null);
+
   const openZoomSlot = (day: string, hour: string) => {
+    setHoveredStudent(null);
+    setHoveredStudentId(null);
     setZoomSlot({ day, hour });
   };
 
@@ -126,8 +137,14 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
     setZoomSlot(null);
   };
 
+  const handleSelectStudentClean = (st: Student) => {
+    setHoveredStudent(null);
+    setHoveredStudentId(null);
+    onSelectStudent(st);
+  };
+
   useEffect(() => {
-    if (!zoomSlot) return;
+    if (!zoomSlot || hasOverlayModalOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setZoomSlot(null);
@@ -135,10 +152,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [zoomSlot]);
-
-  // Hover preview student popover
-  const [hoveredStudent, setHoveredStudent] = useState<HoveredStudentInfo | null>(null);
+  }, [zoomSlot, hasOverlayModalOpen]);
 
   const matrixData = useMemo(
     () => buildScheduleMatrixData(students, teachers),
@@ -176,7 +190,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
     students.forEach((st) => {
       if (st.status === "dropped") return;
       const isUnassigned = unassignedStudentIds.has(st.id);
-      const isOverdue = Boolean(st.is_overdue);
+      const isOverdue = st.status !== "reserved" && Boolean(st.is_overdue);
       if (isUnassigned || isOverdue) count++;
     });
     return count;
@@ -185,7 +199,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
   const isStudentMatched = (st: Student) => {
     if (isHotspotMode) {
       const isUnassigned = unassignedStudentIds.has(st.id);
-      const isOverdue = Boolean(st.is_overdue);
+      const isOverdue = st.status !== "reserved" && Boolean(st.is_overdue);
       if (!isUnassigned && !isOverdue) return false;
     }
     if (canViewTuition && selectedPaymentStatusFilter !== "all") {
@@ -218,12 +232,24 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
 
   const allWeekHours = useMemo(() => {
     const hourSet = new Set<string>(["08h", "09h", "10h", "17h", "18h", "19h", "20h"]);
+    const addHourRange = (startTime?: string, endTime?: string) => {
+      if (!startTime) return;
+      const [sh, sm] = String(startTime).split(":").map(Number);
+      if (isNaN(sh) || sh < 0 || sh > 23) return;
+      if (!endTime) {
+        hourSet.add(`${String(sh).padStart(2, "0")}h`);
+        return;
+      }
+      const [eh, em] = String(endTime).split(":").map(Number);
+      const endMin = !isNaN(eh) ? eh * 60 + (em || 0) : sh * 60 + (sm || 0) + 60;
+      const lastH = Math.min(23, Math.floor(Math.max(sh * 60, endMin - 1) / 60));
+      for (let h = sh; h <= lastH; h++) {
+        hourSet.add(`${String(h).padStart(2, "0")}h`);
+      }
+    };
 
     timeSlots.forEach((slot) => {
-      if (slot.start_time) {
-        const h = parseInt(slot.start_time.split(":")[0], 10);
-        if (!isNaN(h)) hourSet.add(`${String(h).padStart(2, "0")}h`);
-      }
+      addHourRange(slot.start_time, slot.end_time);
     });
 
     classes.forEach((cls) => {
@@ -231,13 +257,8 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
       try {
         const items = JSON.parse(cls.schedule_json);
         if (Array.isArray(items)) {
-          items.forEach((it: { start_time?: string }) => {
-            if (it?.start_time) {
-              const h = parseInt(String(it.start_time).split(":")[0], 10);
-              if (!isNaN(h) && h >= 0 && h <= 23) {
-                hourSet.add(`${String(h).padStart(2, "0")}h`);
-              }
-            }
+          items.forEach((it: { start_time?: string; end_time?: string }) => {
+            addHourRange(it?.start_time, it?.end_time);
           });
         }
       } catch {
@@ -366,8 +387,10 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
             if (seenInCell.has(item.student.id)) continue;
             seenInCell.add(item.student.id);
             totalSlots++;
-            if (item.student.payment_status === "paid") paidCount++;
-            else unpaidCount++;
+            if (item.student.status !== "reserved") {
+              if (item.student.payment_status === "paid") paidCount++;
+              else unpaidCount++;
+            }
             if (tcId === "unassigned") unassignedCount++;
           }
         }
@@ -442,7 +465,8 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
             seenStudentIds.add(item.student.id);
 
             total++;
-            if (item.student.payment_status !== "paid") unpaid++;
+            if (item.student.status !== "reserved" && item.student.payment_status !== "paid")
+              unpaid++;
             if (tcId === "unassigned") unassigned++;
           }
         }
@@ -490,10 +514,34 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
     const columns: ZoomSlotColumn[] = [];
     const columnMap = new Map<string, ZoomSlotColumn>();
 
+    // Đếm sĩ số đang học thực tế (không bị cắt bởi bộ lọc tìm kiếm/học phí) theo từng lớp tại ca này
+    const rawHourMap = matrixData[zoomSlot.day]?.[zoomSlot.hour] || {};
+    const activeIdsByClass = new Map<string, Set<string>>();
+    const allIdsByClass = new Map<string, Set<string>>();
+    for (const tcId in rawHourMap) {
+      for (const item of rawHourMap[tcId]) {
+        const cid = item.student.class_id;
+        if (!cid) continue;
+        const allSet = allIdsByClass.get(cid) || new Set<string>();
+        allSet.add(item.student.id);
+        allIdsByClass.set(cid, allSet);
+        if (!item.student.status || item.student.status === "studying") {
+          const actSet = activeIdsByClass.get(cid) || new Set<string>();
+          actSet.add(item.student.id);
+          activeIdsByClass.set(cid, actSet);
+        }
+      }
+    }
+
     const visibleClasses = classes
       .filter((cls) => cls.status !== "closed")
       .filter((cls) => selectedClassFilter === "all" || cls.id === selectedClassFilter)
-      .filter((cls) => selectedSubjectFilter === "all" || cls.subject_id === selectedSubjectFilter);
+      .filter((cls) => selectedSubjectFilter === "all" || cls.subject_id === selectedSubjectFilter)
+      .filter(
+        (cls) =>
+          isClassOpenAtDayHour(cls, zoomSlot.day, zoomSlot.hour) ||
+          (allIdsByClass.get(cls.id)?.size || 0) > 0
+      );
 
     for (const cls of visibleClasses) {
       const resolvedTc = resolveZoomShiftTeacher(cls, teachers, zoomSlot.day, zoomSlot.hour);
@@ -513,6 +561,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
         subjectId: cls.subject_id,
         room: cls.room,
         maxStudents: Number(cls.max_students) || 0,
+        concurrentCount: activeIdsByClass.get(cls.id)?.size ?? 0,
         color: cls.color || "indigo",
         entries: [],
         isClass: true,
@@ -762,7 +811,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
 
           {viewMode !== "availability" && (
             <>
-              <label className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer select-none font-semibold hover:bg-slate-100">
+              <label className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer select-none font-semibold hover:bg-slate-100 dark:hover:bg-slate-700">
                 <input
                   type="checkbox"
                   checked={hideEmptyHours}
@@ -830,7 +879,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
           onSetHoveredStudent={setHoveredStudent}
           getSlotFilteredEntries={getSlotFilteredEntries}
           onOpenZoomSlot={openZoomSlot}
-          onSelectStudent={onSelectStudent}
+          onSelectStudent={handleSelectStudentClean}
           onAddStudentToSlot={onAddStudentToSlot}
         />
       )}
@@ -848,7 +897,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
           canCreateStudent={canCreateStudent}
           getSlotFilteredEntries={getSlotFilteredEntries}
           onOpenZoomSlot={openZoomSlot}
-          onSelectStudent={onSelectStudent}
+          onSelectStudent={handleSelectStudentClean}
           onAddStudentToSlot={onAddStudentToSlot}
         />
       )}
@@ -861,7 +910,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
           allWeekHours={allWeekHours}
           matrixData={filteredMatrixData}
           canViewTuition={canViewTuition}
-          onSelectStudent={onSelectStudent}
+          onSelectStudent={handleSelectStudentClean}
         />
       )}
 
@@ -873,7 +922,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
           canEditSchedule={canEditSchedule}
           canCreateStudent={canCreateStudent}
           onClose={closeZoomSlot}
-          onSelectStudent={onSelectStudent}
+          onSelectStudent={handleSelectStudentClean}
           onAddStudentToSlot={onAddStudentToSlot}
           onRemoveStudentFromSlot={onRemoveStudentFromSlot}
         />

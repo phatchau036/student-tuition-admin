@@ -237,6 +237,11 @@ export const SingleDayView: React.FC<SingleDayViewProps> = ({
                                   <span className="font-bold text-xs text-slate-900 dark:text-white truncate">
                                     {student.name}
                                   </span>
+                                  {student.status === "reserved" && (
+                                    <span className="text-[8.5px] font-black px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-800 shrink-0">
+                                      Bảo lưu
+                                    </span>
+                                  )}
                                   {isContinuing && (
                                     <span
                                       className="text-[8.5px] font-extrabold uppercase px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-800 shrink-0"
@@ -246,12 +251,14 @@ export const SingleDayView: React.FC<SingleDayViewProps> = ({
                                     </span>
                                   )}
                                 </div>
-                                {canViewTuition && student.is_overdue && (
-                                  <span
-                                    className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shrink-0"
-                                    title="Nợ học phí quá hạn"
-                                  />
-                                )}
+                                {canViewTuition &&
+                                  student.status !== "reserved" &&
+                                  student.is_overdue && (
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shrink-0"
+                                      title="Nợ học phí quá hạn"
+                                    />
+                                  )}
                               </div>
                               <div className="flex items-center justify-between gap-1 text-[10px] text-slate-500 mt-1">
                                 <div className="flex items-center gap-1.5 min-w-0">

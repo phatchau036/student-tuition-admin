@@ -1,12 +1,24 @@
 import { getDb, initDb } from "@/lib/db";
-import { calculateStudentTuition, formatMinutes, formatVND, getTodayDateStr } from "@/lib/tuition";
+import {
+  calculateStudentTuition,
+  countCoveredMonths,
+  formatMinutes,
+  formatVND,
+  getTodayDateStr,
+  proRatePaymentAmount,
+} from "@/lib/tuition";
+import { doesScheduleDayMatch } from "@/lib/scheduleDetailParser";
 import { getWalletBalance } from "@/lib/wallet";
 import { getSchoolSettings } from "@/server/settings/schoolSettings";
 import { matchCatalogItem } from "@/lib/aiCatalogMatch";
 import { queryRecentZaloChats } from "@/lib/aiZaloQuery";
 import { querySepaySettings } from "@/lib/aiSepayTool";
 import { listCenterCatalog } from "@/lib/aiCenterQueryTool";
-import { getCenterOperationsQuery, listStudentsQuery } from "@/lib/aiAdminExtraQuery";
+import {
+  getCenterOperationsQuery,
+  getPendingRequestsQuery,
+  listStudentsQuery,
+} from "@/lib/aiAdminExtraQuery";
 import type { DbRow } from "@/lib/types";
 
 export const STRICT_SCHOOL_SCOPE =
@@ -340,7 +352,7 @@ export async function executeAiQueryTool(
 
     if (financeAccess.canViewRevenue || financeAccess.canViewTuition) {
       const payRes = await db.execute({
-        sql: `SELECT p.student_id, p.amount
+        sql: `SELECT p.student_id, p.amount, p.start_period, p.end_period
               FROM student_payments p
               JOIN students s ON p.student_id = s.id
               WHERE ? >= p.start_period AND ? <= p.end_period AND p.status = 'paid'
@@ -351,7 +363,11 @@ export async function executeAiQueryTool(
       const paidSet = new Set<string>();
       for (const p of payRes.rows) {
         paidSet.add(String(p.student_id));
-        totalRevenue += Number(p.amount || 0);
+        const covered = countCoveredMonths(
+          String(p.start_period || month),
+          String(p.end_period || month)
+        );
+        totalRevenue += proRatePaymentAmount(Number(p.amount || 0), covered, 1);
       }
       paidCount = paidSet.size;
       unpaidCount = stRes.rows.filter(
@@ -503,7 +519,12 @@ export async function executeAiQueryTool(
     const month = normalizeMonthParam(args.month);
     const [clsRes, subRes, lvlRes, tRes, payRes, wallet, lessonsRes] = await Promise.all([
       st.class_id
-        ? db.execute({ sql: "SELECT name FROM classes WHERE id = ? LIMIT 1", args: [st.class_id] })
+        ? db.execute({
+            sql: `SELECT c.name, tc.name AS class_teacher_name
+                  FROM classes c LEFT JOIN teachers tc ON c.teacher_id = tc.id
+                  WHERE c.id = ? LIMIT 1`,
+            args: [st.class_id],
+          })
         : Promise.resolve({ rows: [] as DbRow[] }),
       st.subject_id
         ? db.execute({
@@ -527,8 +548,7 @@ export async function executeAiQueryTool(
         ? db.execute({
             sql: `SELECT amount, start_period, end_period, paid_date
                   FROM student_payments
-                  WHERE student_id = ? AND ? >= start_period AND ? <= end_period AND status = 'paid'
-                  LIMIT 1`,
+                  WHERE student_id = ? AND ? >= start_period AND ? <= end_period AND status = 'paid'`,
             args: [st.id, month, month],
           })
         : Promise.resolve({ rows: [] as DbRow[] }),
@@ -548,7 +568,11 @@ export async function executeAiQueryTool(
     const levelName = lvlRes.rows[0]?.level_name
       ? String(lvlRes.rows[0].level_name)
       : "Chưa phân trình độ";
-    const teacherName = tRes.rows[0]?.name ? String(tRes.rows[0].name) : "Theo lớp / Chưa gán";
+    const teacherName = tRes.rows[0]?.name
+      ? String(tRes.rows[0].name)
+      : clsRes.rows[0]?.class_teacher_name
+        ? String(clsRes.rows[0].class_teacher_name)
+        : "Theo lớp / Chưa gán";
 
     const lines = [
       `👤 HỒ SƠ HỌC SINH: ${st.name} (${st.student_code || "Chưa có mã"})`,
@@ -563,8 +587,9 @@ export async function executeAiQueryTool(
       const tuitionInfo = await computeStudentMonthTuition(schoolId, st, month);
       if (payRes.rows.length > 0) {
         const p = payRes.rows[0];
+        const sumPaid = payRes.rows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
         lines.push(
-          `• Học phí kỳ ${month}: ✅ ĐÃ ĐÓNG ${formatVND(Number(p.amount || 0))} (Phủ ${p.start_period} -> ${p.end_period})`
+          `• Học phí kỳ ${month}: ✅ ĐÃ ĐÓNG ${formatVND(sumPaid)} (Phủ ${p.start_period} -> ${p.end_period})`
         );
       } else {
         lines.push(
@@ -634,7 +659,7 @@ export async function executeAiQueryTool(
         sql: `SELECT l.student_id, l.status
               FROM lessons l
               JOIN students s ON l.student_id = s.id
-              WHERE ${strictScopedAlias("s")} AND l.date = ?`,
+              WHERE ${strictScopedAlias("s")} AND l.date = ? AND l.status != 'scheduled'`,
         args: [schoolId, schoolId, targetDate],
       }),
       db.execute({
@@ -661,11 +686,8 @@ export async function executeAiQueryTool(
         try {
           const parsed = JSON.parse(String(s.schedule_details_json));
           if (Array.isArray(parsed)) {
-            const match = parsed.find(
-              (item: { day?: string }) =>
-                String(item?.day || "")
-                  .toLowerCase()
-                  .trim() === dayLabel.toLowerCase()
+            const match = parsed.find((item: { day?: string }) =>
+              doesScheduleDayMatch(String(item?.day || ""), dayLabel)
             );
             if (match) {
               matchedTime =
@@ -679,7 +701,7 @@ export async function executeAiQueryTool(
         }
       }
 
-      if (!matchedTime && regDays.toLowerCase().includes(dayLabel.toLowerCase())) {
+      if (!matchedTime && doesScheduleDayMatch(regDays, dayLabel)) {
         matchedTime = String(s.study_time_detail || "Theo ca");
       }
 
@@ -734,87 +756,9 @@ export async function executeAiQueryTool(
     };
   }
 
-  // ----------------------------------------------------
   // QUERY 5: Đơn xin nghỉ GV, học bù & góp ý chờ duyệt
-  // ----------------------------------------------------
   if (toolName === "get_pending_requests_query") {
-    const [leavesRes, makeupsRes, feedbacksRes] = await Promise.all([
-      db.execute({
-        sql: `SELECT tl.id, tl.leave_date, tl.shift_desc, tl.reason, tc.name as teacher_name
-              FROM teacher_leaves tl
-              JOIN teachers tc ON tl.teacher_id = tc.id
-              WHERE ${strictScopedAlias("tl")} AND tl.status = 'pending'
-              ORDER BY tl.leave_date ASC, tl.created_at DESC
-              LIMIT 10`,
-        args: [schoolId, schoolId],
-      }),
-      db.execute({
-        sql: `SELECT mc.id, mc.absence_date, mc.absence_reason, s.name as student_name, s.student_code
-              FROM makeup_classes mc
-              JOIN students s ON mc.student_id = s.id
-              WHERE ${strictScopedAlias("s")} AND mc.status = 'pending'
-              ORDER BY mc.created_at DESC
-              LIMIT 10`,
-        args: [schoolId, schoolId],
-      }),
-      db.execute({
-        sql: `SELECT id, student_name, parent_name, rating, content
-              FROM parent_feedbacks
-              WHERE ${STRICT_SCHOOL_SCOPE} AND status = 'pending'
-              ORDER BY created_at DESC
-              LIMIT 10`,
-        args: [schoolId, schoolId],
-      }),
-    ]);
-
-    const lines = ["📋 DANH SÁCH CHỜ XỬ LÝ"];
-
-    lines.push(`1. Đơn xin nghỉ của Giáo viên (${leavesRes.rows.length}):`);
-    if (leavesRes.rows.length === 0) {
-      lines.push("  • Không có đơn chờ duyệt.");
-    } else {
-      for (const l of leavesRes.rows) {
-        lines.push(
-          `  • ${l.teacher_name} — Ngày ${l.leave_date} (${l.shift_desc || "Cả ngày"}): "${l.reason}" [ID: ${l.id}]`
-        );
-      }
-      lines.push(
-        `  💡 Gợi ý: Nhắn "/duyetdon <Tên GV>" hoặc "/tuchoidon <Tên GV>" để xử lý nhanh.`
-      );
-    }
-
-    lines.push(`2. Học sinh báo nghỉ chờ xếp lịch bù (${makeupsRes.rows.length}):`);
-    if (makeupsRes.rows.length === 0) {
-      lines.push("  • Không có.");
-    } else {
-      for (const m of makeupsRes.rows) {
-        lines.push(
-          `  • ${m.student_code ? `[${m.student_code}] ` : ""}${m.student_name} — Nghỉ ${m.absence_date}: "${m.absence_reason || "Báo nghỉ"}"`
-        );
-      }
-    }
-
-    lines.push(`3. Góp ý phụ huynh mới (${feedbacksRes.rows.length}):`);
-    if (feedbacksRes.rows.length === 0) {
-      lines.push("  • Không có.");
-    } else {
-      for (const f of feedbacksRes.rows) {
-        const snippet = String(f.content || "").slice(0, 80);
-        lines.push(
-          `  • PH bé ${f.student_name || f.parent_name || "Học sinh"} (${f.rating || 5}⭐): "${snippet}"`
-        );
-      }
-    }
-
-    return {
-      success: true,
-      message: lines.join("\n"),
-      data: {
-        pending_leaves: leavesRes.rows.length,
-        pending_makeups: makeupsRes.rows.length,
-        pending_feedbacks: feedbacksRes.rows.length,
-      },
-    };
+    return getPendingRequestsQuery(schoolId);
   }
 
   if (toolName === "get_recent_zalo_chats_query") {

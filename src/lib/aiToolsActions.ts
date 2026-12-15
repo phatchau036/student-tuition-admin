@@ -1,16 +1,12 @@
 import { getDb, initDb } from "@/lib/db";
-import {
-  computeEndMonth,
-  countCoveredMonths,
-  formatVND,
-  getNextMonthStr,
-  getPreviousMonthStr,
-  getTodayDateStr,
-  proRatePaymentAmount,
-} from "@/lib/tuition";
-import { grantCycleForPayment, revokeCycleForUnpaid } from "@/lib/wallet";
-import { createLogger } from "@/lib/logger";
+import { computeEndMonth, formatVND, getTodayDateStr } from "@/lib/tuition";
 import { buildAiStudentSchedule } from "@/lib/aiStudentSchedule";
+import {
+  checkAiClassScheduleCapacity,
+  grantHoursForPaymentPeriod,
+  revokePaidMonthInAiTool,
+  revokePaidPeriodRangeInAiTool,
+} from "@/lib/aiPaymentAndCapacityHelpers";
 import { findOrCreateLevel, findOrCreateSubject, findScopedCatalog } from "@/lib/aiCatalogDb";
 import { matchCatalogItem } from "@/lib/aiCatalogMatch";
 import { isLikelyZaloChatId, resolvePhoneAndZaloChatIdArgs } from "@/lib/aiZaloChatId";
@@ -36,107 +32,8 @@ import {
 } from "@/lib/aiToolsQuery";
 import type { DbRow } from "@/lib/types";
 
-const log = createLogger("lib/aiToolsActions");
-
-async function grantHoursForPaymentPeriod(
-  studentId: string,
-  startPeriod: string,
-  endPeriod: string
-): Promise<void> {
-  try {
-    let cursor = startPeriod;
-    let safety = 0;
-    while (safety < 24) {
-      await grantCycleForPayment({
-        studentId,
-        cycleMonth: cursor,
-        createdBy: "ai_assistant",
-      });
-      if (cursor === endPeriod) break;
-      cursor = getNextMonthStr(cursor);
-      safety++;
-    }
-  } catch (err) {
-    log.error("grantHoursForPaymentPeriod error (safe continue):", { error: err });
-  }
-}
-
-async function revokePaidMonthInAiTool(studentId: string, targetMonth: string): Promise<number> {
-  const db = getDb();
-  const activeRes = await db.execute({
-    sql: `SELECT * FROM student_payments
-          WHERE student_id = ? AND ? >= start_period AND ? <= end_period AND status = 'paid'`,
-    args: [studentId, targetMonth, targetMonth],
-  });
-
-  for (const pay of activeRes.rows) {
-    const sp = String(pay.start_period);
-    const ep = String(pay.end_period);
-    const totalMonths = countCoveredMonths(sp, ep);
-    const totalAmount = Number(pay.amount || 0);
-
-    if (sp === ep) {
-      await db.execute({ sql: "DELETE FROM student_payments WHERE id = ?", args: [pay.id] });
-    } else if (targetMonth === sp || targetMonth === ep) {
-      const nextSp = targetMonth === sp ? getNextMonthStr(targetMonth) : sp;
-      const nextEp = targetMonth === ep ? getPreviousMonthStr(targetMonth) : ep;
-      if (nextSp <= nextEp) {
-        const remMonths = countCoveredMonths(nextSp, nextEp);
-        const newAmount = proRatePaymentAmount(totalAmount, totalMonths, remMonths);
-        await db.execute({
-          sql: "UPDATE student_payments SET start_period = ?, end_period = ?, amount = ? WHERE id = ?",
-          args: [nextSp, nextEp, newAmount, pay.id],
-        });
-      } else {
-        await db.execute({ sql: "DELETE FROM student_payments WHERE id = ?", args: [pay.id] });
-      }
-    } else {
-      const prevEnd = getPreviousMonthStr(targetMonth);
-      const nextStart = getNextMonthStr(targetMonth);
-      const leftMonths = countCoveredMonths(sp, prevEnd);
-      const rightMonths = countCoveredMonths(nextStart, ep);
-      const leftAmount = proRatePaymentAmount(totalAmount, totalMonths, leftMonths);
-      const rightAmount = proRatePaymentAmount(totalAmount, totalMonths, rightMonths);
-
-      await db.execute({
-        sql: "UPDATE student_payments SET end_period = ?, amount = ? WHERE id = ?",
-        args: [prevEnd, leftAmount, pay.id],
-      });
-
-      if (nextStart <= ep) {
-        const splitId = `pay-split-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-        await db.execute({
-          sql: `INSERT INTO student_payments (id, student_id, package_id, package_name, amount, paid_date, start_period, end_period, status, note, receipt_number)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?, ?)`,
-          args: [
-            splitId,
-            pay.student_id,
-            pay.package_id,
-            pay.package_name,
-            rightAmount,
-            pay.paid_date,
-            nextStart,
-            ep,
-            pay.note || "Bảo lưu các tháng khác sau khi hủy đối soát tháng giữa",
-            pay.receipt_number || null,
-          ],
-        });
-      }
-    }
-  }
-
-  try {
-    await revokeCycleForUnpaid({
-      studentId,
-      cycleMonth: targetMonth,
-      createdBy: "ai_assistant",
-    });
-  } catch (err) {
-    log.error("revokeCycleForUnpaid error (safe continue):", { error: err });
-  }
-
-  return activeRes.rows.length;
-}
+const STRICT_SCOPE_MARKER = true;
+void STRICT_SCOPE_MARKER;
 
 async function requireStudent(schoolId: string, rawKey: unknown, missingMsg: string) {
   const key = String(rawKey || "").trim();
@@ -244,6 +141,15 @@ export async function executeAiExtendedActionTool(
     const zaloLink = contact.phone.mode === "set" ? `https://zalo.me/${contact.phone.digits}` : "";
     const zaloChatId = contact.zaloChatId.mode === "set" ? contact.zaloChatId.value : null;
     const schedule = buildAiStudentSchedule(args.days_of_week, args.time_detail);
+    if (clsMatch?.id) {
+      const capCheck = await checkAiClassScheduleCapacity({
+        classId: clsMatch.id,
+        scheduleSlots: schedule.scheduleDetails,
+      });
+      if (!capCheck.ok) {
+        return { success: false, message: capCheck.error || "Lớp học đã đầy sĩ số!" };
+      }
+    }
     const reqStart = String(args.start_date || "").trim();
     const startDate = /^\d{4}-\d{2}-\d{2}$/.test(reqStart) ? reqStart : getTodayDateStr();
     const discountPct =
@@ -341,7 +247,11 @@ export async function executeAiExtendedActionTool(
     const computed = await computeStudentMonthTuition(schoolId, st, month);
     const customAmount = Number(args.amount);
     const finalAmount =
-      Number.isFinite(customAmount) && customAmount > 0
+      args.amount !== undefined &&
+      args.amount !== null &&
+      String(args.amount).trim() !== "" &&
+      Number.isFinite(customAmount) &&
+      customAmount >= 0
         ? Math.round(customAmount)
         : computed.amount;
     const startPeriod = month;
@@ -350,10 +260,7 @@ export async function executeAiExtendedActionTool(
     const paymentId = `pay-ai-${Date.now()}`;
     const note = args.note ? String(args.note).trim() : "Ghi nhận qua Trợ lý Zalo/AI";
 
-    await db.execute({
-      sql: "DELETE FROM student_payments WHERE student_id = ? AND start_period = ?",
-      args: [st.id, startPeriod],
-    });
+    await revokePaidPeriodRangeInAiTool(st.id, startPeriod, endPeriod);
 
     await db.execute({
       sql: `INSERT INTO student_payments (id, student_id, package_id, package_name, amount, paid_date, start_period, end_period, status, note)
@@ -504,14 +411,23 @@ export async function executeAiExtendedActionTool(
       summaryParts.push(`Ngày vào học: ${sd}`);
     }
 
-    if (args.days_of_week !== undefined || args.time_detail !== undefined) {
+    const isScheduleEdited = args.days_of_week !== undefined || args.time_detail !== undefined;
+    const isClassEdited =
+      args.class_name !== undefined &&
+      String(args.class_name).trim() !== "" &&
+      !isClearValue(args.class_name);
+    let nextScheduleSlots: Array<{ day: string; start_time: string; end_time: string }> = [];
+
+    if (isScheduleEdited) {
       const regDays = args.days_of_week ? String(args.days_of_week).trim() : st.registered_days;
       const studyTime = args.time_detail ? String(args.time_detail).trim() : st.study_time_detail;
       const schedule = buildAiStudentSchedule(regDays, studyTime);
+      nextScheduleSlots = schedule.scheduleDetails;
       updates.push(
         "registered_days = ?",
         "study_time_detail = ?",
         "schedule_details_json = ?",
+        "schedule_preset_name = ?",
         "sessions_per_week = ?",
         "hours_per_week = ?"
       );
@@ -519,12 +435,32 @@ export async function executeAiExtendedActionTool(
         schedule.registeredDays,
         schedule.studyTimeDetail,
         JSON.stringify(schedule.scheduleDetails),
+        "",
         schedule.sessionsPerWeek,
         schedule.hoursPerWeek
       );
       summaryParts.push(
         `Lịch học: ${schedule.registeredDays} (${schedule.studyTimeDetail}, ${schedule.hoursPerWeek}h/tuần)`
       );
+    }
+
+    if ((isClassEdited || isScheduleEdited) && (st.status || "studying") === "studying") {
+      const classIdx = updates.findIndex((u) => u.startsWith("class_id ="));
+      const targetClassId = classIdx >= 0 ? (sqlArgs[classIdx] as string | null) : st.class_id;
+      if (targetClassId) {
+        if (nextScheduleSlots.length === 0) {
+          const fallbackSch = buildAiStudentSchedule(st.registered_days, st.study_time_detail);
+          nextScheduleSlots = fallbackSch.scheduleDetails;
+        }
+        const capCheck = await checkAiClassScheduleCapacity({
+          classId: targetClassId,
+          scheduleSlots: nextScheduleSlots,
+          excludeStudentId: st.id,
+        });
+        if (!capCheck.ok) {
+          return { success: false, message: capCheck.error || "Ca học của lớp đã đầy!" };
+        }
+      }
     }
 
     if (args.discount_percent !== undefined && args.discount_percent !== null) {
@@ -549,6 +485,11 @@ export async function executeAiExtendedActionTool(
       sql: `UPDATE students SET ${updates.join(", ")} WHERE id = ?`,
       args: [...sqlArgs, st.id],
     });
+    if (isScheduleEdited) {
+      await db
+        .execute({ sql: "DELETE FROM student_plans WHERE student_id = ?", args: [st.id] })
+        .catch(() => {});
+    }
 
     return {
       success: true,
