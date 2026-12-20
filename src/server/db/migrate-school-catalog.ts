@@ -274,6 +274,7 @@ export async function validateStudentCatalogScope(
     tuitionPackageId?: string | null;
     classId?: string | null;
     teacherId?: string | null;
+    scheduleDetailsJson?: string | null;
   }
 ): Promise<string | null> {
   const cleanSchoolId = String(schoolId || "").trim() || "school-default";
@@ -323,6 +324,36 @@ export async function validateStudentCatalogScope(
     });
     if (res.rows.length === 0) {
       return "Lớp học được chọn không thuộc chi nhánh hiện tại!";
+    }
+  }
+
+  if (
+    refs.scheduleDetailsJson !== undefined &&
+    refs.scheduleDetailsJson !== null &&
+    String(refs.scheduleDetailsJson).trim() !== ""
+  ) {
+    try {
+      const parsed = JSON.parse(String(refs.scheduleDetailsJson));
+      if (Array.isArray(parsed)) {
+        const extraClassIds = Array.from(
+          new Set(
+            parsed
+              .map((it: { class_id?: unknown }) => String(it?.class_id || "").trim())
+              .filter(Boolean)
+          )
+        );
+        for (const extraCid of extraClassIds) {
+          const res = await db.execute({
+            sql: "SELECT id FROM classes WHERE id = ? AND school_id = ? LIMIT 1",
+            args: [extraCid, cleanSchoolId],
+          });
+          if (res.rows.length === 0) {
+            return "Lớp học ghi đè theo buổi không thuộc chi nhánh hiện tại!";
+          }
+        }
+      }
+    } catch {
+      /* Bỏ qua JSON lỗi */
     }
   }
 

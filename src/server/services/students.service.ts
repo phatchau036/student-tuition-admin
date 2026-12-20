@@ -18,6 +18,7 @@ import {
 import { getAdminFromRequest, resolveSchoolScopeForAdmin } from "@/lib/authHelper";
 import { syncPendingMakeupsToWallet } from "@/lib/wallet";
 import { resolveEffectiveBaseTuition } from "@/server/settings/schoolSettings";
+import { extractPerSessionClassOverrides } from "@/lib/studentShiftMatcher";
 import { createLogger } from "@/lib/logger";
 
 export { handleStudentsPost } from "@/server/services/students-create";
@@ -269,36 +270,74 @@ export async function handleStudentsGet(req: Request) {
       scheduledMakeupMap[String(row.student_id)] = Number(row.scheduled || 0);
     }
 
-    // Lấy toàn bộ danh sách giáo viên của cơ sở để đối chiếu tên khi suy luận từ lớp
-    const teachersListRes = await db.execute({
-      sql: "SELECT id, name FROM teachers WHERE is_active = 1 AND school_id = ?",
-      args: [finalSchoolId],
-    });
+    // Lấy toàn bộ danh sách giáo viên & lớp học của cơ sở để suy luận chính xác (hỗ trợ ghi đè lớp theo buổi)
+    const [teachersListRes, classesListRes] = await Promise.all([
+      db.execute({
+        sql: "SELECT id, name FROM teachers WHERE is_active = 1 AND school_id = ?",
+        args: [finalSchoolId],
+      }),
+      db.execute({
+        sql: "SELECT id, name, teacher_id, teacher_assignments_json FROM classes WHERE COALESCE(NULLIF(school_id, ''), 'school-default') = ?",
+        args: [finalSchoolId],
+      }),
+    ]);
     const teachersList = teachersListRes.rows.map((t) => ({
       id: String(t.id),
       name: String(t.name),
     }));
+    const classesById: Record<
+      string,
+      { id: string; name?: string; teacher_id?: string; teacher_assignments_json?: string }
+    > = {};
+    for (const c of classesListRes.rows) {
+      const cid = String(c.id);
+      classesById[cid] = {
+        id: cid,
+        name: c.name ? String(c.name) : undefined,
+        teacher_id: c.teacher_id ? String(c.teacher_id) : undefined,
+        teacher_assignments_json: c.teacher_assignments_json
+          ? String(c.teacher_assignments_json)
+          : undefined,
+      };
+    }
 
     const students = studentsRes.rows.map((row) => {
-      // Tự động giải quyết giáo viên đứng lớp tương ứng theo ca (hỗ trợ hiển thị cả 2 giáo viên nếu cùng ca)
+      const rowClassId = row.class_id ? String(row.class_id) : undefined;
+      const rowScheduleJson = String(row.schedule_details_json || "[]");
+      const sessionOverrides = extractPerSessionClassOverrides(rowScheduleJson, rowClassId);
+      const extraDaysByClass = new Map<string, string[]>();
+      for (const [day, cid] of Object.entries(sessionOverrides)) {
+        const list = extraDaysByClass.get(cid) || [];
+        list.push(day);
+        extraDaysByClass.set(cid, list);
+      }
+      const extraClassIds = Array.from(extraDaysByClass.keys());
+      const extraClassSummary = extraClassIds.map((cid) => ({
+        class_id: cid,
+        class_name: classesById[cid]?.name || "Lớp khác",
+        days: extraDaysByClass.get(cid) || [],
+      }));
+
+      // Tự động giải quyết giáo viên đứng lớp tương ứng theo ca (hỗ trợ cả ghi đè lớp theo buổi & nhiều GV)
       const teacherResolved = resolveStudentTeachers(
         {
           teacher_id: row.teacher_id ? String(row.teacher_id) : undefined,
           teacher_name: row.teacher_name ? String(row.teacher_name) : undefined,
-          class_id: row.class_id ? String(row.class_id) : undefined,
+          class_id: rowClassId,
           class_teacher_id: row.class_teacher_id ? String(row.class_teacher_id) : undefined,
           class_teacher_assignments_json: row.class_teacher_assignments_json
             ? String(row.class_teacher_assignments_json)
             : undefined,
           study_time_detail: String(row.study_time_detail || ""),
-          schedule_details_json: String(row.schedule_details_json || "[]"),
+          schedule_details_json: rowScheduleJson,
           registered_days: String(row.registered_days || ""),
           sessions_per_week:
             row.sessions_per_week === null || row.sessions_per_week === undefined
               ? undefined
               : Number(row.sessions_per_week),
         },
-        teachersList
+        teachersList,
+        classesById
       );
 
       const hasExplicitPkg =
@@ -425,6 +464,8 @@ export async function handleStudentsGet(req: Request) {
         class_teacher_assignments_json: row.class_teacher_assignments_json
           ? String(row.class_teacher_assignments_json)
           : undefined,
+        extra_class_ids: extraClassIds.length > 0 ? extraClassIds : undefined,
+        extra_class_summary: extraClassSummary.length > 0 ? extraClassSummary : undefined,
 
         // Trạng thái học sinh: đang học, bảo lưu, nghỉ học
         status: (row.status as "studying" | "reserved" | "dropped") || "studying",

@@ -5,6 +5,7 @@ import { isTimeOverlap, timeToMinutes } from "@/lib/shiftDetection";
 import {
   computePeakConcurrentOccupancy,
   getStudentShiftIntervalsOnDay,
+  studentAttendsClass,
 } from "@/lib/studentShiftMatcher";
 
 export interface SlotVacancy {
@@ -153,13 +154,13 @@ export function buildSlotVacanciesByDay(params: {
             }> = [];
 
             for (const st of activeStudents) {
-              if (st.class_id !== cls.id) continue;
+              if (!studentAttendsClass(st, cls.id)) continue;
               const { intervals } = getStudentShiftIntervalsOnDay(
                 st,
                 day,
                 shiftStartMin,
                 shiftEndMin,
-                { fallbackToDefaultShift: true }
+                { fallbackToDefaultShift: true, targetClassId: cls.id }
               );
               if (intervals.length > 0) {
                 occupancyItems.push({ item: { id: st.id, name: st.name }, intervals });
@@ -212,13 +213,13 @@ export function buildSlotVacanciesByDay(params: {
             }> = [];
 
             for (const st of activeStudents) {
-              if (st.class_id !== cls.id) continue;
+              if (!studentAttendsClass(st, cls.id)) continue;
               const { intervals } = getStudentShiftIntervalsOnDay(
                 st,
                 day,
                 shiftStartMin,
                 shiftEndMin,
-                { fallbackToDefaultShift: true }
+                { fallbackToDefaultShift: true, targetClassId: cls.id }
               );
               if (intervals.length > 0) {
                 occupancyItems.push({ item: { id: st.id, name: st.name }, intervals });

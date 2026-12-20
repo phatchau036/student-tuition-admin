@@ -105,6 +105,7 @@ export async function handleStudentsPost(req: Request) {
       tuitionPackageId: finalTuitionPkgId,
       classId: class_id ? String(class_id) : null,
       teacherId: teacher_id ? String(teacher_id) : null,
+      scheduleDetailsJson: schedule_details_json ? String(schedule_details_json) : null,
     });
     if (catalogError) {
       return NextResponse.json({ success: false, message: catalogError }, { status: 400 });

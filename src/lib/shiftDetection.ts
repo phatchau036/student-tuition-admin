@@ -10,9 +10,13 @@ import {
   resolveFormScheduleEntries,
 } from "./scheduleDetailParser";
 import {
+  extractPerSessionClassOverrides,
   getExistingStudentUnionIntervalsOnDay,
+  getStudentEffectiveClassIds,
   getStudentShiftIntervalsOnDay,
   matchStudentShiftOnDay,
+  serializeSessionClassOverrides,
+  studentAttendsClass,
   studentOverlapsShiftOnDay,
   type StudentShiftInterval,
   type StudentShiftMatchResult,
@@ -25,6 +29,10 @@ export {
   parseExplicitTimeRangeMinutes,
   matchStudentShiftOnDay,
   studentOverlapsShiftOnDay,
+  extractPerSessionClassOverrides,
+  getStudentEffectiveClassIds,
+  serializeSessionClassOverrides,
+  studentAttendsClass,
 };
 export type { StudentShiftMatchResult };
 
@@ -229,6 +237,8 @@ export function detectShiftTeachers(
 
 export interface DayCapacityDetail {
   day: string;
+  classId?: string;
+  className?: string;
   timeRangeDisplay?: string;
   occupiedCount: number;
   inclusiveOccupiedCount: number;
@@ -248,20 +258,21 @@ export interface ClassCapacityCheckResult {
   isOverCapacity: boolean;
   isInclusiveFull: boolean;
   isBlockingOverCapacity: boolean;
+  hasMultipleClasses?: boolean;
   timeRangeDisplay?: string;
   dayDetails: DayCapacityDetail[];
   warningMessage: string | null;
 }
 
 /**
- * Kiểm tra sĩ số thực tế của lớp theo khung giờ và các ngày học được chọn.
+ * Kiểm tra sĩ số thực tế của lớp theo khung giờ và các ngày học được chọn (hỗ trợ ghi đè lớp theo từng buổi).
  * - Tính sĩ số đồng thời cực đại (sweep-line): không cộng dồn 2 ca nối tiếp không gặp nhau (VD: 17h-18h + 18h-19h30).
- * - Khi chỉnh sửa học sinh đã ở sẵn lớp đó (kể cả khi `study_time_detail` và `schedule_details_json` cũ lệch nhau,
- *   hoặc khi quản trị viên không đổi lớp/lịch mà chỉ sửa học phí, gói, chiết khấu, SĐT, hoặc khi học sinh đang `dropped`/`reserved`),
+ * - Khi chỉnh sửa học sinh đã ở sẵn ca/lớp đó (hoặc khi quản trị viên không đổi lớp/lịch mà chỉ sửa học phí, gói, chiết khấu, SĐT),
  *   không bao giờ khóa nút lưu (`isBlockingOverCapacity = false`).
  */
 export function checkClassCapacityForSchedule(params: {
   selectedClassId: string;
+  sessionClassOverrides?: Record<string, string>;
   selectedDays: string[];
   sessionTimeStr: string;
   fallbackSessionHours?: number;
@@ -292,6 +303,7 @@ export function checkClassCapacityForSchedule(params: {
 }): ClassCapacityCheckResult {
   const {
     selectedClassId,
+    sessionClassOverrides,
     selectedDays,
     sessionTimeStr,
     fallbackSessionHours,
@@ -305,8 +317,9 @@ export function checkClassCapacityForSchedule(params: {
     params.existingStudent ||
     (excludeStudentId ? allStudents.find((s) => s.id === excludeStudentId) : undefined);
 
-  const targetClass = classes.find((c) => c.id === selectedClassId);
-  const maxCapacity =
+  const classMap = new Map(classes.map((c) => [c.id, c]));
+  const targetClass = classMap.get(selectedClassId);
+  const defaultMaxCapacity =
     targetClass?.max_students && targetClass.max_students > 0 ? targetClass.max_students : 10;
 
   const resolvedSchedule = resolveFormScheduleEntries({
@@ -315,34 +328,43 @@ export function checkClassCapacityForSchedule(params: {
     fallbackSessionHours,
   });
 
-  if (!selectedClassId || resolvedSchedule.entries.length === 0) {
+  const resolveEntryClassId = (day: string, startTime: string): string => {
+    const exactOverride = sessionClassOverrides?.[`${day}|${startTime}`]?.trim();
+    if (exactOverride) return exactOverride;
+    const dayOverride = sessionClassOverrides?.[day]?.trim();
+    if (dayOverride) return dayOverride;
+    return String(selectedClassId || "").trim();
+  };
+
+  const entryClassIds = resolvedSchedule.entries
+    .map((e) => resolveEntryClassId(e.day, e.startTime))
+    .filter(Boolean);
+  const distinctClassIds = Array.from(new Set(entryClassIds));
+  const hasMultipleClasses = distinctClassIds.length > 1;
+
+  if (distinctClassIds.length === 0 || resolvedSchedule.entries.length === 0) {
     return {
-      maxCapacity,
+      maxCapacity: defaultMaxCapacity,
       peakOccupiedCount: 0,
       peakInclusiveCount: 0,
       isOverCapacity: false,
       isInclusiveFull: false,
       isBlockingOverCapacity: false,
+      hasMultipleClasses: false,
       dayDetails: [],
       warningMessage: null,
     };
   }
 
-  // Chỉ tính học sinh đang học ('studying') khác trong cùng lớp vào ghế đang chiếm dụng
-  const otherClassStudents = allStudents.filter(
-    (s) =>
-      s.class_id === selectedClassId &&
-      s.id !== excludeStudentId &&
-      (!s.status || s.status === "studying")
+  // Chỉ tính học sinh đang học ('studying') khác trong cơ sở vào ghế đang chiếm dụng
+  const otherStudyingStudents = allStudents.filter(
+    (s) => s.id !== excludeStudentId && (!s.status || s.status === "studying")
   );
 
   // Học sinh đang nghỉ học hoặc bảo lưu không chiếm ghế active khi chỉ chỉnh sửa thông tin/học phí
   const isInactiveExisting = Boolean(
     existingStudent &&
     (existingStudent.status === "dropped" || existingStudent.status === "reserved")
-  );
-  const isKeepingSameClass = Boolean(
-    existingStudent && existingStudent.class_id === selectedClassId
   );
 
   const dayDetails: DayCapacityDetail[] = [];
@@ -355,6 +377,14 @@ export function checkClassCapacityForSchedule(params: {
   const blockingDays: string[] = [];
 
   for (const entry of resolvedSchedule.entries) {
+    const entryClassId = resolveEntryClassId(entry.day, entry.startTime);
+    if (!entryClassId) continue;
+
+    const entryClass = classMap.get(entryClassId);
+    const entryMaxCapacity =
+      entryClass?.max_students && entryClass.max_students > 0 ? entryClass.max_students : 10;
+    const entryClassName = entryClass?.name || "";
+
     const studentEntries: Array<{
       id: string;
       name: string;
@@ -362,13 +392,14 @@ export function checkClassCapacityForSchedule(params: {
     }> = [];
     const boundaryPoints = new Set<number>([entry.startMin, entry.endMin]);
 
-    for (const st of otherClassStudents) {
+    for (const st of otherStudyingStudents) {
+      if (!studentAttendsClass(st, entryClassId)) continue;
       const { intervals } = getStudentShiftIntervalsOnDay(
         st,
         entry.day,
         entry.startMin,
         entry.endMin,
-        { fallbackToDefaultShift: true }
+        { fallbackToDefaultShift: true, targetClassId: entryClassId }
       );
       if (intervals.length > 0) {
         studentEntries.push({ id: st.id, name: st.name, intervals });
@@ -379,15 +410,21 @@ export function checkClassCapacityForSchedule(params: {
       }
     }
 
-    const existingIntervals =
-      isKeepingSameClass && existingStudent
-        ? getExistingStudentUnionIntervalsOnDay(
-            existingStudent,
-            entry.day,
-            entry.startMin,
-            entry.endMin
-          )
-        : [];
+    const existingIntervals = existingStudent
+      ? getExistingStudentUnionIntervalsOnDay(
+          existingStudent,
+          entry.day,
+          entry.startMin,
+          entry.endMin,
+          entryClassId
+        )
+      : [];
+    const isKeepingSameClassOnDay = Boolean(
+      existingStudent &&
+      (existingIntervals.length > 0 ||
+        (isScheduleUnchanged && studentAttendsClass(existingStudent, entryClassId)))
+    );
+
     for (const iv of existingIntervals) {
       boundaryPoints.add(iv.startMin);
       boundaryPoints.add(iv.endMin);
@@ -422,8 +459,8 @@ export function checkClassCapacityForSchedule(params: {
         peakStudentsOnDay = activeInSegment;
       }
 
-      if (activeInSegment.length >= maxCapacity) {
-        if (isInactiveExisting || (isKeepingSameClass && isScheduleUnchanged)) {
+      if (activeInSegment.length >= entryMaxCapacity) {
+        if (isInactiveExisting || (isKeepingSameClassOnDay && isScheduleUnchanged)) {
           continue;
         }
         const existingCoversSeg = existingIntervals.some(
@@ -436,7 +473,7 @@ export function checkClassCapacityForSchedule(params: {
     }
 
     const alreadyInSlot =
-      (isKeepingSameClass && isScheduleUnchanged) ||
+      (isKeepingSameClassOnDay && isScheduleUnchanged) ||
       (existingIntervals.length > 0 && !isBlockingDay);
     const countsSelfSeat = alreadyInSlot && !isInactiveExisting && Boolean(existingStudent);
     const inclusiveCountOnDay = countsSelfSeat ? peakCountOnDay + 1 : peakCountOnDay;
@@ -444,12 +481,13 @@ export function checkClassCapacityForSchedule(params: {
     if (peakCountOnDay > peakOccupied) peakOccupied = peakCountOnDay;
     if (inclusiveCountOnDay > peakInclusive) peakInclusive = inclusiveCountOnDay;
 
-    const isOver = peakCountOnDay >= maxCapacity;
-    const isIncFull = inclusiveCountOnDay >= maxCapacity;
+    const isOver = peakCountOnDay >= entryMaxCapacity;
+    const isIncFull = inclusiveCountOnDay >= entryMaxCapacity;
     const displayCountForWarn = isBlockingDay ? peakCountOnDay : inclusiveCountOnDay;
+    const classPrefix = hasMultipleClasses && entryClassName ? ` (${entryClassName})` : "";
     const dayLabel = resolvedSchedule.isUniformTime
-      ? `${entry.day} (${displayCountForWarn}/${maxCapacity} HS)`
-      : `${entry.day} ${entry.display} (${displayCountForWarn}/${maxCapacity} HS)`;
+      ? `${entry.day}${classPrefix} (${displayCountForWarn}/${entryMaxCapacity} HS)`
+      : `${entry.day}${classPrefix} ${entry.display} (${displayCountForWarn}/${entryMaxCapacity} HS)`;
 
     if (isOver) {
       hasOverload = true;
@@ -465,11 +503,13 @@ export function checkClassCapacityForSchedule(params: {
 
     dayDetails.push({
       day: entry.day,
+      classId: entryClassId,
+      className: entryClassName || undefined,
       timeRangeDisplay: entry.display,
       occupiedCount: peakCountOnDay,
       inclusiveOccupiedCount: inclusiveCountOnDay,
-      maxCapacity,
-      remainingSlots: Math.max(0, maxCapacity - inclusiveCountOnDay),
+      maxCapacity: entryMaxCapacity,
+      remainingSlots: Math.max(0, entryMaxCapacity - inclusiveCountOnDay),
       isOverCapacity: isOver,
       isInclusiveFull: isIncFull,
       isBlockingOverCapacity: isBlockingDay,
@@ -480,18 +520,21 @@ export function checkClassCapacityForSchedule(params: {
 
   let warningMsg: string | null = null;
   if (hasBlockingOverload) {
-    warningMsg = `Ca học này đã đầy sĩ số vào: ${blockingDays.join(", ")}. Sĩ số tối đa của lớp là ${maxCapacity} học sinh/ca!`;
+    warningMsg = hasMultipleClasses
+      ? `Ca học này đã đầy sĩ số vào: ${blockingDays.join(", ")}. Vui lòng đổi lớp hoặc đổi khung giờ buổi bị đầy!`
+      : `Ca học này đã đầy sĩ số vào: ${blockingDays.join(", ")}. Sĩ số tối đa của lớp là ${defaultMaxCapacity} học sinh/ca!`;
   } else if (hasInclusiveFull || hasOverload) {
     warningMsg = `Ca học hiện đã đủ sĩ số (${overloadedDays.join(", ")}), nhưng học sinh đang ở sẵn ca này nên vẫn lưu được học phí, chiết khấu và thông tin.`;
   }
 
   return {
-    maxCapacity,
+    maxCapacity: defaultMaxCapacity,
     peakOccupiedCount: peakOccupied,
     peakInclusiveCount: peakInclusive,
     isOverCapacity: hasOverload,
     isInclusiveFull: hasInclusiveFull,
     isBlockingOverCapacity: hasBlockingOverload,
+    hasMultipleClasses,
     timeRangeDisplay: resolvedSchedule.timeRangeDisplay,
     dayDetails,
     warningMessage: warningMsg,

@@ -11,6 +11,7 @@ import {
   resolveFormScheduleEntries,
   sanitizeStudyTimeDetail,
 } from "@/lib/scheduleDetailParser";
+import { extractPerSessionClassOverrides } from "@/lib/studentShiftMatcher";
 
 export const FALLBACK_SCHEDULE_PRESETS: SchedulePreset[] = [
   {
@@ -105,6 +106,7 @@ export interface InitialFormScheduleState {
   fixedSessionTime: string;
   selectedPresetId: string | null;
   selectedPresetName: string;
+  sessionClassOverrides: Record<string, string>;
 }
 
 export function buildEditScheduleState(
@@ -118,6 +120,7 @@ export function buildEditScheduleState(
       fixedSessionTime: sanitizeStudyTimeDetail(studentToEdit.study_time_detail),
       selectedPresetId: null,
       selectedPresetName: "",
+      sessionClassOverrides: {},
     };
   }
 
@@ -224,6 +227,10 @@ export function buildEditScheduleState(
     fixedSessionTime,
     selectedPresetId: matchedPreset?.id || null,
     selectedPresetName: matchedPreset?.name || "",
+    sessionClassOverrides: extractPerSessionClassOverrides(
+      studentToEdit.schedule_details_json,
+      studentToEdit.class_id
+    ),
   };
 }
 
@@ -250,6 +257,7 @@ export function buildCreateScheduleState(params: {
         fixedSessionTime: classSched.timeRange,
         selectedPresetId: matchedPreset?.id || null,
         selectedPresetName: matchedPreset?.name || "",
+        sessionClassOverrides: {},
       };
     }
   }
@@ -270,6 +278,7 @@ export function buildCreateScheduleState(params: {
       ),
       selectedPresetId: defaultPreset.id,
       selectedPresetName: defaultPreset.name,
+      sessionClassOverrides: {},
     };
   }
 
@@ -346,5 +355,6 @@ export function buildCreateScheduleState(params: {
     fixedSessionTime: timeRange,
     selectedPresetId: null,
     selectedPresetName: "",
+    sessionClassOverrides: {},
   };
 }

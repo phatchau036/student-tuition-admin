@@ -8,7 +8,11 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { timeToMinutes, studentOverlapsShiftOnDay } from "@/lib/shiftDetection";
+import {
+  timeToMinutes,
+  studentAttendsClass,
+  studentOverlapsShiftOnDay,
+} from "@/lib/shiftDetection";
 import {
   DAYS_OF_WEEK,
   type DbRow,
@@ -38,12 +42,18 @@ import { createLogger } from "@/lib/logger";
 const log = createLogger("api/teacher");
 
 function studentMatchesShift(
-  st: { schedule_details_json?: string; registered_days?: string; study_time_detail?: string },
+  st: {
+    class_id?: string;
+    schedule_details_json?: string;
+    registered_days?: string;
+    study_time_detail?: string;
+  },
   day: string,
   shiftStart: string,
-  shiftEnd: string
+  shiftEnd: string,
+  targetClassId?: string
 ): boolean {
-  return studentOverlapsShiftOnDay(st, day, shiftStart, shiftEnd);
+  return studentOverlapsShiftOnDay(st, day, shiftStart, shiftEnd, false, targetClassId);
 }
 
 // API phục vụ Trang Giáo viên: Xem ca dạy, học sinh, phát hiện học sinh học bù và nâng level
@@ -306,19 +316,29 @@ export async function handleTeacherGet(req: Request) {
       // Sắp xếp các ca dạy trong ngày theo giờ bắt đầu tăng dần
       shifts.sort((a, b) => timeToMinutes(a.start_time) - timeToMinutes(b.start_time));
 
-      // Ghép học sinh thuộc ca dạy
+      // Ghép học sinh thuộc ca dạy (hỗ trợ học sinh ghi đè lớp theo từng buổi)
       for (const shift of shifts) {
         for (const st of allActiveStudentsRes.rows) {
-          if (st.class_id === shift.class_id || (!st.class_id && st.teacher_id === teacherId)) {
+          const stObj = st as unknown as DbRow;
+          const attendsShiftClass = studentAttendsClass(stObj, shift.class_id);
+          const isUnassignedDirect = !st.class_id && st.teacher_id === teacherId;
+          if (attendsShiftClass || isUnassignedDirect) {
             if (
-              studentMatchesShift(st as unknown as DbRow, day, shift.start_time, shift.end_time)
+              studentMatchesShift(
+                stObj,
+                day,
+                shift.start_time,
+                shift.end_time,
+                attendsShiftClass ? shift.class_id : undefined
+              )
             ) {
               const slotInfo = resolveStudentShiftSlotOnDay(
-                st as unknown as DbRow,
+                stObj,
                 day,
                 shift.start_time,
                 defaultSessionMin,
-                shift.end_time
+                shift.end_time,
+                attendsShiftClass ? shift.class_id : undefined
               );
               shift.students.push({
                 id: String(st.id),

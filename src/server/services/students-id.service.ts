@@ -133,6 +133,7 @@ export async function handleStudentsIdPut(
         tuitionPackageId: nextPkgId && nextPkgId !== prevPkgId ? nextPkgId : undefined,
         classId: nextClassId && nextClassId !== prevClassId ? nextClassId : undefined,
         teacherId: nextTeacherId && nextTeacherId !== prevTeacherId ? nextTeacherId : undefined,
+        scheduleDetailsJson: scheduleChanged ? String(schedule_details_json || "[]") : undefined,
       });
       if (catalogError) {
         return NextResponse.json({ success: false, message: catalogError }, { status: 400 });

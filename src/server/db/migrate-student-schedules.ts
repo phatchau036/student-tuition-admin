@@ -17,6 +17,7 @@ interface ScheduleRowItem {
   day?: string;
   start_time?: string;
   end_time?: string;
+  class_id?: string;
 }
 
 export async function healStaleStudentSchedules(db: Client): Promise<void> {
@@ -91,14 +92,30 @@ export async function healStaleStudentSchedules(db: Client): Promise<void> {
         continue;
       }
 
+      const existingClassByDayTime = new Map<string, string>();
+      const existingClassByDay = new Map<string, string>();
+      for (const it of currentItems) {
+        const cid = it?.class_id ? String(it.class_id).trim() : "";
+        const normDay = normalizeDayOfWeek(String(it?.day || ""));
+        if (!cid || !normDay) continue;
+        if (it?.start_time) existingClassByDayTime.set(`${normDay}|${it.start_time}`, cid);
+        if (!existingClassByDay.has(normDay)) existingClassByDay.set(normDay, cid);
+      }
+
       const nextJson = JSON.stringify(
-        resolved.entries.map((entry, idx) => ({
-          id: String(idx + 1),
-          day: entry.day,
-          start_time: entry.startTime,
-          end_time: entry.endTime,
-          hours: entry.hours,
-        }))
+        resolved.entries.map((entry, idx) => {
+          const preservedClassId =
+            existingClassByDayTime.get(`${entry.day}|${entry.startTime}`) ||
+            existingClassByDay.get(entry.day);
+          return {
+            id: String(idx + 1),
+            day: entry.day,
+            start_time: entry.startTime,
+            end_time: entry.endTime,
+            hours: entry.hours,
+            ...(preservedClassId ? { class_id: preservedClassId } : {}),
+          };
+        })
       );
 
       await db.execute({

@@ -92,6 +92,8 @@ export interface Student {
   class_name?: string;
   class_room?: string;
   class_teacher_assignments_json?: string;
+  extra_class_ids?: string[];
+  extra_class_summary?: Array<{ class_id: string; class_name: string; days: string[] }>;
 
   // Lịch học & thời lượng hàng tuần:
   start_date?: string; // Ngày bắt đầu đăng ký học (YYYY-MM-DD)

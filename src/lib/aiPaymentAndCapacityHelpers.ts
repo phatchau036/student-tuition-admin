@@ -176,11 +176,12 @@ export async function checkAiClassScheduleCapacity(params: {
   const className = String(cls.name || classId);
 
   const stRes = await db.execute({
-    sql: `SELECT id, name, registered_days, study_time_detail, schedule_details_json,
+    sql: `SELECT id, name, class_id, registered_days, study_time_detail, schedule_details_json,
                  sessions_per_week, hours_per_week
           FROM students
-          WHERE class_id = ? AND COALESCE(status, 'studying') = 'studying'`,
-    args: [classId],
+          WHERE (class_id = ? OR schedule_details_json LIKE ?)
+            AND COALESCE(status, 'studying') = 'studying'`,
+    args: [classId, `%"class_id":"${classId}"%`],
   });
 
   const activePeers = stRes.rows.filter(
@@ -219,7 +220,8 @@ export async function checkAiClassScheduleCapacity(params: {
         peer as unknown as Student,
         slot.day,
         startMin,
-        endMin
+        endMin,
+        { targetClassId: classId }
       );
       if (intervals.length > 0) {
         occupancyItems.push({ item: { id: String(peer.id) }, intervals });

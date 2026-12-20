@@ -15,6 +15,8 @@ export interface ParsedStudentSchedule {
   day: string;
   hourSlot: string;
   timeDetail: string;
+  classId?: string;
+  className?: string;
   subjectName?: string;
   detectedTeacherId?: string;
   matchedTeacherIds?: string[];
@@ -22,6 +24,13 @@ export interface ParsedStudentSchedule {
   endTime?: string;
   durationMinutes?: number;
   coveredHours?: string[];
+}
+
+export interface ClassTeacherMeta {
+  id: string;
+  name?: string;
+  teacher_id?: string;
+  teacher_assignments_json?: string;
 }
 
 function calculateCoveredHourSlots(startMin: number, endMin: number): string[] {
@@ -50,6 +59,7 @@ function detectSubjectInText(seg: string): string | undefined {
 
 export function parseStudentScheduleSlots(
   student: {
+    class_id?: string;
     schedule_details_json?: string;
     study_time_detail?: string;
     registered_days?: string;
@@ -60,7 +70,8 @@ export function parseStudentScheduleSlots(
     sessions_per_week?: number;
     hours_per_week?: number;
   },
-  availableTeachers: Array<{ id: string; name: string }> = []
+  availableTeachers: Array<{ id: string; name: string }> = [],
+  classesById?: Record<string, ClassTeacherMeta>
 ): ParsedStudentSchedule[] {
   const results: ParsedStudentSchedule[] = [];
 
@@ -91,30 +102,44 @@ export function parseStudentScheduleSlots(
   const findClassTeachersForSlot = (
     day: string,
     slotStartMin: number,
-    slotEndMin: number
+    slotEndMin: number,
+    overrideClassId?: string
   ): string[] => {
-    if (!student.class_teacher_assignments_json) return [];
-    try {
-      const assignments = JSON.parse(student.class_teacher_assignments_json);
-      if (!Array.isArray(assignments)) return [];
-      const toMin = (t: string) => {
-        const [h, m] = String(t || "0:0")
-          .split(":")
-          .map(Number);
-        return (h || 0) * 60 + (m || 0);
-      };
-      const effectiveEnd = slotEndMin > slotStartMin ? slotEndMin : slotStartMin + 60;
-      const matched = assignments.filter((a: DbRow) => {
-        if (!doesScheduleDayMatch(a.day, day)) return false;
-        if (!a.start_time || !a.end_time) return true;
-        return (
-          Math.max(slotStartMin, toMin(a.start_time)) < Math.min(effectiveEnd, toMin(a.end_time))
-        );
-      });
-      return matched.map((m: DbRow) => String(m.teacher_id || "")).filter(Boolean);
-    } catch {
-      return [];
+    const effClassId = overrideClassId || student.class_id || "";
+    const meta = effClassId && classesById ? classesById[effClassId] : undefined;
+    const rawAssignments =
+      meta?.teacher_assignments_json !== undefined
+        ? meta.teacher_assignments_json
+        : !overrideClassId || overrideClassId === student.class_id
+          ? student.class_teacher_assignments_json
+          : undefined;
+    if (rawAssignments) {
+      try {
+        const assignments = JSON.parse(rawAssignments);
+        if (Array.isArray(assignments) && assignments.length > 0) {
+          const toMin = (t: string) => {
+            const [h, m] = String(t || "0:0")
+              .split(":")
+              .map(Number);
+            return (h || 0) * 60 + (m || 0);
+          };
+          const effectiveEnd = slotEndMin > slotStartMin ? slotEndMin : slotStartMin + 60;
+          const matched = assignments.filter((a: DbRow) => {
+            if (!doesScheduleDayMatch(a.day, day)) return false;
+            if (!a.start_time || !a.end_time) return true;
+            return (
+              Math.max(slotStartMin, toMin(a.start_time)) <
+              Math.min(effectiveEnd, toMin(a.end_time))
+            );
+          });
+          const ids = matched.map((m: DbRow) => String(m.teacher_id || "")).filter(Boolean);
+          if (ids.length > 0) return ids;
+        }
+      } catch {
+        /* fallback below */
+      }
     }
+    return meta?.teacher_id ? [String(meta.teacher_id)] : [];
   };
 
   const detectedTeacherFromNote = detectTeacher(
@@ -147,13 +172,17 @@ export function parseStudentScheduleSlots(
           const endStr = `${String(endH).padStart(2, "0")}:${String(endM).padStart(2, "0")}`;
 
           const slotHourStr = `${String(startH).padStart(2, "0")}h`;
-          const classTeachers = findClassTeachersForSlot(normalizedDay, sMin, eMin);
+          const effClassId =
+            (item?.class_id && String(item.class_id).trim()) || student.class_id || undefined;
+          const classTeachers = findClassTeachersForSlot(normalizedDay, sMin, eMin, effClassId);
           const covered = calculateCoveredHourSlots(sMin, eMin);
 
           results.push({
             day: normalizedDay,
             hourSlot: slotHourStr,
             timeDetail: `${startStr} - ${endStr}`,
+            classId: effClassId,
+            className: effClassId && classesById?.[effClassId]?.name,
             detectedTeacherId: detectedTeacherFromNote || classTeachers[0],
             matchedTeacherIds: classTeachers.length > 0 ? classTeachers : undefined,
             startTime: startStr,
@@ -205,6 +234,8 @@ export function parseStudentScheduleSlots(
         day: entry.day,
         hourSlot: `${String(startH).padStart(2, "0")}h`,
         timeDetail: entry.display,
+        classId: student.class_id || undefined,
+        className: student.class_id && classesById?.[student.class_id]?.name,
         subjectName: segSubject,
         detectedTeacherId: teacherInSeg || classTeachers[0],
         matchedTeacherIds: classTeachers.length > 0 ? classTeachers : undefined,

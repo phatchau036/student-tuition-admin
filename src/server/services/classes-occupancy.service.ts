@@ -30,10 +30,12 @@ const log = createLogger("api/classes/occupancy");
 // Trích xuất giờ bắt đầu và kết thúc học trong ngày của học sinh theo đúng Thứ (dùng studentShiftMatcher SSOT)
 function getStudentStudyTimeForDay(
   st: DbRow,
-  dayName: string
+  dayName: string,
+  targetClassId?: string
 ): { start_time: string; end_time: string } {
   const { intervals } = getStudentShiftIntervalsOnDay(
     {
+      class_id: st.class_id ? String(st.class_id) : "",
       registered_days: String(st.registered_days || ""),
       study_time_detail: String(st.study_time_detail || ""),
       schedule_details_json: String(st.schedule_details_json || "[]"),
@@ -41,7 +43,7 @@ function getStudentStudyTimeForDay(
     dayName,
     0,
     24 * 60,
-    { fallbackToDefaultShift: true }
+    { fallbackToDefaultShift: true, targetClassId }
   );
   if (intervals.length > 0) {
     const first = intervals[0];
@@ -229,14 +231,12 @@ export async function handleClassesOccupancyGet(req: Request) {
               role: "Đứng lớp",
             }));
 
-      // Học sinh chính khóa có lịch vào ngày này (dùng studentShiftMatcher SSOT)
-      const classStudents = studentsRes.rows.filter(
-        (st: DbRow) => String(st.class_id || "") === cId
-      );
-      const classStudentsWithIntervals = classStudents
+      // Học sinh chính khóa có lịch vào ngày này tại đúng lớp cId (hỗ trợ ghi đè lớp theo buổi)
+      const classStudentsWithIntervals = studentsRes.rows
         .map((st: DbRow) => {
           const { intervals } = getStudentShiftIntervalsOnDay(
             {
+              class_id: st.class_id ? String(st.class_id) : "",
               registered_days: String(st.registered_days || ""),
               study_time_detail: String(st.study_time_detail || ""),
               schedule_details_json: String(st.schedule_details_json || "[]"),
@@ -244,7 +244,7 @@ export async function handleClassesOccupancyGet(req: Request) {
             dayName,
             0,
             24 * 60,
-            { fallbackToDefaultShift: true }
+            { fallbackToDefaultShift: true, targetClassId: cId }
           );
           return { st, intervals };
         })
@@ -328,7 +328,7 @@ export async function handleClassesOccupancyGet(req: Request) {
         kind: "regular" | "makeup";
       }> = [
         ...classStudentsOnDay.map((st: DbRow, idx: number) => {
-          const { start_time, end_time } = getStudentStudyTimeForDay(st, dayName);
+          const { start_time, end_time } = getStudentStudyTimeForDay(st, dayName, cId);
           return {
             id: admin ? String(st.id) : `anon-reg-${idx}`,
             name: admin ? String(st.name) : "",

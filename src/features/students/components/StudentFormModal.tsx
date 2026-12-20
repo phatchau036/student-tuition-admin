@@ -14,7 +14,11 @@ import {
   ClassRoom,
 } from "@/lib/types";
 import { calculateStudentTuition, formatVND, getTodayDateStr } from "@/lib/tuition";
-import { checkClassCapacityForSchedule } from "@/lib/shiftDetection";
+import {
+  checkClassCapacityForSchedule,
+  serializeSessionClassOverrides,
+} from "@/lib/shiftDetection";
+import { PerSessionClassSelector } from "./PerSessionClassSelector";
 import {
   normalizeDayOfWeek,
   parseExplicitTimeRangeMinutes,
@@ -128,12 +132,15 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
   const [sessionHours, setSessionHours] = useState<number>(1.5); // Thời lượng mỗi buổi theo kiểu lịch
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const [selectedPresetName, setSelectedPresetName] = useState<string>("");
+  const [sessionClassOverrides, setSessionClassOverrides] = useState<Record<string, string>>({});
+  const [showPerSessionClassOverride, setShowPerSessionClassOverride] = useState(false);
   const [hasTouchedSchedule, setHasTouchedSchedule] = useState(false);
   const [allowOverCapacityOverride, setAllowOverCapacityOverride] = useState(false);
   const [initialScheduleBaseline, setInitialScheduleBaseline] = useState<{
     classId: string;
     daysKey: string;
     sessionTime: string;
+    overridesKey: string;
   } | null>(null);
 
   // Discount
@@ -248,10 +255,13 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       setSelectedPresetId(sched.selectedPresetId);
       setSelectedPresetName(sched.selectedPresetName);
       setFixedSessionTime(sched.fixedSessionTime);
+      setSessionClassOverrides(sched.sessionClassOverrides);
+      setShowPerSessionClassOverride(Object.keys(sched.sessionClassOverrides).length > 0);
       setInitialScheduleBaseline({
         classId: effectiveClassId,
         daysKey: sched.selectedDays.join("|"),
         sessionTime: sched.fixedSessionTime.trim(),
+        overridesKey: serializeSessionClassOverrides(sched.sessionClassOverrides, effectiveClassId),
       });
 
       setIsDiscountEnabled(Boolean(studentToEdit.is_discount_enabled));
@@ -292,6 +302,8 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
       setSelectedPresetId(sched.selectedPresetId);
       setSelectedPresetName(sched.selectedPresetName);
       setFixedSessionTime(sched.fixedSessionTime);
+      setSessionClassOverrides({});
+      setShowPerSessionClassOverride(false);
       setInitialScheduleBaseline(null);
 
       setIsDiscountEnabled(false);
@@ -386,14 +398,18 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     initialScheduleBaseline &&
     classId === initialScheduleBaseline.classId &&
     selectedDays.map((d) => normalizeDayOfWeek(d)).join("|") === initialScheduleBaseline.daysKey &&
-    sanitizeStudyTimeDetail(fixedSessionTime) === initialScheduleBaseline.sessionTime
+    sanitizeStudyTimeDetail(fixedSessionTime) === initialScheduleBaseline.sessionTime &&
+    serializeSessionClassOverrides(sessionClassOverrides, classId) ===
+      initialScheduleBaseline.overridesKey
   );
 
-  // Kiểm tra sĩ số thực tế theo ca & ngày hiệu lực của lớp học được chọn
+  // Kiểm tra sĩ số thực tế theo ca & ngày hiệu lực của lớp học được chọn (hỗ trợ ghi đè lớp theo buổi)
   const classCapacityCheck = React.useMemo(() => {
-    if (!classId) return null;
+    const hasOverrideClass = Object.values(sessionClassOverrides).some(Boolean);
+    if (!classId && !hasOverrideClass) return null;
     return checkClassCapacityForSchedule({
       selectedClassId: classId,
+      sessionClassOverrides,
       selectedDays,
       sessionTimeStr: fixedSessionTime,
       fallbackSessionHours: sessionHours,
@@ -405,6 +421,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     });
   }, [
     classId,
+    sessionClassOverrides,
     selectedDays,
     fixedSessionTime,
     sessionHours,
@@ -479,13 +496,18 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     const finalHours = effectiveSchedule.totalHoursPerWeek;
     const finalRegisteredDays = effectiveSchedule.effectiveDays.join(", ");
 
-    const autoItems: ScheduleItem[] = effectiveSchedule.entries.map((entry, idx) => ({
-      id: String(idx + 1),
-      day: entry.day,
-      start_time: entry.startTime,
-      end_time: entry.endTime,
-      hours: entry.hours,
-    }));
+    const autoItems: ScheduleItem[] = effectiveSchedule.entries.map((entry, idx) => {
+      const overrideCid = sessionClassOverrides[entry.day]?.trim();
+      const extraClassId = overrideCid && overrideCid !== classId ? overrideCid : undefined;
+      return {
+        id: String(idx + 1),
+        day: entry.day,
+        start_time: entry.startTime,
+        end_time: entry.endTime,
+        hours: entry.hours,
+        ...(extraClassId ? { class_id: extraClassId } : {}),
+      };
+    });
 
     const finalPresetName = activePresetId
       ? effectivePresets.find((p) => p.id === activePresetId)?.name || selectedPresetName || ""
@@ -1025,6 +1047,25 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
               </div>
             </div>
 
+            {/* TÙY CHỌN GHI ĐÈ LỚP RIÊNG THEO TỪNG BUỔI */}
+            <PerSessionClassSelector
+              days={effectiveSchedule.effectiveDays}
+              defaultClassId={classId}
+              classes={classes}
+              overrides={sessionClassOverrides}
+              isOpen={showPerSessionClassOverride}
+              onToggle={(nextOpen) => setShowPerSessionClassOverride(nextOpen)}
+              onChangeOverride={(day, nextClassId) => {
+                setAllowOverCapacityOverride(false);
+                setSessionClassOverrides((prev) => {
+                  const next = { ...prev };
+                  if (!nextClassId || nextClassId === classId) delete next[day];
+                  else next[day] = nextClassId;
+                  return next;
+                });
+              }}
+            />
+
             {/* CẢNH BÁO / THÔNG TIN SĨ SỐ CA HỌC CỦA LỚP */}
             {classCapacityCheck && (
               <div
@@ -1126,6 +1167,11 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
                             {displayCount}/{dayItem.maxCapacity}
                           </span>
                         </div>
+                        {classCapacityCheck.hasMultipleClasses && dayItem.className && (
+                          <span className="text-[9.5px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50/90 dark:bg-indigo-950/60 px-1.5 py-0.5 rounded mb-1 block truncate">
+                            {dayItem.className}
+                          </span>
+                        )}
                         {!effectiveSchedule.isUniformTime && dayItem.timeRangeDisplay && (
                           <span className="text-[9.5px] font-mono text-slate-500 dark:text-slate-400 mb-1 block">
                             {dayItem.timeRangeDisplay}

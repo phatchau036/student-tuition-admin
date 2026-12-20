@@ -613,8 +613,11 @@ export async function handleMakeupsPost(req: Request) {
         }
 
         const studentsInClassRes = await db.execute({
-          sql: "SELECT id, registered_days, study_time_detail, schedule_details_json FROM students WHERE class_id = ? AND (status IS NULL OR status = '' OR status = 'studying')",
-          args: [targetClassId],
+          sql: `SELECT id, class_id, registered_days, study_time_detail, schedule_details_json
+                FROM students
+                WHERE (class_id = ? OR schedule_details_json LIKE ?)
+                  AND (status IS NULL OR status = '' OR status = 'studying')`,
+          args: [targetClassId, `%"class_id":"${targetClassId}"%`],
         });
         const makeupsInClassRes = await db.execute({
           sql: "SELECT id, makeup_time, makeup_start_time, makeup_end_time FROM makeup_classes WHERE makeup_date = ? AND class_id = ? AND id != ? AND status IN ('scheduled', 'completed')",
@@ -628,6 +631,7 @@ export async function handleMakeupsPost(req: Request) {
         for (const st of studentsInClassRes.rows) {
           const { intervals } = getStudentShiftIntervalsOnDay(
             {
+              class_id: st.class_id ? String(st.class_id) : "",
               registered_days: String(st.registered_days || ""),
               study_time_detail: String(st.study_time_detail || ""),
               schedule_details_json: String(st.schedule_details_json || "[]"),
@@ -635,7 +639,7 @@ export async function handleMakeupsPost(req: Request) {
             dayName,
             candStartMin,
             candEndMin,
-            { fallbackToDefaultShift: true }
+            { fallbackToDefaultShift: true, targetClassId: String(targetClassId) }
           );
           if (intervals.length > 0) {
             occupancyItems.push({ item: { id: `reg-${st.id}` }, intervals });

@@ -64,13 +64,15 @@ export async function handleClassesGet(req: Request) {
 
     const res = await db.execute({ sql, args });
 
-    // Lấy danh sách học sinh tóm tắt của từng lớp
+    // Lấy danh sách học sinh tóm tắt của từng lớp (bao gồm cả HS học ghép qua ghi đè lớp theo buổi)
     const classes = [];
     for (const row of res.rows) {
       const classId = String(row.id);
       const studentsRes = await db.execute({
-        sql: `SELECT id, name, phone FROM students WHERE class_id = ? AND status != 'dropped'`,
-        args: [classId],
+        sql: `SELECT DISTINCT id, name, phone FROM students
+              WHERE (class_id = ? OR schedule_details_json LIKE ?)
+                AND COALESCE(NULLIF(status, ''), 'studying') != 'dropped'`,
+        args: [classId, `%"class_id":"${classId}"%`],
       });
 
       classes.push({
@@ -93,7 +95,7 @@ export async function handleClassesGet(req: Request) {
         color: row.color ? String(row.color) : "indigo",
         note: row.note ? String(row.note) : "",
         status: (row.status as "active" | "closed") || "active",
-        student_count: Number(row.student_count || 0),
+        student_count: studentsRes.rows.length,
         students: studentsRes.rows.map((st) => ({
           id: String(st.id),
           name: String(st.name),
@@ -339,11 +341,39 @@ export async function handleClassesDelete(req: Request) {
     const scopeCheck = await assertEntityInAdminScope("classes", String(id), auth.admin!);
     if (!scopeCheck.ok) return scopeCheck.errorResponse;
 
-    // Gỡ class_id khỏi học sinh
+    // Gỡ class_id khỏi học sinh (cả lớp chính lẫn ghi đè lớp theo buổi trong schedule_details_json)
     await db.execute({
       sql: `UPDATE students SET class_id = NULL WHERE class_id = ?`,
       args: [id],
     });
+    const overriddenRes = await db.execute({
+      sql: `SELECT id, schedule_details_json FROM students WHERE schedule_details_json LIKE ?`,
+      args: [`%"class_id":"${id}"%`],
+    });
+    for (const st of overriddenRes.rows) {
+      try {
+        const items = JSON.parse(String(st.schedule_details_json || "[]"));
+        if (!Array.isArray(items)) continue;
+        let changed = false;
+        const cleaned = items.map((item: Record<string, unknown>) => {
+          if (item && String(item.class_id || "").trim() === id) {
+            changed = true;
+            const copy = { ...item };
+            delete copy.class_id;
+            return copy;
+          }
+          return item;
+        });
+        if (changed) {
+          await db.execute({
+            sql: `UPDATE students SET schedule_details_json = ? WHERE id = ?`,
+            args: [JSON.stringify(cleaned), String(st.id)],
+          });
+        }
+      } catch {
+        /* Bỏ qua JSON lỗi */
+      }
+    }
 
     // Xóa lớp
     await db.execute({

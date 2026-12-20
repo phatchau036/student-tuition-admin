@@ -24,6 +24,7 @@ export {
 
 export function resolveStudentShiftSlotOnDay(
   st: {
+    class_id?: unknown;
     schedule_details_json?: unknown;
     study_time_detail?: unknown;
     registered_days?: unknown;
@@ -33,7 +34,8 @@ export function resolveStudentShiftSlotOnDay(
   day: string,
   fallbackShiftStart?: string,
   defaultSessionMinutes = 90,
-  fallbackShiftEnd?: string
+  fallbackShiftEnd?: string,
+  targetClassId?: string
 ): { time_label: string; start_time?: string; end_time?: string; planned_minutes: number } {
   const sessions = Number(st.sessions_per_week || 0);
   const hours = Number(st.hours_per_week || 0);
@@ -50,7 +52,12 @@ export function resolveStudentShiftSlotOnDay(
     ? Math.max(fbMin + 15, timeToMinutes(fallbackShiftEnd))
     : fbMin + defaultSessionMinutes;
 
-  let jsonEntries: Array<{ day?: string; start_time?: string; end_time?: string }> = [];
+  let jsonEntries: Array<{
+    day?: string;
+    start_time?: string;
+    end_time?: string;
+    class_id?: string;
+  }> = [];
   if (st.schedule_details_json) {
     try {
       const parsed = JSON.parse(String(st.schedule_details_json));
@@ -60,9 +67,14 @@ export function resolveStudentShiftSlotOnDay(
     }
   }
 
-  const matchedJson = jsonEntries.filter(
-    (it) => it?.day && doesScheduleDayMatch(String(it.day), day) && it.start_time
-  );
+  const cleanTargetClassId = targetClassId ? String(targetClassId).trim() : "";
+  const baseClassId = st.class_id ? String(st.class_id).trim() : "";
+  const matchedJson = jsonEntries.filter((it) => {
+    if (!it?.day || !doesScheduleDayMatch(String(it.day), day) || !it.start_time) return false;
+    if (!cleanTargetClassId) return true;
+    const effCid = String(it.class_id || "").trim() || baseClassId;
+    return effCid === cleanTargetClassId;
+  });
   if (matchedJson.length > 0) {
     const picked = hasFallbackStart
       ? matchedJson.find(

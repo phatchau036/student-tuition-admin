@@ -16,6 +16,7 @@ export interface ScheduleItem {
   start_time: string; // "09:00", "18:00"
   end_time: string; // "10:30", "20:00"
   hours: number; // 1.5, 3, 1
+  class_id?: string; // Tùy chọn: ghi đè lớp riêng cho buổi này (mặc định dùng students.class_id)
 }
 
 export interface TimeSlot {

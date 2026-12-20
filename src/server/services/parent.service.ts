@@ -245,17 +245,44 @@ export async function handleParentPost(req: Request) {
         string,
         Array<{ id: string; name: string; phone: string }>
       >();
+      const classesBySchoolMap = new Map<
+        string,
+        Record<
+          string,
+          { id: string; name?: string; teacher_id?: string; teacher_assignments_json?: string }
+        >
+      >();
       if (distinctSchoolIds.length > 0) {
         const scPlaceholders = distinctSchoolIds.map(() => "?").join(",");
-        const tcRes = await db.execute({
-          sql: `SELECT id, name, phone, school_id FROM teachers WHERE is_active = 1 AND school_id IN (${scPlaceholders})`,
-          args: distinctSchoolIds,
-        });
+        const [tcRes, clsRes] = await Promise.all([
+          db.execute({
+            sql: `SELECT id, name, phone, school_id FROM teachers WHERE is_active = 1 AND school_id IN (${scPlaceholders})`,
+            args: distinctSchoolIds,
+          }),
+          db.execute({
+            sql: `SELECT id, name, teacher_id, teacher_assignments_json, school_id FROM classes WHERE school_id IN (${scPlaceholders})`,
+            args: distinctSchoolIds,
+          }),
+        ]);
         for (const t of tcRes.rows) {
           const sid = String(t.school_id || resolvedSchoolId);
           const list = teachersBySchoolMap.get(sid) || [];
           list.push({ id: String(t.id), name: String(t.name), phone: String(t.phone || "") });
           teachersBySchoolMap.set(sid, list);
+        }
+        for (const c of clsRes.rows) {
+          const sid = String(c.school_id || resolvedSchoolId);
+          const map = classesBySchoolMap.get(sid) || {};
+          const cid = String(c.id);
+          map[cid] = {
+            id: cid,
+            name: c.name ? String(c.name) : undefined,
+            teacher_id: c.teacher_id ? String(c.teacher_id) : undefined,
+            teacher_assignments_json: c.teacher_assignments_json
+              ? String(c.teacher_assignments_json)
+              : undefined,
+          };
+          classesBySchoolMap.set(sid, map);
         }
       }
 
@@ -266,6 +293,7 @@ export async function handleParentPost(req: Request) {
         const stSchoolId = String(st.school_id || resolvedSchoolId);
         const stSchoolCfg = schoolCfgMap.get(stSchoolId) || schoolCfg;
         const schoolTeachers = teachersBySchoolMap.get(stSchoolId) || [];
+        const schoolClassesById = classesBySchoolMap.get(stSchoolId) || {};
         const teacherResolved = resolveStudentTeachers(
           {
             teacher_id: st.teacher_id ? String(st.teacher_id) : undefined,
@@ -278,7 +306,8 @@ export async function handleParentPost(req: Request) {
             schedule_details_json: String(st.schedule_details_json || "[]"),
             registered_days: String(st.registered_days || ""),
           },
-          schoolTeachers
+          schoolTeachers,
+          schoolClassesById
         );
         const resolvedTeacherName =
           teacherResolved.teacherDisplay && teacherResolved.teacherDisplay !== "Chưa gán GV"

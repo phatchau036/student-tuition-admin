@@ -155,8 +155,8 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
   }, [zoomSlot, hasOverlayModalOpen]);
 
   const matrixData = useMemo(
-    () => buildScheduleMatrixData(students, teachers),
-    [students, teachers]
+    () => buildScheduleMatrixData(students, teachers, classes),
+    [students, teachers, classes]
   );
 
   const unassignedStudentIds = useMemo(() => {
@@ -196,7 +196,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
     return count;
   }, [students, unassignedStudentIds]);
 
-  const isStudentMatched = (st: Student) => {
+  const isStudentMatched = (st: Student, effectiveClassId?: string) => {
     if (isHotspotMode) {
       const isUnassigned = unassignedStudentIds.has(st.id);
       const isOverdue = st.status !== "reserved" && Boolean(st.is_overdue);
@@ -206,7 +206,10 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
       if (selectedPaymentStatusFilter === "paid" && st.payment_status !== "paid") return false;
       if (selectedPaymentStatusFilter === "unpaid" && st.payment_status === "paid") return false;
     }
-    if (selectedClassFilter !== "all" && st.class_id !== selectedClassFilter) {
+    if (
+      selectedClassFilter !== "all" &&
+      (effectiveClassId || st.class_id || "") !== selectedClassFilter
+    ) {
       return false;
     }
     if (!searchQuery.trim()) return true;
@@ -301,7 +304,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
             if (selectedTeacherFilter !== "all" && tcId !== selectedTeacherFilter) continue;
             for (const item of hourMap[tcId]) {
               if (
-                isStudentMatched(item.student) &&
+                isStudentMatched(item.student, item.effectiveClassId) &&
                 isSubjectMatched(item.subjectName, item.student.subject_id)
               ) {
                 return true;
@@ -339,7 +342,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
       if (selectedTeacherFilter !== "all" && tcId !== selectedTeacherFilter) continue;
       for (const item of hourMap[tcId]) {
         if (
-          isStudentMatched(item.student) &&
+          isStudentMatched(item.student, item.effectiveClassId) &&
           isSubjectMatched(item.subjectName, item.student.subject_id)
         ) {
           if (selectedTeacherFilter === "all") {
@@ -380,7 +383,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
           for (const item of hourMap[tcId]) {
             if (item.isContinuing) continue;
             if (
-              !isStudentMatched(item.student) ||
+              !isStudentMatched(item.student, item.effectiveClassId) ||
               !isSubjectMatched(item.subjectName, item.student.subject_id)
             )
               continue;
@@ -421,7 +424,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
         for (const tcId in hourMap) {
           next[d][h][tcId] = hourMap[tcId].filter(
             (item) =>
-              isStudentMatched(item.student) &&
+              isStudentMatched(item.student, item.effectiveClassId) &&
               isSubjectMatched(item.subjectName, item.student.subject_id)
           );
         }
@@ -456,7 +459,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
           for (const item of hourMap[tcId]) {
             if (item.isContinuing) continue;
             if (
-              !isStudentMatched(item.student) ||
+              !isStudentMatched(item.student, item.effectiveClassId) ||
               !isSubjectMatched(item.subjectName, item.student.subject_id)
             )
               continue;
@@ -520,7 +523,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
     const allIdsByClass = new Map<string, Set<string>>();
     for (const tcId in rawHourMap) {
       for (const item of rawHourMap[tcId]) {
-        const cid = item.student.class_id;
+        const cid = item.effectiveClassId || item.student.class_id;
         if (!cid) continue;
         const allSet = allIdsByClass.get(cid) || new Set<string>();
         allSet.add(item.student.id);
@@ -571,7 +574,7 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
     }
 
     for (const entry of entries) {
-      const classId = entry.student.class_id || "";
+      const classId = entry.effectiveClassId || entry.student.class_id || "";
       const targetClass = classId ? columnMap.get(classId) : undefined;
 
       if (targetClass) {
@@ -586,7 +589,9 @@ export const ClassroomScheduleMatrix: React.FC<ClassroomScheduleMatrixProps> = (
       if (!orphanColumn) {
         orphanColumn = {
           id: orphanKey,
-          name: classId ? entry.student.class_name || "Lớp khác" : "Chưa xếp lớp",
+          name: classId
+            ? entry.effectiveClassName || entry.student.class_name || "Lớp khác"
+            : "Chưa xếp lớp",
           subjectName: entry.student.subject_name,
           teacherName: undefined,
           maxStudents: 0,

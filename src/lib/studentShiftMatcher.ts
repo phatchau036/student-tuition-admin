@@ -22,6 +22,106 @@ export interface StudentShiftInterval {
   startMin: number;
   endMin: number;
   timeDetail: string;
+  classId?: string;
+}
+
+export interface SessionClassOverrideEntry {
+  day: string;
+  startTime?: string;
+  classId: string;
+}
+
+export function extractPerSessionClassOverrides(
+  scheduleDetailsJson?: string | null,
+  defaultClassId?: string | null
+): Record<string, string> {
+  const overrides: Record<string, string> = {};
+  const baseClassId = String(defaultClassId || "").trim();
+  if (!scheduleDetailsJson) return overrides;
+  try {
+    const items = JSON.parse(String(scheduleDetailsJson));
+    if (!Array.isArray(items)) return overrides;
+    for (const raw of items as DbRow[]) {
+      const day = normalizeDayOfWeek(String(raw?.day || ""));
+      const itemClassId = String(raw?.class_id || "").trim();
+      if (!day || !itemClassId || itemClassId === baseClassId) continue;
+      overrides[day] = itemClassId;
+    }
+  } catch {
+    /* Bỏ qua JSON lỗi */
+  }
+  return overrides;
+}
+
+export function serializeSessionClassOverrides(
+  overrides?: Record<string, string> | null,
+  defaultClassId?: string | null
+): string {
+  if (!overrides) return "";
+  const baseClassId = String(defaultClassId || "").trim();
+  return Object.entries(overrides)
+    .map(([day, cid]) => [normalizeDayOfWeek(day) || day.trim(), String(cid || "").trim()] as const)
+    .filter(([day, cid]) => Boolean(day) && Boolean(cid) && cid !== baseClassId)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([day, cid]) => `${day}=${cid}`)
+    .join("|");
+}
+
+export function getStudentEffectiveClassIds(student: {
+  class_id?: string | null;
+  schedule_details_json?: string | null;
+}): string[] {
+  const ids = new Set<string>();
+  const baseClassId = String(student.class_id || "").trim();
+  if (baseClassId) ids.add(baseClassId);
+  if (student.schedule_details_json) {
+    try {
+      const items = JSON.parse(String(student.schedule_details_json));
+      if (Array.isArray(items)) {
+        for (const raw of items as DbRow[]) {
+          const itemClassId = String(raw?.class_id || "").trim();
+          if (itemClassId) ids.add(itemClassId);
+        }
+      }
+    } catch {
+      /* Bỏ qua JSON lỗi */
+    }
+  }
+  return Array.from(ids);
+}
+
+export function studentAttendsClass(
+  student: { class_id?: string | null; schedule_details_json?: string | null },
+  classId: string
+): boolean {
+  const target = String(classId || "").trim();
+  if (!target) return false;
+  return getStudentEffectiveClassIds(student).includes(target);
+}
+
+export function hasDifferentClassOverrideOnDay(
+  student: { class_id?: string | null; schedule_details_json?: string | null },
+  day: string,
+  targetClassId: string
+): boolean {
+  if (!student.schedule_details_json) return false;
+  const normalizedDay = normalizeDayOfWeek(day);
+  const target = String(targetClassId || "").trim();
+  const baseClassId = String(student.class_id || "").trim();
+  try {
+    const items = JSON.parse(String(student.schedule_details_json));
+    if (!Array.isArray(items) || items.length === 0) return false;
+    const dayItems = (items as DbRow[]).filter(
+      (it) => it && normalizeDayOfWeek(String(it.day || "")) === normalizedDay
+    );
+    if (dayItems.length === 0) return false;
+    return dayItems.every((it) => {
+      const effClassId = String(it.class_id || "").trim() || baseClassId;
+      return effClassId !== target;
+    });
+  } catch {
+    return false;
+  }
 }
 
 export function mergeShiftIntervals(intervals: StudentShiftInterval[]): StudentShiftInterval[] {
@@ -49,6 +149,7 @@ export function mergeShiftIntervals(intervals: StudentShiftInterval[]): StudentS
 
 export function getStudentShiftIntervalsOnDay(
   student: {
+    class_id?: string | null;
     registered_days?: string;
     study_time_detail?: string;
     schedule_details_json?: string;
@@ -58,12 +159,14 @@ export function getStudentShiftIntervalsOnDay(
   day: string,
   shiftStartMin: number,
   shiftEndMin: number,
-  options?: { fallbackToDefaultShift?: boolean }
+  options?: { fallbackToDefaultShift?: boolean; targetClassId?: string }
 ): { intervals: StudentShiftInterval[]; hasExplicitSchedule: boolean } {
   if (student.sessions_per_week !== undefined && Number(student.sessions_per_week) === 0) {
     return { intervals: [], hasExplicitSchedule: false };
   }
   const normalizedDay = normalizeDayOfWeek(day);
+  const targetClassId = options?.targetClassId ? String(options.targetClassId).trim() : "";
+  const defaultClassId = student.class_id ? String(student.class_id).trim() : "";
 
   // 1. Ưu tiên schedule_details_json (nguồn dữ liệu có cấu trúc chính xác nhất)
   if (student.schedule_details_json) {
@@ -71,9 +174,12 @@ export function getStudentShiftIntervalsOnDay(
       const items = JSON.parse(student.schedule_details_json);
       if (Array.isArray(items) && items.length > 0) {
         const matchedIntervals: StudentShiftInterval[] = [];
-        const dayItems = items.filter(
-          (it: DbRow) => it && normalizeDayOfWeek(String(it.day || "")) === normalizedDay
-        );
+        const dayItems = items.filter((it: DbRow) => {
+          if (!it || normalizeDayOfWeek(String(it.day || "")) !== normalizedDay) return false;
+          if (!targetClassId) return true;
+          const itemClassId = String(it.class_id || "").trim() || defaultClassId;
+          return itemClassId === targetClassId;
+        });
         for (const dayItem of dayItems) {
           if (!dayItem.start_time) continue;
           const itemRange = parseExplicitTimeRangeMinutes(
@@ -87,6 +193,7 @@ export function getStudentShiftIntervalsOnDay(
               startMin: clipStart,
               endMin: clipEnd,
               timeDetail: itemRange.display,
+              classId: String(dayItem.class_id || "").trim() || defaultClassId || undefined,
             });
           }
         }
@@ -95,6 +202,11 @@ export function getStudentShiftIntervalsOnDay(
     } catch {
       /* Bỏ qua JSON lỗi để fallback sang study_time_detail. */
     }
+  }
+
+  // Khi lọc theo lớp cụ thể mà không có JSON chi tiết: chỉ khớp nếu lớp mặc định trùng targetClassId
+  if (targetClassId && defaultClassId !== targetClassId) {
+    return { intervals: [], hasExplicitSchedule: false };
   }
 
   // 2. Kiểm tra study_time_detail (đồng bộ hoàn toàn với resolveFormScheduleEntries)
@@ -195,40 +307,7 @@ export function getStudentShiftIntervalsOnDay(
  */
 export function getExistingStudentUnionIntervalsOnDay(
   existingStudent: {
-    registered_days?: string;
-    study_time_detail?: string;
-    schedule_details_json?: string;
-    sessions_per_week?: number;
-    hours_per_week?: number;
-  },
-  day: string,
-  shiftStartMin: number,
-  shiftEndMin: number
-): StudentShiftInterval[] {
-  const fromPrimary = getStudentShiftIntervalsOnDay(
-    existingStudent,
-    day,
-    shiftStartMin,
-    shiftEndMin,
-    { fallbackToDefaultShift: true }
-  ).intervals;
-  const fromTextOnly = getStudentShiftIntervalsOnDay(
-    {
-      registered_days: existingStudent.registered_days,
-      study_time_detail: existingStudent.study_time_detail,
-      sessions_per_week: existingStudent.sessions_per_week,
-      hours_per_week: existingStudent.hours_per_week,
-    },
-    day,
-    shiftStartMin,
-    shiftEndMin,
-    { fallbackToDefaultShift: true }
-  ).intervals;
-  return mergeShiftIntervals([...fromPrimary, ...fromTextOnly]);
-}
-
-export function matchStudentShiftOnDay(
-  student: {
+    class_id?: string | null;
     registered_days?: string;
     study_time_detail?: string;
     schedule_details_json?: string;
@@ -238,7 +317,54 @@ export function matchStudentShiftOnDay(
   day: string,
   shiftStartMin: number,
   shiftEndMin: number,
-  options?: { fallbackToDefaultShift?: boolean }
+  targetClassId?: string
+): StudentShiftInterval[] {
+  const fromPrimary = getStudentShiftIntervalsOnDay(
+    existingStudent,
+    day,
+    shiftStartMin,
+    shiftEndMin,
+    { fallbackToDefaultShift: true, targetClassId }
+  ).intervals;
+
+  const cleanTarget = targetClassId ? String(targetClassId).trim() : "";
+  const baseClassId = existingStudent.class_id ? String(existingStudent.class_id).trim() : "";
+  const canUseTextFallback =
+    !cleanTarget ||
+    (baseClassId === cleanTarget &&
+      !hasDifferentClassOverrideOnDay(existingStudent, day, cleanTarget));
+
+  const fromTextOnly = canUseTextFallback
+    ? getStudentShiftIntervalsOnDay(
+        {
+          class_id: existingStudent.class_id,
+          registered_days: existingStudent.registered_days,
+          study_time_detail: existingStudent.study_time_detail,
+          sessions_per_week: existingStudent.sessions_per_week,
+          hours_per_week: existingStudent.hours_per_week,
+        },
+        day,
+        shiftStartMin,
+        shiftEndMin,
+        { fallbackToDefaultShift: true, targetClassId }
+      ).intervals
+    : [];
+  return mergeShiftIntervals([...fromPrimary, ...fromTextOnly]);
+}
+
+export function matchStudentShiftOnDay(
+  student: {
+    class_id?: string | null;
+    registered_days?: string;
+    study_time_detail?: string;
+    schedule_details_json?: string;
+    sessions_per_week?: number;
+    hours_per_week?: number;
+  },
+  day: string,
+  shiftStartMin: number,
+  shiftEndMin: number,
+  options?: { fallbackToDefaultShift?: boolean; targetClassId?: string }
 ): StudentShiftMatchResult {
   const res = getStudentShiftIntervalsOnDay(student, day, shiftStartMin, shiftEndMin, options);
   return {
@@ -250,6 +376,7 @@ export function matchStudentShiftOnDay(
 
 export function studentOverlapsShiftOnDay(
   student: {
+    class_id?: string | null;
     registered_days?: string;
     study_time_detail?: string;
     schedule_details_json?: string;
@@ -259,12 +386,16 @@ export function studentOverlapsShiftOnDay(
   day: string,
   shiftStart: string,
   shiftEnd: string,
-  fallbackToDefaultShift = false
+  fallbackToDefaultShift = false,
+  targetClassId?: string
 ): boolean {
   const sMin = timeToMinutes(shiftStart);
   const eMin = timeToMinutes(shiftEnd);
   if (eMin <= sMin) return false;
-  return matchStudentShiftOnDay(student, day, sMin, eMin, { fallbackToDefaultShift }).matched;
+  return matchStudentShiftOnDay(student, day, sMin, eMin, {
+    fallbackToDefaultShift,
+    targetClassId,
+  }).matched;
 }
 
 export function computePeakConcurrentOccupancy<T extends { id: string }>(

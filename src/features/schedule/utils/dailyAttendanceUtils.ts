@@ -2,7 +2,7 @@ import type { AttendanceRecordInput, ClassRoom, DbRow, Student, Teacher } from "
 import { minutesToTime } from "@/lib/tuition";
 import { doesScheduleDayMatch } from "@/lib/scheduleDetailParser";
 import { isTimeOverlap, studentOverlapsShiftOnDay, timeToMinutes } from "@/lib/shiftDetection";
-import { getStudentShiftIntervalsOnDay } from "@/lib/studentShiftMatcher";
+import { getStudentShiftIntervalsOnDay, studentAttendsClass } from "@/lib/studentShiftMatcher";
 
 export interface AttendanceEntryState {
   status: "attended" | "absent_excused" | "absent_unexcused";
@@ -304,10 +304,10 @@ export function buildDailyShifts(params: {
 
         const regularStudents = (students || []).filter((st) => {
           if (!st) return false;
-          if (
-            st.class_id !== cls.id &&
-            (Boolean(st.class_id) || !teacherId || st.teacher_id !== teacherId)
-          ) {
+          const attendsThisClass = studentAttendsClass(st, cls.id);
+          const isUnassignedForTeacher =
+            !st.class_id && Boolean(teacherId) && st.teacher_id === teacherId;
+          if (!attendsThisClass && !isUnassignedForTeacher) {
             return false;
           }
           const hasRecordedLessonToday = (lessonsByStudent[st.id] || []).some((ls) => {
@@ -329,17 +329,25 @@ export function buildDailyShifts(params: {
               typeof st.registered_days === "string" &&
               st.registered_days.trim() !== "")
           );
-          if (!hasCustomSchedule) return true;
-          return studentOverlapsShiftOnDay(st, dayName, sc.start_time, sc.end_time);
+          if (!hasCustomSchedule) return st.class_id === cls.id || isUnassignedForTeacher;
+          return studentOverlapsShiftOnDay(
+            st,
+            dayName,
+            sc.start_time,
+            sc.end_time,
+            false,
+            attendsThisClass ? cls.id : undefined
+          );
         });
 
         const rows: ShiftStudentAttendanceRow[] = regularStudents.map((st) => {
+          const attendsThisClass = studentAttendsClass(st, cls.id);
           const { intervals, hasExplicitSchedule } = getStudentShiftIntervalsOnDay(
             st,
             dayName,
             0,
             24 * 60,
-            { fallbackToDefaultShift: false }
+            { fallbackToDefaultShift: false, targetClassId: attendsThisClass ? cls.id : undefined }
           );
           const overlapping = hasExplicitSchedule
             ? intervals.filter((iv) => Math.max(iv.startMin, sMin) < Math.min(iv.endMin, eMin))

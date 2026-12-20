@@ -229,7 +229,11 @@ export function resolveStudentTeachers(
     registered_days?: string;
     sessions_per_week?: number;
   },
-  availableTeachers: Array<{ id: string; name: string }> = []
+  availableTeachers: Array<{ id: string; name: string }> = [],
+  classesById?: Record<
+    string,
+    { id: string; name?: string; teacher_id?: string; teacher_assignments_json?: string }
+  >
 ): {
   primaryTeacherId?: string;
   primaryTeacherName: string;
@@ -238,14 +242,94 @@ export function resolveStudentTeachers(
   teacherDisplay: string;
 } {
   const teacherMap = new Map(availableTeachers.map((t) => [t.id, t.name]));
+  const isUnscheduled =
+    student.sessions_per_week !== undefined && Number(student.sessions_per_week) === 0;
+
+  // Hỗ trợ ghi đè lớp theo từng buổi: gom giáo viên từ tất cả các lớp học sinh tham gia theo đúng Thứ/Giờ từng buổi
+  if (!isUnscheduled && student.schedule_details_json && classesById) {
+    try {
+      const items = JSON.parse(student.schedule_details_json);
+      const hasPerSessionClass =
+        Array.isArray(items) &&
+        items.some((it: DbRow) => {
+          const cid = String(it?.class_id || "").trim();
+          return Boolean(cid) && cid !== String(student.class_id || "").trim();
+        });
+      if (hasPerSessionClass) {
+        const matchedIds: string[] = [];
+        const matchedNames: string[] = [];
+        const seenIds = new Set<string>();
+        const seenNames = new Set<string>();
+        const pushTeacher = (tid: string, fallbackName?: string) => {
+          const name = (tid && teacherMap.get(tid)) || fallbackName || "";
+          if (tid && !seenIds.has(tid)) {
+            seenIds.add(tid);
+            matchedIds.push(tid);
+          }
+          if (name && !seenNames.has(name)) {
+            seenNames.add(name);
+            matchedNames.push(name);
+          }
+        };
+
+        for (const item of items as DbRow[]) {
+          const day = normalizeDayOfWeek(String(item?.day || ""));
+          const parsedItem = item?.start_time
+            ? parseExplicitTimeRangeMinutes(
+                `${item.start_time}${item.end_time ? ` - ${item.end_time}` : ""}`
+              )
+            : null;
+          const startMin = parsedItem ? parsedItem.startMin : 18 * 60;
+          const endMin = parsedItem ? parsedItem.endMin : 19 * 60 + 30;
+          const effClassId =
+            String(item?.class_id || "").trim() || String(student.class_id || "").trim();
+          const clsMeta = effClassId ? classesById[effClassId] : undefined;
+          let matchedInSlot = false;
+          if (clsMeta?.teacher_assignments_json) {
+            try {
+              const assigns = JSON.parse(clsMeta.teacher_assignments_json);
+              if (Array.isArray(assigns)) {
+                for (const a of assigns as DbRow[]) {
+                  if (day && !doesScheduleDayMatch(a.day, day)) continue;
+                  if (a.start_time && a.end_time) {
+                    const aStart = timeToMinutes(String(a.start_time));
+                    const aEnd = timeToMinutes(String(a.end_time));
+                    if (Math.max(startMin, aStart) >= Math.min(endMin, aEnd)) continue;
+                  }
+                  const tid = String(a.teacher_id || "").trim();
+                  if (tid || a.teacher_name) {
+                    pushTeacher(tid, a.teacher_name ? String(a.teacher_name) : undefined);
+                    matchedInSlot = true;
+                  }
+                }
+              }
+            } catch {
+              /* fallback below */
+            }
+          }
+          if (!matchedInSlot && clsMeta?.teacher_id) {
+            pushTeacher(String(clsMeta.teacher_id));
+          }
+        }
+        if (matchedNames.length > 0) {
+          return {
+            primaryTeacherId: matchedIds[0] || undefined,
+            primaryTeacherName: matchedNames[0],
+            allTeacherIds: matchedIds,
+            allTeacherNames: matchedNames,
+            teacherDisplay: matchedNames.join(" & "),
+          };
+        }
+      }
+    } catch {
+      /* Bỏ qua JSON lỗi */
+    }
+  }
 
   if (student.class_teacher_assignments_json) {
     try {
       const assignments = JSON.parse(student.class_teacher_assignments_json);
       if (Array.isArray(assignments) && assignments.length > 0) {
-        const isUnscheduled =
-          student.sessions_per_week !== undefined && Number(student.sessions_per_week) === 0;
-
         const studentSlots: Array<{ day: string; startMin: number; endMin: number }> = [];
         if (!isUnscheduled && student.schedule_details_json) {
           try {

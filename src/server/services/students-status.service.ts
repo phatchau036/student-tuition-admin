@@ -11,7 +11,10 @@ import { getDb, initDb } from "@/lib/db";
 import { StudentStatus } from "@/lib/types";
 import { assertEntityInAdminScope, requireAdminPermission } from "@/lib/authHelper";
 import { getTodayDateStr } from "@/lib/tuition";
-import { checkClassCapacityForSchedule } from "@/lib/shiftDetection";
+import {
+  checkClassCapacityForSchedule,
+  extractPerSessionClassOverrides,
+} from "@/lib/shiftDetection";
 import { createLogger } from "@/lib/logger";
 
 function getVietnamDateTimeStr(): string {
@@ -102,35 +105,42 @@ export async function handleStudentsStatusPost(req: Request) {
       );
     }
 
-    // Nếu kích hoạt học lại cho học sinh đang nghỉ/bảo lưu mà lớp cũ đã đầy ca -> tự gỡ class_id hoặc cảnh báo rõ
+    // Nếu kích hoạt học lại cho học sinh đang nghỉ/bảo lưu mà lớp cũ (hoặc lớp ghi đè theo buổi) đã đầy ca -> tự gỡ class_id
     let detachedFullClassWarning = "";
     let shouldDetachFullClass = false;
     const curClassId = currentStudent.class_id ? String(currentStudent.class_id) : "";
-    if (action_type === "resume" && fromStatus !== "studying" && curClassId) {
-      const clsRes = await db.execute({
-        sql: "SELECT id, name, max_students FROM classes WHERE id = ? LIMIT 1",
-        args: [curClassId],
-      });
+    const curOverrides = extractPerSessionClassOverrides(
+      String(currentStudent.schedule_details_json || "[]"),
+      curClassId
+    );
+    const hasAnyClass = Boolean(curClassId) || Object.keys(curOverrides).length > 0;
+    if (action_type === "resume" && fromStatus !== "studying" && hasAnyClass) {
+      const stSchoolId = String(currentStudent.school_id || "school-default");
+      const [clsRes, peersRes] = await Promise.all([
+        db.execute({
+          sql: "SELECT id, name, max_students FROM classes WHERE COALESCE(NULLIF(school_id, ''), 'school-default') = ?",
+          args: [stSchoolId],
+        }),
+        db.execute({
+          sql: "SELECT id, name, class_id, status, sessions_per_week, hours_per_week, registered_days, study_time_detail, schedule_details_json FROM students WHERE COALESCE(NULLIF(school_id, ''), 'school-default') = ? AND status = 'studying'",
+          args: [stSchoolId],
+        }),
+      ]);
       if (clsRes.rows.length > 0) {
-        const peersRes = await db.execute({
-          sql: "SELECT id, name, class_id, status, sessions_per_week, hours_per_week, registered_days, study_time_detail, schedule_details_json FROM students WHERE class_id = ? AND status = 'studying'",
-          args: [curClassId],
-        });
         const regDays = String(currentStudent.registered_days || "")
           .split(/[,|;]+/)
           .map((d) => d.trim())
           .filter(Boolean);
         const capCheck = checkClassCapacityForSchedule({
           selectedClassId: curClassId,
+          sessionClassOverrides: curOverrides,
           selectedDays: regDays,
           sessionTimeStr: String(currentStudent.study_time_detail || ""),
-          classes: [
-            {
-              id: String(clsRes.rows[0].id),
-              name: String(clsRes.rows[0].name),
-              max_students: Number(clsRes.rows[0].max_students || 10),
-            },
-          ],
+          classes: clsRes.rows.map((c) => ({
+            id: String(c.id),
+            name: String(c.name),
+            max_students: Number(c.max_students || 10),
+          })),
           allStudents: peersRes.rows.map((r) => ({
             id: String(r.id),
             name: String(r.name),
@@ -146,7 +156,8 @@ export async function handleStudentsStatusPost(req: Request) {
         });
         if (capCheck.isBlockingOverCapacity) {
           shouldDetachFullClass = true;
-          detachedFullClassWarning = ` (Ca cũ ở lớp ${String(clsRes.rows[0].name)} đã đầy nên hệ thống tạm gỡ gán lớp để bạn xếp ca mới)`;
+          const mainClsName = clsRes.rows.find((c) => String(c.id) === curClassId)?.name || "cũ";
+          detachedFullClassWarning = ` (Ca cũ ở lớp ${String(mainClsName)} đã đầy nên hệ thống tạm gỡ gán lớp để bạn xếp ca mới)`;
         }
       }
     }

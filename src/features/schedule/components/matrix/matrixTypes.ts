@@ -96,6 +96,8 @@ export interface StudentSlotEntry {
   subjectName: string;
   teacherId: string;
   teacherName?: string;
+  effectiveClassId?: string;
+  effectiveClassName?: string;
   isContinuing?: boolean;
   startTime?: string;
   endTime?: string;

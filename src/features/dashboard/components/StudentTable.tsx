@@ -331,9 +331,20 @@ export const StudentTable: React.FC<StudentTableProps> = ({
                         {student.name}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-2">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-2 flex-wrap">
                       <span>{student.phone || "Chưa có SĐT"}</span>
                       {student.class_name && <span>• {student.class_name}</span>}
+                      {student.extra_class_summary && student.extra_class_summary.length > 0 && (
+                        <span className="text-[10.5px] font-semibold text-indigo-600 dark:text-indigo-400">
+                          +{" "}
+                          {student.extra_class_summary
+                            .map(
+                              (ex) =>
+                                `${ex.class_name} (${ex.days.map((d) => d.replace("Thứ ", "T").replace("Chủ Nhật", "CN")).join(", ")})`
+                            )
+                            .join(", ")}
+                        </span>
+                      )}
                     </p>
                   </div>
                 </div>
@@ -566,6 +577,22 @@ export const StudentTable: React.FC<StudentTableProps> = ({
                           </div>
                         ) : (
                           <span className="text-slate-400">Chưa gán lớp</span>
+                        )}
+                        {student.extra_class_summary && student.extra_class_summary.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {student.extra_class_summary.map((ex) => (
+                              <span
+                                key={ex.class_id}
+                                className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800"
+                              >
+                                +{ex.class_name} (
+                                {ex.days
+                                  .map((d) => d.replace("Thứ ", "T").replace("Chủ Nhật", "CN"))
+                                  .join(", ")}
+                                )
+                              </span>
+                            ))}
+                          </div>
                         )}
                         {student.teacher_name && student.teacher_name !== "Chưa gán GV" && (
                           <div className="text-slate-500 dark:text-slate-400 flex items-center gap-1">

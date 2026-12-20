@@ -678,13 +678,27 @@ export const StudentDetailModal: React.FC<StudentDetailModalProps> = ({
                     {student.start_date || "Chưa ghi nhận"}
                   </span>
                 </div>
-                <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
-                  <span className="text-slate-400 font-medium">Lớp học tham gia:</span>
-                  <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                    {student.class_name
-                      ? `${student.class_name} ${student.class_room ? `(${student.class_room})` : ""}`
-                      : "Chưa gán lớp"}
-                  </span>
+                <div className="flex justify-between items-start gap-2 py-1 border-b border-slate-100 dark:border-slate-800">
+                  <span className="text-slate-400 font-medium shrink-0">Lớp học tham gia:</span>
+                  <div className="text-right space-y-1">
+                    <span className="font-bold text-emerald-600 dark:text-emerald-400 block">
+                      {student.class_name
+                        ? `${student.class_name} ${student.class_room ? `(${student.class_room})` : ""}`
+                        : "Chưa gán lớp"}
+                    </span>
+                    {student.extra_class_summary && student.extra_class_summary.length > 0 && (
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {student.extra_class_summary.map((ex) => (
+                          <span
+                            key={ex.class_id}
+                            className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800"
+                          >
+                            +{ex.class_name} ({ex.days.join(", ")})
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
                   <span className="text-slate-400 font-medium">Giáo viên phụ trách theo ca:</span>

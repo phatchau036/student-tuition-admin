@@ -425,11 +425,16 @@ export const ClassDetailDrawer: React.FC<ClassDetailDrawerProps> = ({
                       title={onSelectStudent ? `Mở hồ sơ ${st.name}` : undefined}
                     >
                       <div className="min-w-0">
-                        <div className="font-bold text-slate-900 dark:text-white truncate">
-                          {st.name}{" "}
+                        <div className="font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5 flex-wrap">
+                          <span className="truncate">{st.name}</span>
                           {st.student_code && (
-                            <span className="font-mono text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 ml-1">
+                            <span className="font-mono text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
                               ({st.student_code})
+                            </span>
+                          )}
+                          {st.class_id !== cls.id && (
+                            <span className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800">
+                              Học ghép theo buổi
                             </span>
                           )}
                         </div>

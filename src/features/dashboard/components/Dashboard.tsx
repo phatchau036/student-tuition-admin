@@ -18,6 +18,7 @@ import {
   ZaloReminderMode,
 } from "@/lib/types";
 import { getCurrentMonthStr, getTodayDateStr } from "@/lib/tuition";
+import { studentAttendsClass } from "@/lib/studentShiftMatcher";
 import { useToast } from "@/components/ui/Toast";
 import { ChangePasswordModal } from "@/components/ui/ChangePasswordModal";
 import { StudentFormModal } from "@/features/students/components/StudentFormModal";
@@ -853,8 +854,8 @@ export default function Dashboard() {
         selectedClassFilter === "all"
           ? true
           : selectedClassFilter === "__unassigned__"
-            ? !s.class_id
-            : s.class_id === selectedClassFilter;
+            ? !s.class_id && !(s.extra_class_ids && s.extra_class_ids.length > 0)
+            : studentAttendsClass(s, selectedClassFilter);
       const matchLevel = selectedLevelFilter === "all" || s.level_id === selectedLevelFilter;
       const hasAssignedTeacher = Boolean(
         s.teacher_id || (s.teacher_ids && s.teacher_ids.length > 0)
