@@ -3,7 +3,10 @@
 import React, { useMemo } from "react";
 import { TeacherDaySchedule } from "@/lib/types";
 import { getDayNameVi } from "@/lib/tuition";
-import { isTimeOverlap } from "@/lib/shiftDetection";
+import {
+  bucketTeacherAttendanceForDate,
+  getTeacherAttendanceRecordKey,
+} from "@/features/teacher/utils/teacherAttendanceUtils";
 import {
   TeacherMakeupItem,
   AttendanceRecordState,
@@ -47,20 +50,6 @@ interface TeacherAttendanceTabProps {
   ) => void;
 }
 
-function parseMakeupTimeBounds(mk: TeacherMakeupItem): { start: string; end: string } | null {
-  if (mk.makeup_start_time && mk.makeup_end_time) {
-    return { start: mk.makeup_start_time.trim(), end: mk.makeup_end_time.trim() };
-  }
-  if (mk.makeup_time && mk.makeup_time.includes("-")) {
-    const [s, e] = mk.makeup_time.split("-").map((x) => x.trim());
-    if (s && e) return { start: s, end: e };
-  }
-  if (mk.makeup_start_time) {
-    return { start: mk.makeup_start_time.trim(), end: "23:59" };
-  }
-  return null;
-}
-
 export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
   selectedAttendanceDate,
   todayDateStr,
@@ -92,96 +81,10 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
   );
 
   // Deduplicate makeups across shifts and preserve unmatched makeups in dedicated cards (even when off-day)
-  const { shiftBuckets, standaloneMakeupGroups } = useMemo(() => {
-    const claimedMakeupIds = new Set<string>();
-
-    const buckets = shiftsForDate.map((shift) => {
-      const matchedMakeups: TeacherMakeupItem[] = [];
-
-      for (const m of makeupsForDate) {
-        if (claimedMakeupIds.has(m.id)) continue;
-        const bounds = parseMakeupTimeBounds(m);
-        const classMatches = Boolean(m.class_id && shift.class_id && m.class_id === shift.class_id);
-        const timeMatches = bounds
-          ? isTimeOverlap(bounds.start, bounds.end, shift.start_time, shift.end_time)
-          : false;
-
-        const belongsHere = classMatches ? !bounds || timeMatches : !m.class_id && timeMatches;
-        if (belongsHere) {
-          claimedMakeupIds.add(m.id);
-          matchedMakeups.push(m);
-        }
-      }
-
-      const shiftStudents: AttendanceShiftStudentInput[] = [
-        ...shift.students.map((st) => ({ ...st, is_makeup: false })),
-        ...matchedMakeups.map((m) => {
-          const bounds = parseMakeupTimeBounds(m);
-          return {
-            id: m.student_id,
-            name: m.student_name,
-            phone: m.student_phone,
-            level_name: m.level_name,
-            time_label: m.makeup_time || "Học bù",
-            start_time: bounds?.start || shift.start_time,
-            is_makeup: true,
-            makeup_id: m.id,
-          };
-        }),
-      ];
-
-      return { shift, shiftStudents };
-    });
-
-    const unmatched = makeupsForDate.filter((m) => !claimedMakeupIds.has(m.id));
-    const groupedMap = new Map<
-      string,
-      {
-        startTime: string;
-        timeLabel: string;
-        classId?: string;
-        students: AttendanceShiftStudentInput[];
-      }
-    >();
-
-    for (const m of unmatched) {
-      const bounds = parseMakeupTimeBounds(m);
-      const startTime = bounds?.start || "18:00";
-      const timeLabel = m.makeup_time || (bounds ? `${bounds.start} - ${bounds.end}` : "Học bù");
-      const groupKey = `${startTime}_${m.class_id || "none"}`;
-      const existing = groupedMap.get(groupKey);
-      const entry: AttendanceShiftStudentInput = {
-        id: m.student_id,
-        name: m.student_name,
-        phone: m.student_phone,
-        level_name: m.level_name,
-        time_label: timeLabel,
-        start_time: startTime,
-        is_makeup: true,
-        makeup_id: m.id,
-      };
-      if (existing) {
-        if (!existing.students.some((s) => s.makeup_id === entry.makeup_id)) {
-          existing.students.push(entry);
-        }
-      } else {
-        groupedMap.set(groupKey, {
-          startTime,
-          timeLabel,
-          classId: m.class_id,
-          students: [entry],
-        });
-      }
-    }
-
-    return {
-      shiftBuckets: buckets,
-      standaloneMakeupGroups: Array.from(groupedMap.entries()).map(([key, val]) => ({
-        id: `makeup-shift-${key}`,
-        ...val,
-      })),
-    };
-  }, [shiftsForDate, makeupsForDate]);
+  const { shiftBuckets, standaloneMakeupGroups } = useMemo(
+    () => bucketTeacherAttendanceForDate(shiftsForDate, makeupsForDate),
+    [shiftsForDate, makeupsForDate]
+  );
 
   const isToday = Boolean(todayDateStr && dateToUse === todayDateStr);
   const [sy = "", sm = "", sd = ""] = dateToUse ? dateToUse.split("-") : [];
@@ -191,9 +94,7 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
     shiftStartTime: string,
     subjectName?: string
   ) => {
-    const effectiveStartTime = st.start_time || shiftStartTime;
-    const recordKey =
-      st.is_makeup && st.makeup_id ? `mk_${st.makeup_id}` : `${st.id}_${effectiveStartTime}`;
+    const recordKey = getTeacherAttendanceRecordKey(st, shiftStartTime);
     const currentRecord = attendanceRecords[recordKey] || {
       status: "attended",
       teacher_notes: "",

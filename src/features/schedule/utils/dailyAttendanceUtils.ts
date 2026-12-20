@@ -1,4 +1,4 @@
-import { AttendanceRecordInput, ClassRoom, DbRow, Student, Teacher } from "@/lib/types";
+import type { AttendanceRecordInput, ClassRoom, DbRow, Student, Teacher } from "@/lib/types";
 import { minutesToTime } from "@/lib/tuition";
 import { doesScheduleDayMatch } from "@/lib/scheduleDetailParser";
 import { isTimeOverlap, studentOverlapsShiftOnDay, timeToMinutes } from "@/lib/shiftDetection";
@@ -73,6 +73,7 @@ export function parseLoadedLessons(lessonsMap: DbRow): {
 
   for (const [key, raw] of Object.entries(lessonsMap || {})) {
     const lesson = raw as DbRow;
+    const kind = String(lesson.kind || "regular");
     const entry: AttendanceEntryState = {
       status:
         lesson.status === "absent_excused" || lesson.status === "absent_unexcused"
@@ -84,7 +85,9 @@ export function parseLoadedLessons(lessonsMap: DbRow): {
       isMarked: true,
       created_by: String(lesson.created_by || "teacher"),
     };
-    initialMap[key] = entry;
+    if (kind !== "makeup" || key.includes("_mk_")) {
+      initialMap[key] = entry;
+    }
 
     const sid = String(lesson.student_id || "");
     if (!sid) continue;
@@ -95,7 +98,7 @@ export function parseLoadedLessons(lessonsMap: DbRow): {
       student_id: sid,
       start_time: String(lesson.start_time || ""),
       planned_minutes: Number(lesson.planned_minutes || 90),
-      kind: String(lesson.kind || "regular"),
+      kind,
       class_id: lesson.class_id ? String(lesson.class_id) : undefined,
     });
   }
@@ -466,6 +469,20 @@ export function buildDailyShifts(params: {
   }
 
   return classShifts;
+}
+
+export function mergeDailyUserEditsAfterSave(
+  prevEdits: Record<string, AttendanceEntryState>,
+  savedRecordKeys: Iterable<string>
+): Record<string, AttendanceEntryState> {
+  const savedSet = new Set(savedRecordKeys);
+  const next: Record<string, AttendanceEntryState> = {};
+  for (const [k, v] of Object.entries(prevEdits || {})) {
+    if (!savedSet.has(k)) {
+      next[k] = v;
+    }
+  }
+  return next;
 }
 
 export function buildShiftRecordsPayload(

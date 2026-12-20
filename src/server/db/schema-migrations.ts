@@ -7,6 +7,96 @@ import { safeMigration } from "./client";
 
 const log = createLogger("server/db");
 
+async function migrateLessonsUniqueWithKind(db: Client): Promise<void> {
+  try {
+    const masterRes = await db.execute(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'lessons' LIMIT 1"
+    );
+    const tableSql = masterRes.rows[0]?.sql ? String(masterRes.rows[0].sql) : "";
+    if (!tableSql) return;
+    if (/UNIQUE\s*\(\s*student_id\s*,\s*date\s*,\s*start_time\s*,\s*kind\s*\)/i.test(tableSql)) {
+      return;
+    }
+
+    const colsRes = await db.execute("PRAGMA table_info(lessons)");
+    const existingCols = new Set(colsRes.rows.map((r) => String(r.name)));
+    const targetCols = [
+      "id",
+      "student_id",
+      "date",
+      "start_time",
+      "planned_minutes",
+      "actual_minutes",
+      "slot_id",
+      "subject_id",
+      "kind",
+      "status",
+      "reason",
+      "created_by",
+      "created_at",
+      "class_id",
+      "teacher_id",
+      "teacher_notes",
+      "homework",
+      "rating",
+    ].filter((c) => existingCols.has(c));
+
+    const selectExprs = targetCols.map((c) =>
+      c === "kind" ? "COALESCE(NULLIF(kind, ''), 'regular') AS kind" : c
+    );
+
+    await db.execute("PRAGMA foreign_keys = OFF");
+    try {
+      const tx = await db.transaction("write");
+      try {
+        await tx.execute("DROP TABLE IF EXISTS lessons_new");
+        await tx.execute(`
+          CREATE TABLE lessons_new (
+            id TEXT PRIMARY KEY,
+            student_id TEXT NOT NULL,
+            date TEXT NOT NULL,
+            start_time TEXT NOT NULL,
+            planned_minutes INTEGER NOT NULL DEFAULT 90,
+            actual_minutes INTEGER,
+            slot_id TEXT,
+            subject_id TEXT,
+            kind TEXT NOT NULL DEFAULT 'regular',
+            status TEXT NOT NULL DEFAULT 'scheduled',
+            reason TEXT,
+            created_by TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            class_id TEXT DEFAULT NULL,
+            teacher_id TEXT DEFAULT NULL,
+            teacher_notes TEXT DEFAULT '',
+            homework TEXT DEFAULT '',
+            rating INTEGER DEFAULT 5,
+            UNIQUE(student_id, date, start_time, kind)
+          )
+        `);
+        if (targetCols.length > 0) {
+          await tx.execute(
+            `INSERT INTO lessons_new (${targetCols.join(", ")}) SELECT ${selectExprs.join(", ")} FROM lessons`
+          );
+        }
+        await tx.execute("DROP TABLE lessons");
+        await tx.execute("ALTER TABLE lessons_new RENAME TO lessons");
+        await tx.execute("CREATE INDEX IF NOT EXISTS idx_lessons_date ON lessons(date, status)");
+        await tx.commit();
+      } catch (txErr) {
+        await tx.rollback();
+        throw txErr;
+      }
+    } finally {
+      await db.execute("PRAGMA foreign_keys = ON");
+    }
+  } catch (err) {
+    log.error("Migration lessons UNIQUE(student_id, date, start_time, kind) thất bại", {
+      error: err,
+    });
+    throw err;
+  }
+}
+
 export async function runDataMigrations(db: Client): Promise<void> {
   // Migrations for school_id & ip restriction
   await safeMigration(
@@ -186,6 +276,7 @@ export async function runDataMigrations(db: Client): Promise<void> {
   await safeMigration(db, "ALTER TABLE lessons ADD COLUMN teacher_notes TEXT DEFAULT ''");
   await safeMigration(db, "ALTER TABLE lessons ADD COLUMN homework TEXT DEFAULT ''");
   await safeMigration(db, "ALTER TABLE lessons ADD COLUMN rating INTEGER DEFAULT 5");
+  await migrateLessonsUniqueWithKind(db);
   await safeMigration(
     db,
     "ALTER TABLE classes ADD COLUMN teacher_assignments_json TEXT DEFAULT '[]'"

@@ -13,7 +13,7 @@
 | **2. Format & Types** | Prettier + TypeScript (`strict: true`) | `npm run format:check` · `npm run typecheck` | Sai chuẩn định dạng code, lỗi kiểu dữ liệu, thiếu trường / null-safety |
 | **3. Static Lint** | [eslint.config.mjs](../eslint.config.mjs) | `npm run lint` | `no-console`, `no-debugger`, `no-alert`, `no-empty`, unused imports/vars, React 19 hooks rules |
 | **4. 13 Guardrails** | [scripts/check-guardrails.js](../scripts/check-guardrails.js) | `npm run check:guardrails` | 13 bất biến kiến trúc (xem Bảng Mục 2 bên dưới) |
-| **5. Unit Tests** | Node Test Runner (`node --test tests/`) | `npm test` | Toàn bộ **106/106** test cases (15 files) cho nghiệp vụ, bảo mật, SePay, AI/Zalo, đồng bộ hiển thị, danh mục đa chi nhánh, giao thoa ca/chiết khấu & hồi quy kiểm toán toàn diện |
+| **5. Unit Tests** | Node Test Runner (`node --test tests/`) | `npm test` | Toàn bộ **143/143** test cases (21 files) cho nghiệp vụ, bảo mật, điểm danh & E2E API + SQLite thực tế 4 phân hệ, SePay, AI/Zalo, Excel, đồng bộ hiển thị, danh mục đa chi nhánh, giao thoa ca/chiết khấu & hồi quy kiểm toán toàn diện |
 | **6. Build & CI Gate** | Next.js 16 Turbopack + [ci.yml](../.github/workflows/ci.yml) | `npm run build` · Push/PR `main` | Biên dịch đủ 47 routes trên Node 24 LTS trước khi merge |
 
 > **Hai lệnh tổng hợp chuẩn:**
@@ -42,7 +42,7 @@
 
 ---
 
-## 3. Unit Tests (`tests/unit/` — 106 Test Cases trên 15 Files)
+## 3. Unit & E2E Real-DB Tests (`tests/unit/` — 143 Test Cases trên 21 Files)
 
 Dự án dùng **Node.js built-in test runner (`node:test`)**, không phụ thuộc Jest/Vitest (yêu cầu **Node `>= 22.18.0`** dùng native `.ts` type-stripping).
 
@@ -61,6 +61,12 @@ Dự án dùng **Node.js built-in test runner (`node:test`)**, không phụ thu�
 13. **[school-catalog-sync.test.js](../tests/unit/school-catalog-sync.test.js) (3 tests):** `healCrossSchoolStudentCatalogs` (chuẩn hóa danh mục chéo chi nhánh & giữ nguyên `tuition_package_id = NULL` trước `seedDefaults`), `validateStudentCatalogScope` (chặn ID ngoài chi nhánh), `resolveStudentFormCatalogSelection` (khớp tên theo chi nhánh & fallback UI nhất quán DB).
 14. **[discount-and-shift-overlap.test.js](../tests/unit/discount-and-shift-overlap.test.js) (8 tests):** Chiết khấu số thập phân `33.3%`, `checkClassCapacityForSchedule` (sweep-line sĩ số đồng thời, miễn khóa lưu khi HS đã ở sẵn ca đầy) & `studentOverlapsShiftOnDay` tách chuẩn `17h-18h` khỏi `18h-19h30`, cùng `resolveFormScheduleEntries` tự cập nhật Thứ & khung giờ riêng theo từng ngày.
 15. **[qa-full-audit-regressions.test.js](../tests/unit/qa-full-audit-regressions.test.js) (9 tests):** Kiểm thử hồi quy sau tổng kiểm toán QA toàn web: `getPackageCycleMonths` (chu kỳ tháng/tuần), mẫu nhắc phí nợ dồn, sweep-line học bù phụ huynh (`parentMakeupUtils.ts`), phân tách Ví giờ bù, bảo mật IP/RBAC & lọc lịch sử sổ cái.
+16. **[full-class-and-qa-round2.test.js](../tests/unit/full-class-and-qa-round2.test.js) (5 tests):** Kiểm chứng mở khóa sửa học phí/chiết khấu lớp đầy (`7/7`, `8/7`), tốc ký lịch `ST7`/`CT7`/`SCN`, import Excel không bịa lịch, gói `0đ`, SePay dấu chấm năm, chặn SĐT trong Zalo Chat ID & parser lịch AI.
+17. **[attendance-saving.test.js](../tests/unit/attendance-saving.test.js) (7 tests):** Kiểm thử cô lập DB tạm (`ADMIN_DB_URL` + `resetDbForTesting`) và tái hiện/xác minh 6 nhóm lỗi lưu điểm danh (va chạm PK `lessons.id`, liên kết `lesson_id` học bù, nhiều ca cùng ngày & `absent_excused`, `school-default` + `attendance.manage`, tách key regular/makeup & bảo toàn state chưa lưu).
+18. **[e2e-admin-operations.test.js](../tests/unit/e2e-admin-operations.test.js) (8 tests):** Kiểm thử E2E trên SQLite thực tế các route `/admin`: đăng nhập `scrypt`/IP Whitelist/HMAC (`A1`), đa chi nhánh & RBAC (`A2`), học viên & danh mục (`A3`), lớp/giáo viên & sĩ số sweep-line (`A4`), ma trận lịch (`A5`), điểm danh/đơn nghỉ GV (`A6`), học bù/Ví giờ (`A7`), cài đặt cơ sở & `capacity_mode` (`A9`).
+19. **[e2e-finance-sepay-excel.test.js](../tests/unit/e2e-finance-sepay-excel.test.js) (4 tests):** Kiểm thử E2E trên SQLite thực tế tài chính & gói học phí (`A8`: công thức, ghi đè tháng, pro-rate hoàn hủy, chặn `package_id` chéo cơ sở, biên lai & nhắc phí), SePay Fail-Closed/Dry-Run/đối soát (`I3`) và Smart Excel Import/Export (`I4`).
+20. **[e2e-portals-ai-zalo.test.js](../tests/unit/e2e-portals-ai-zalo.test.js) (5 tests):** Kiểm thử E2E trên SQLite thực tế Cổng Giáo viên (`T1–T4`), Cổng Phụ huynh (`P1–P4`), Cổng Quản trị Hệ thống & Localhost Guard (`S1–S3`), 25 công cụ AI Assistant kèm `discount_reason` (`I1`) và Zalo Bot Webhook/Poller/Slash commands (`I2`).
+21. **[challenger-regressions.test.js](../tests/unit/challenger-regressions.test.js) (8 tests):** Kiểm thử hồi quy và chịu tải thực tế (tạo học viên đồng thời cùng mili-giây không trùng `student_code`, điểm danh chính khóa + học bù cùng khung giờ với `UNIQUE(..., kind)`, `reset_pending` với `lesson_id` cũ/`NULL`/`absent_unexcused`/bảo toàn ca anh chị em, chặn `class_id`/`teacher_id` chéo cơ sở trong `admin-attendance`, RBAC `attendance.manage`, SePay fail-closed 401/retry, Localhost Guard & `resetDbForTesting`).
 
 ---
 
@@ -91,3 +97,5 @@ Dự án dùng **Node.js built-in test runner (`node:test`)**, không phụ thu�
 | 2026-12-09 | Mở rộng `tests/unit/discount-and-shift-overlap.test.js` (+5 tests) kiểm chứng `scheduleDetailParser.ts`, sweep-line sĩ số đồng thời & không khóa lưu học phí/chiết khấu khi HS ở sẵn ca đầy, xác minh `npm run verify` | Đạt (97/97 PASS) | Main Agent |
 | 2026-12-09 | Tạo subagent `tester` kiểm toán toàn bộ 4 phân hệ & chạy 4 vòng sửa lỗi + retest liên tục cho tới khi 4/4 phân hệ đạt `PASS_ZERO_BUGS`; bổ sung `tests/unit/qa-full-audit-regressions.test.js` (+9 tests) & xác minh `npm run verify` | Đạt (106/106 PASS) | Main Agent / `tester` |
 | 2026-12-15 | Bổ sung `tests/unit/full-class-and-qa-round2.test.js` (+5 tests) kiểm chứng mở khóa sửa học phí/chiết khấu lớp đầy `7/7` & `8/7` (kể cả stale JSON / bảo lưu), tốc ký lịch `ST7`/`CT7`/`SCN`, gói `0đ`, SePay `T1.2027`, chặn SĐT trong Zalo Chat ID & parser lịch AI; xác minh `npm run verify` | Đạt (111/111 PASS) | Main Agent |
+| 2026-12-20 | Bổ sung 4 bộ test real-DB E2E (`attendance-saving.test.js` +7, `e2e-admin-operations.test.js` +8, `e2e-finance-sepay-excel.test.js` +4, `e2e-portals-ai-zalo.test.js` +5) xác minh sửa triệt để lưu điểm danh và kiểm toán toàn bộ 4 phân hệ + tích hợp (`payments` `package_id` guard, `capacity_mode`, `students-id` Zalo Chat ID, `teachers-id` password reset, `schoolCatalogSync` slot cleanup, `aiToolsActions` `discount_reason`) | Đạt (135/135 PASS) | Main Agent |
+| 2026-12-20 | Hoàn tất Gate-2 Challenger Repair Pass: tuần tự hóa sinh `student_code` theo `school_id` (`students-create.ts`), nâng cấp `lessons` `UNIQUE(student_id, date, start_time, kind)` kèm migration rebuild idempotent & đồng bộ `ON CONFLICT`, chuẩn hóa `cleanupMakeupLessonOnReset` (`attendance-helpers.ts`, `makeups.service.ts`, `aiStudentExtraTool.ts`), chặn `class_id`/`teacher_id` chéo cơ sở (`admin-attendance.service.ts`) & bổ sung `challenger-regressions.test.js` (+8 tests) | Đạt (143/143 PASS) | Main Agent |

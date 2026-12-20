@@ -127,14 +127,22 @@ export async function handleClassesOccupancyGet(req: Request) {
       }
     }
 
-    // 1. Get per-school threshold & max capacity + capacity_mode
+    // 1. Get per-school threshold & max capacity + capacity_mode (cô lập theo school_id)
+    const isDefaultSchool = !schoolId || schoolId === "school-default";
     const [schoolCfg, capModeRes] = await Promise.all([
       getSchoolSettings(schoolId),
-      db.execute("SELECT value FROM settings WHERE key = 'capacity_mode' LIMIT 1"),
+      db.execute({
+        sql: "SELECT key, value FROM settings WHERE key IN (?, 'capacity_mode')",
+        args: [isDefaultSchool ? "capacity_mode" : `school:${schoolId}:capacity_mode`],
+      }),
     ]);
+    const capModeMap = new Map(capModeRes.rows.map((r) => [String(r.key), String(r.value || "")]));
     const defaultMaxCapacity = schoolCfg.max_students_per_slot || 10;
     const thresholdPercent = schoolCfg.crowded_threshold_percent || 80;
-    const capacityMode = String(capModeRes.rows[0]?.value || "by_slot"); // "by_slot" hoặc "by_teacher"
+    const capacityMode =
+      (!isDefaultSchool ? capModeMap.get(`school:${schoolId}:capacity_mode`) : undefined) ||
+      capModeMap.get("capacity_mode") ||
+      "by_slot"; // "by_slot" hoặc "by_teacher"
 
     // 2. Get active time slots for this school
     const slotsRes = await db.execute({

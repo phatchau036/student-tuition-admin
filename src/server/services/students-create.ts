@@ -7,6 +7,31 @@ import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/students/create");
 
+const schoolStudentCreateQueues = new Map<string, Promise<unknown>>();
+
+async function withSchoolStudentCreateLock<T>(schoolId: string, fn: () => Promise<T>): Promise<T> {
+  const key = (schoolId || "school-default").trim() || "school-default";
+  const prev = schoolStudentCreateQueues.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = prev.then(
+    () => gate,
+    () => gate
+  );
+  schoolStudentCreateQueues.set(key, tail);
+  await prev.catch(() => {});
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (schoolStudentCreateQueues.get(key) === tail) {
+      schoolStudentCreateQueues.delete(key);
+    }
+  }
+}
+
 export async function handleStudentsPost(req: Request) {
   try {
     await initDb();
@@ -85,30 +110,6 @@ export async function handleStudentsPost(req: Request) {
       return NextResponse.json({ success: false, message: catalogError }, { status: 400 });
     }
 
-    const id = `stu-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
-
-    let studentCode = "";
-    try {
-      const allCodesRes = await db.execute({
-        sql: "SELECT student_code FROM students WHERE school_id = ?",
-        args: [targetSchoolId],
-      });
-      let maxNum = 0;
-      for (const row of allCodesRes.rows) {
-        if (!row.student_code) continue;
-        const m = String(row.student_code)
-          .trim()
-          .match(/^HS[-_]?0*(\d+)$/i);
-        if (m) {
-          const num = parseInt(m[1], 10);
-          if (num > maxNum) maxNum = num;
-        }
-      }
-      studentCode = `HS${String(maxNum + 1).padStart(2, "0")}`;
-    } catch {
-      studentCode = `HS${Math.floor(1000 + Math.random() * 9000)}`;
-    }
-
     const formattedZalo =
       zalo_link && zalo_link.trim() !== ""
         ? zalo_link.startsWith("http")
@@ -135,39 +136,74 @@ export async function handleStudentsPost(req: Request) {
         ? 3
         : Math.max(0, Number(hours_per_week));
 
-    await db.execute({
-      sql: `INSERT INTO students (
-              id, school_id, student_code, name, phone, zalo_link, zalo_chat_id, level_id, subject_id, class_id, time_slot_id, teacher_id, tuition_package_id,
-              start_date, duration_mode, sessions_per_week, hours_per_week, registered_days, study_time_detail, schedule_details_json, schedule_preset_name,
-              is_discount_enabled, discount_percent, discount_reason
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      args: [
-        id,
-        targetSchoolId,
-        studentCode,
-        String(name).trim(),
-        phone ? String(phone).trim() : "",
-        formattedZalo,
-        parsedChatId.chatId,
-        String(level_id).trim(),
-        subject_id || null,
-        class_id || null,
-        time_slot_id || "",
-        teacher_id || null,
-        finalTuitionPkgId,
-        start_date ? String(start_date).trim() : null,
-        duration_mode || "by_hours",
-        parsedSessions,
-        parsedHours,
-        registered_days || "",
-        study_time_detail || "",
-        schedule_details_json || "[]",
-        schedule_preset_name ? String(schedule_preset_name).trim() : "",
-        finalIsDiscountEnabled,
-        finalDiscountPercent,
-        finalDiscountReason,
-      ],
+    const normalizedSchoolId = (targetSchoolId || "school-default").trim() || "school-default";
+    const id = await withSchoolStudentCreateLock(normalizedSchoolId, async () => {
+      const studentId = `stu-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+      let studentCode = "";
+      try {
+        const allCodesRes = await db.execute({
+          sql: `SELECT student_code FROM students
+                WHERE COALESCE(NULLIF(school_id, ''), 'school-default') = ?`,
+          args: [normalizedSchoolId],
+        });
+        let maxNum = 0;
+        const usedCodes = new Set<string>();
+        for (const row of allCodesRes.rows) {
+          if (!row.student_code) continue;
+          const rawCode = String(row.student_code).trim().toUpperCase();
+          if (!rawCode) continue;
+          usedCodes.add(rawCode);
+          const m = rawCode.match(/^HS[-_]?0*(\d+)$/i);
+          if (m) {
+            const num = parseInt(m[1], 10);
+            if (num > maxNum) maxNum = num;
+          }
+        }
+        let nextNum = maxNum;
+        do {
+          nextNum += 1;
+          studentCode = `HS${String(nextNum).padStart(2, "0")}`;
+        } while (usedCodes.has(studentCode));
+      } catch {
+        studentCode = `HS${Math.floor(1000 + Math.random() * 9000)}`;
+      }
+
+      await db.execute({
+        sql: `INSERT INTO students (
+                id, school_id, student_code, name, phone, zalo_link, zalo_chat_id, level_id, subject_id, class_id, time_slot_id, teacher_id, tuition_package_id,
+                start_date, duration_mode, sessions_per_week, hours_per_week, registered_days, study_time_detail, schedule_details_json, schedule_preset_name,
+                is_discount_enabled, discount_percent, discount_reason
+              )
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          studentId,
+          normalizedSchoolId,
+          studentCode,
+          String(name).trim(),
+          phone ? String(phone).trim() : "",
+          formattedZalo,
+          parsedChatId.chatId,
+          String(level_id).trim(),
+          subject_id || null,
+          class_id || null,
+          time_slot_id || "",
+          teacher_id || null,
+          finalTuitionPkgId,
+          start_date ? String(start_date).trim() : null,
+          duration_mode || "by_hours",
+          parsedSessions,
+          parsedHours,
+          registered_days || "",
+          study_time_detail || "",
+          schedule_details_json || "[]",
+          schedule_preset_name ? String(schedule_preset_name).trim() : "",
+          finalIsDiscountEnabled,
+          finalDiscountPercent,
+          finalDiscountReason,
+        ],
+      });
+
+      return studentId;
     });
 
     return NextResponse.json({

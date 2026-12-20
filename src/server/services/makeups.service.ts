@@ -24,6 +24,7 @@ import {
 } from "@/lib/studentShiftMatcher";
 import { notifyAdminViaZaloBot } from "@/lib/zaloBot";
 import { checkFallbackSlotCapacity } from "@/server/services/makeups-capacity";
+import { cleanupMakeupLessonOnReset } from "@/server/services/attendance-helpers";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/makeups");
@@ -397,12 +398,12 @@ export async function handleMakeupsPost(req: Request) {
       });
 
       // Đồng bộ vào bảng lessons (status = absent_excused)
-      const lessonId = `les-${student_id.slice(0, 8)}-${absence_date}-${Date.now().toString(36)}`;
+      const lessonId = `les-${student_id}-${absence_date}-${sTime.replace(/:/g, "")}`;
       try {
         await db.execute({
           sql: `INSERT INTO lessons (id, student_id, date, start_time, planned_minutes, kind, status, reason, created_by)
                 VALUES (?, ?, ?, ?, ?, 'regular', 'absent_excused', ?, ?)
-                ON CONFLICT(student_id, date, start_time) DO UPDATE SET status = 'absent_excused'`,
+                ON CONFLICT(student_id, date, start_time, kind) DO UPDATE SET status = 'absent_excused'`,
           args: [
             lessonId,
             student_id,
@@ -695,7 +696,7 @@ export async function handleMakeupsPost(req: Request) {
       }
 
       // Nếu đang đổi lịch bù trên phiếu đã có buổi bù cũ -> xóa lesson scheduled cũ tránh giữ chỗ kẹt giờ
-      const lessonId = `ls-mk-${targetStudentId.slice(0, 8)}-${makeup_date}-${sStart.replace(":", "")}`;
+      const lessonId = `ls-mk-${targetStudentId}-${makeup_date}-${sStart.replace(/:/g, "")}`;
       if (mkRecord.lesson_id && String(mkRecord.lesson_id) !== lessonId) {
         await db.execute({
           sql: "DELETE FROM lessons WHERE id = ? AND kind = 'makeup' AND status = 'scheduled'",
@@ -705,7 +706,7 @@ export async function handleMakeupsPost(req: Request) {
       await db.execute({
         sql: `INSERT INTO lessons (id, student_id, date, start_time, planned_minutes, slot_id, kind, status, reason, created_by)
               VALUES (?, ?, ?, ?, ?, ?, 'makeup', 'scheduled', ?, 'admin_schedule_makeup')
-              ON CONFLICT(student_id, date, start_time) DO UPDATE SET
+              ON CONFLICT(student_id, date, start_time, kind) DO UPDATE SET
                 planned_minutes = excluded.planned_minutes,
                 slot_id = excluded.slot_id,
                 kind = 'makeup',
@@ -723,7 +724,7 @@ export async function handleMakeupsPost(req: Request) {
       });
 
       const persistedLessonRes = await db.execute({
-        sql: "SELECT id FROM lessons WHERE student_id = ? AND date = ? AND start_time = ? LIMIT 1",
+        sql: "SELECT id FROM lessons WHERE student_id = ? AND date = ? AND start_time = ? AND kind = 'makeup' LIMIT 1",
         args: [targetStudentId, makeup_date, sStart],
       });
       const persistedLessonId =
@@ -921,17 +922,13 @@ export async function handleMakeupsPost(req: Request) {
           { status: 400 }
         );
       }
-      if (mk.lesson_id) {
-        await db.execute({
-          sql: "DELETE FROM lessons WHERE id = ? AND kind = 'makeup' AND status = 'scheduled'",
-          args: [String(mk.lesson_id)],
-        });
-      } else if (mk.student_id && mk.makeup_date) {
-        await db.execute({
-          sql: "DELETE FROM lessons WHERE student_id = ? AND date = ? AND kind = 'makeup' AND status = 'scheduled'",
-          args: [String(mk.student_id), String(mk.makeup_date)],
-        });
-      }
+      await cleanupMakeupLessonOnReset(db, {
+        id: String(mk.id),
+        student_id: mk.student_id,
+        makeup_date: mk.makeup_date,
+        makeup_start_time: mk.makeup_start_time,
+        lesson_id: mk.lesson_id,
+      });
 
       await db.execute({
         sql: `UPDATE makeup_classes 

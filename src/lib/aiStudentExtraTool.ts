@@ -6,6 +6,7 @@ import { findScopedCatalog } from "@/lib/aiCatalogDb";
 import { formatConfirmationPrompt } from "@/lib/aiConfirmGuard";
 import { checkAiClassScheduleCapacity } from "@/lib/aiPaymentAndCapacityHelpers";
 import { findStudentInSchool, normalizeMonthParam } from "@/lib/aiToolsQuery";
+import { cleanupMakeupLessonOnReset } from "@/server/services/attendance-helpers";
 import type { AiToolExecutionResult } from "@/lib/aiCenterManageTool";
 import type { DbRow } from "@/lib/types";
 
@@ -246,9 +247,13 @@ export async function scheduleMakeupAction(
       };
     }
     const mk = mkRes.rows[0];
-    if (mk.lesson_id) {
-      await db.execute({ sql: "DELETE FROM lessons WHERE id = ?", args: [String(mk.lesson_id)] });
-    }
+    await cleanupMakeupLessonOnReset(db, {
+      id: String(mk.id),
+      student_id: mk.student_id,
+      makeup_date: mk.makeup_date,
+      makeup_start_time: mk.makeup_start_time,
+      lesson_id: mk.lesson_id,
+    });
     await db.execute({
       sql: `UPDATE makeup_classes
             SET makeup_date = NULL, makeup_time = NULL, makeup_start_time = NULL,
@@ -357,12 +362,12 @@ export async function scheduleMakeupAction(
     ? await findScopedCatalog("teacher", schoolId, args.teacher_name, false)
     : null;
   const teacherId = tcMatch?.id || st.teacher_id || null;
-  const lessonId = `ls-mk-${st.id.slice(0, 8)}-${makeupDate}-${timeRange.startTime.replace(":", "")}`;
+  const lessonId = `ls-mk-${st.id}-${makeupDate}-${timeRange.startTime.replace(/:/g, "")}`;
 
   await db.execute({
     sql: `INSERT INTO lessons (id, student_id, date, start_time, planned_minutes, class_id, teacher_id, kind, status, reason, created_by)
           VALUES (?, ?, ?, ?, ?, ?, ?, 'makeup', 'scheduled', ?, 'ai_schedule_makeup')
-          ON CONFLICT(student_id, date, start_time) DO UPDATE SET
+          ON CONFLICT(student_id, date, start_time, kind) DO UPDATE SET
             planned_minutes = excluded.planned_minutes,
             class_id = COALESCE(excluded.class_id, lessons.class_id),
             teacher_id = COALESCE(excluded.teacher_id, lessons.teacher_id),
@@ -379,6 +384,13 @@ export async function scheduleMakeupAction(
     ],
   });
 
+  const persistedLessonRes = await db.execute({
+    sql: "SELECT id FROM lessons WHERE student_id = ? AND date = ? AND start_time = ? AND kind = 'makeup' LIMIT 1",
+    args: [st.id, makeupDate, timeRange.startTime],
+  });
+  const persistedLessonId =
+    persistedLessonRes.rows.length > 0 ? String(persistedLessonRes.rows[0].id) : lessonId;
+
   await db.execute({
     sql: `UPDATE makeup_classes
           SET makeup_date = ?, makeup_time = ?, makeup_start_time = ?, makeup_end_time = ?,
@@ -392,7 +404,7 @@ export async function scheduleMakeupAction(
       plannedMin,
       targetClassId,
       teacherId,
-      lessonId,
+      persistedLessonId,
       note,
       makeupId,
     ],
@@ -403,7 +415,7 @@ export async function scheduleMakeupAction(
     message: `✅ Đã xếp lịch học bù cho **${st.name}** (\`${st.student_code}\`): Ngày **${makeupDate}** lúc **${timeRange.detail}**${tcMatch ? ` (GV: ${tcMatch.label})` : ""}.`,
     data: {
       makeup_id: makeupId,
-      lesson_id: lessonId,
+      lesson_id: persistedLessonId,
       makeup_date: makeupDate,
       makeup_time: timeRange.detail,
     },

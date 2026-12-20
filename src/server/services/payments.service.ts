@@ -269,17 +269,28 @@ export async function handlePaymentsPost(req: Request) {
           sql: "SELECT * FROM tuition_packages WHERE id = ?",
           args: [targetPackageId],
         });
-        if (pkgRes.rows.length > 0) {
-          const pkg = pkgRes.rows[0];
-          packageName = String(pkg.name);
-          targetPackageId = String(pkg.id);
-          paymentAmount = amount !== undefined ? Number(amount) : Number(pkg.amount);
+        if (pkgRes.rows.length === 0) {
+          return NextResponse.json(
+            { success: false, message: "Không tìm thấy gói học phí được chọn!" },
+            { status: 404 }
+          );
+        }
+        const pkg = pkgRes.rows[0];
+        const pkgSchoolId = String(pkg.school_id || "school-default").trim() || "school-default";
+        if (pkgSchoolId !== scopeCheck.schoolId) {
+          return NextResponse.json(
+            { success: false, message: "Gói học phí không thuộc cơ sở của học sinh!" },
+            { status: 403 }
+          );
+        }
+        packageName = String(pkg.name);
+        targetPackageId = String(pkg.id);
+        paymentAmount = amount !== undefined ? Number(amount) : Number(pkg.amount);
 
-          if (pkg.cycle_unit === "week") {
-            cycleMonths = Math.max(1, Math.round(Number(pkg.cycle_value) / 4));
-          } else {
-            cycleMonths = Math.max(1, Number(pkg.cycle_value));
-          }
+        if (pkg.cycle_unit === "week") {
+          cycleMonths = Math.max(1, Math.round(Number(pkg.cycle_value) / 4));
+        } else {
+          cycleMonths = Math.max(1, Number(pkg.cycle_value));
         }
       } else if (!isExplicitStandard1m) {
         // Không truyền package_id -> fallback sang gói mặc định gắn trên hồ sơ học sinh
@@ -444,7 +455,22 @@ export async function handlePaymentsPost(req: Request) {
           if (pkgMonths === 1 && stInfo.package_name) {
             singleMonthPkgName = String(stInfo.package_name);
             if (package_id && package_id !== "__standard_1m__") {
-              singleMonthPkgId = String(package_id);
+              const pkgScopeRes = await db.execute({
+                sql: "SELECT school_id FROM tuition_packages WHERE id = ? LIMIT 1",
+                args: [String(package_id)],
+              });
+              if (pkgScopeRes.rows.length > 0) {
+                const pSchool =
+                  String(pkgScopeRes.rows[0].school_id || "school-default").trim() ||
+                  "school-default";
+                if (pSchool !== scopeCheck.schoolId) {
+                  return NextResponse.json(
+                    { success: false, message: "Gói học phí không thuộc cơ sở của học sinh!" },
+                    { status: 403 }
+                  );
+                }
+                singleMonthPkgId = String(package_id);
+              }
             }
           }
         }

@@ -1,9 +1,23 @@
 import { getDb, initDb } from "@/lib/db";
 import { appendLedger, getStudentSessionMinutes } from "@/lib/wallet";
-import { formatMinutes, formatVND, getDayNameVi, getTodayDateStr } from "@/lib/tuition";
+import {
+  formatMinutes,
+  formatVND,
+  getDayNameVi,
+  getTodayDateStr,
+  timeToMinutes,
+} from "@/lib/tuition";
 import { sendZaloBotTextMessage } from "@/lib/zaloBot";
 import { getSchoolSettings } from "@/server/settings/schoolSettings";
-import { resolveStudentShiftSlotOnDay } from "@/server/services/teacher-attendance";
+import { doesScheduleDayMatch } from "@/lib/scheduleDetailParser";
+import {
+  findMatchingRegularLesson,
+  minutesToClampedHm,
+  normalizeStartTimeHm,
+  resolveStudentShiftSlotOnDay,
+  syncAbsenceMakeupForShift,
+  upsertMakeupLessonAndBacklink,
+} from "@/server/services/teacher-attendance";
 import { findScopedCatalog } from "@/lib/aiCatalogDb";
 import {
   computeStudentMonthTuition,
@@ -43,7 +57,25 @@ export async function executeAiCoreActionTool(
   if (toolName === "mark_attendance_action") {
     const searchKey = String(args.student_name_or_code || "").trim();
     const classQuery = String(args.class_name || "").trim();
-    const status = args.status as "attended" | "absent_excused" | "absent_unexcused";
+    const rawStatus = String(args.status || "").trim();
+    if (!["attended", "absent_excused", "absent_unexcused"].includes(rawStatus)) {
+      return {
+        success: false,
+        message:
+          "Trạng thái điểm danh không hợp lệ! Chỉ chấp nhận: attended (Có mặt), absent_excused (Vắng có phép), absent_unexcused (Vắng không phép).",
+      };
+    }
+    const status = rawStatus as "attended" | "absent_excused" | "absent_unexcused";
+
+    const rawArgStart = args.start_time ? String(args.start_time).trim() : "";
+    const normalizedArgStart = rawArgStart ? normalizeStartTimeHm(rawArgStart, "") : "";
+    if (rawArgStart && !normalizedArgStart) {
+      return {
+        success: false,
+        message: `Giờ học "${rawArgStart}" không hợp lệ! Vui lòng nhập dạng HH:MM (VD: 18:00).`,
+      };
+    }
+
     const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(args.date || "").trim())
       ? String(args.date).trim()
       : getTodayDateStr();
@@ -54,6 +86,27 @@ export async function executeAiCoreActionTool(
     const schoolCfg = await getSchoolSettings(schoolId);
     const defaultSessionMin = Number(schoolCfg.default_minutes_per_session || 90);
     const dayName = getDayNameVi(targetDate);
+
+    const hasStudentRegularScheduleOnDay = (st: {
+      registered_days?: string;
+      schedule_details_json?: string;
+    }): boolean => {
+      try {
+        if (st.schedule_details_json) {
+          const parsed = JSON.parse(String(st.schedule_details_json));
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed.some((it) => it?.day && doesScheduleDayMatch(String(it.day), dayName));
+          }
+        }
+      } catch {
+        /* Fallback xuống registered_days */
+      }
+      const regDays = String(st.registered_days || "")
+        .split(",")
+        .map((d) => d.trim())
+        .filter(Boolean);
+      return regDays.some((d) => doesScheduleDayMatch(d, dayName));
+    };
 
     const markSingleStudent = async (st: {
       id: string;
@@ -66,27 +119,118 @@ export async function executeAiCoreActionTool(
       study_time_detail: string;
       schedule_details_json?: string;
     }): Promise<string> => {
+      const [mkOnDateRes, regOnDateRes] = await Promise.all([
+        db.execute({
+          sql: `SELECT id, lesson_id, makeup_minutes, absence_minutes, makeup_start_time, class_id, makeup_teacher_id, status
+                FROM makeup_classes
+                WHERE student_id = ? AND makeup_date = ? AND status IN ('scheduled', 'completed')
+                ORDER BY CASE WHEN makeup_start_time = ? THEN 0 ELSE 1 END, created_at ASC`,
+          args: [st.id, targetDate, normalizedArgStart || ""],
+        }),
+        db.execute({
+          sql: `SELECT id, start_time FROM lessons
+                WHERE student_id = ? AND date = ? AND COALESCE(kind, 'regular') != 'makeup'
+                LIMIT 1`,
+          args: [st.id, targetDate],
+        }),
+      ]);
+
+      const hasRegularOnDay = hasStudentRegularScheduleOnDay(st) || regOnDateRes.rows.length > 0;
+      const matchedMk =
+        (normalizedArgStart
+          ? mkOnDateRes.rows.find(
+              (m) => normalizeStartTimeHm(m.makeup_start_time, "") === normalizedArgStart
+            )
+          : undefined) || mkOnDateRes.rows[0];
+
+      // Nếu ngày đó học sinh KHÔNG có lịch chính khóa mà chỉ có lịch học bù -> cập nhật trực tiếp buổi bù, không tạo regular giả
+      if (matchedMk && !hasRegularOnDay) {
+        const mkId = String(matchedMk.id);
+        const mkStartTime = normalizeStartTimeHm(
+          normalizedArgStart || matchedMk.makeup_start_time,
+          "18:00"
+        );
+        const usedMin =
+          Number(matchedMk.makeup_minutes) ||
+          Number(matchedMk.absence_minutes) ||
+          defaultSessionMin;
+
+        await upsertMakeupLessonAndBacklink({
+          db,
+          matchedMk: {
+            id: mkId,
+            lesson_id: matchedMk.lesson_id ? String(matchedMk.lesson_id) : null,
+          },
+          studentId: st.id,
+          date: targetDate,
+          startTime: mkStartTime,
+          usedMin,
+          classId: matchedMk.class_id ? String(matchedMk.class_id) : st.class_id,
+          teacherId: matchedMk.makeup_teacher_id
+            ? String(matchedMk.makeup_teacher_id)
+            : st.teacher_id,
+          status,
+          notes,
+          homework,
+          rating,
+          createdBy: "ai_assistant",
+        });
+
+        if (status === "attended" && String(matchedMk.status) === "scheduled") {
+          await db.execute({
+            sql: "UPDATE makeup_classes SET status = 'completed' WHERE id = ?",
+            args: [mkId],
+          });
+          await appendLedger({
+            studentId: st.id,
+            type: "CONSUME",
+            minutes: -usedMin,
+            refType: "makeup_completed",
+            refId: mkId,
+            note: `AI hoàn thành học bù ngày ${targetDate} (-${formatMinutes(usedMin)})`,
+            createdBy: "ai_assistant",
+          });
+        } else if (status !== "attended" && String(matchedMk.status) === "completed") {
+          await db.execute({
+            sql: "UPDATE makeup_classes SET status = 'scheduled' WHERE id = ?",
+            args: [mkId],
+          });
+          await db.execute({
+            sql: "DELETE FROM hour_ledger WHERE student_id = ? AND ref_type IN ('makeup_completed', 'makeup') AND ref_id = ?",
+            args: [st.id, mkId],
+          });
+        }
+
+        return `${st.name} (${st.student_code}, học bù ${mkStartTime})`;
+      }
+
       const slotInfo = resolveStudentShiftSlotOnDay(
         st,
         dayName,
-        args.start_time ? String(args.start_time).trim() : undefined,
+        normalizedArgStart || undefined,
         defaultSessionMin
       );
-      const startTime =
-        (args.start_time ? String(args.start_time).trim() : "") || slotInfo.start_time || "18:00";
+      const startTime = normalizeStartTimeHm(
+        normalizedArgStart || slotInfo.start_time || "18:00",
+        "18:00"
+      );
 
       const plannedMinutes =
         slotInfo.planned_minutes || (await getStudentSessionMinutes(st.id)) || defaultSessionMin;
       const actualMinutes = status === "attended" ? plannedMinutes : 0;
 
-      const existingReg = await db.execute({
-        sql: `SELECT id FROM lessons
-              WHERE student_id = ? AND date = ? AND COALESCE(kind, 'regular') = 'regular'
-              ORDER BY CASE WHEN start_time = ? THEN 0 ELSE 1 END LIMIT 1`,
-        args: [st.id, targetDate, startTime],
+      const matchedReg = await findMatchingRegularLesson({
+        db,
+        studentId: st.id,
+        date: targetDate,
+        startTime,
+        plannedMinutes,
       });
+      const canonicalStartTime = matchedReg
+        ? normalizeStartTimeHm(matchedReg.start_time, startTime)
+        : startTime;
 
-      if (existingReg.rows.length > 0) {
+      if (matchedReg) {
         await db.execute({
           sql: `UPDATE lessons
                 SET status = ?, planned_minutes = ?, actual_minutes = ?,
@@ -102,18 +246,19 @@ export async function executeAiCoreActionTool(
             homework,
             homework,
             rating,
-            String(existingReg.rows[0].id),
+            matchedReg.id,
           ],
         });
       } else {
-        const lessonId = `les-${st.id.slice(0, 8)}-${targetDate}-${startTime.replace(":", "")}`;
+        const lessonId = `les-${st.id}-${targetDate}-${canonicalStartTime.replace(/:/g, "")}`;
         await db.execute({
           sql: `INSERT INTO lessons (
             id, student_id, date, start_time, planned_minutes, actual_minutes,
             class_id, teacher_id, kind, status, teacher_notes, homework, rating, created_by
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'regular', ?, ?, ?, ?, 'ai_assistant')
-          ON CONFLICT(student_id, date, start_time) DO UPDATE SET
+          ON CONFLICT(student_id, date, start_time, kind) DO UPDATE SET
             status = excluded.status,
+            planned_minutes = excluded.planned_minutes,
             actual_minutes = excluded.actual_minutes,
             teacher_notes = excluded.teacher_notes,
             homework = CASE WHEN excluded.homework != '' THEN excluded.homework ELSE lessons.homework END,
@@ -122,7 +267,7 @@ export async function executeAiCoreActionTool(
             lessonId,
             st.id,
             targetDate,
-            startTime,
+            canonicalStartTime,
             plannedMinutes,
             actualMinutes,
             st.class_id,
@@ -135,88 +280,24 @@ export async function executeAiCoreActionTool(
         });
       }
 
-      if (status === "attended") {
-        const mkCheck = await db.execute({
-          sql: `SELECT id, lesson_id, makeup_minutes, absence_minutes FROM makeup_classes
-                WHERE student_id = ? AND makeup_date = ? AND status = 'scheduled' LIMIT 1`,
-          args: [st.id, targetDate],
-        });
-        if (mkCheck.rows.length > 0) {
-          const mk = mkCheck.rows[0];
-          const usedMin = Number(mk.makeup_minutes) || Number(mk.absence_minutes) || plannedMinutes;
-          await db.execute({
-            sql: "UPDATE makeup_classes SET status = 'completed' WHERE id = ?",
-            args: [mk.id],
-          });
-          if (mk.lesson_id) {
-            await db.execute({
-              sql: "UPDATE lessons SET status = 'attended', actual_minutes = ? WHERE id = ? AND status = 'scheduled'",
-              args: [usedMin, String(mk.lesson_id)],
-            });
-          }
-          await appendLedger({
-            studentId: st.id,
-            type: "CONSUME",
-            minutes: -usedMin,
-            refType: "makeup_completed",
-            refId: String(mk.id),
-            note: `AI hoàn thành học bù ngày ${targetDate} (-${formatMinutes(usedMin)})`,
-            createdBy: "ai_assistant",
-          });
-        }
-      }
+      const endTime =
+        slotInfo.end_time || minutesToClampedHm(timeToMinutes(canonicalStartTime) + plannedMinutes);
+      await syncAbsenceMakeupForShift({
+        db,
+        studentId: st.id,
+        studentName: st.name,
+        studentPhone: st.phone || "",
+        date: targetDate,
+        startTime: canonicalStartTime,
+        endTime,
+        plannedMinutes,
+        status,
+        absenceReason: notes || "Trợ lý AI điểm danh vắng có phép",
+        refundNote: `AI hoàn giờ nghỉ ngày ${targetDate} (+${formatMinutes(plannedMinutes)})`,
+        createdBy: "ai_assistant",
+      });
 
-      if (status === "absent_excused") {
-        const mkExist = await db.execute({
-          sql: `SELECT id FROM makeup_classes WHERE student_id = ? AND absence_date = ? LIMIT 1`,
-          args: [st.id, targetDate],
-        });
-        if (mkExist.rows.length === 0) {
-          const mkId = `mk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-          await db.execute({
-            sql: `INSERT INTO makeup_classes (
-              id, student_id, student_name, student_phone, absence_date, absence_reason,
-              absence_start_time, absence_end_time, absence_minutes, status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
-            args: [
-              mkId,
-              st.id,
-              st.name,
-              st.phone || "",
-              targetDate,
-              notes || "Trợ lý AI điểm danh vắng có phép",
-              startTime,
-              slotInfo.end_time || null,
-              plannedMinutes,
-            ],
-          });
-          await appendLedger({
-            studentId: st.id,
-            type: "REFUND",
-            minutes: plannedMinutes,
-            refType: "absence",
-            refId: mkId,
-            note: `AI hoàn giờ nghỉ ngày ${targetDate} (+${formatMinutes(plannedMinutes)})`,
-            createdBy: "ai_assistant",
-          });
-        }
-      } else {
-        const pendingMks = await db.execute({
-          sql: `SELECT id FROM makeup_classes WHERE student_id = ? AND absence_date = ? AND status = 'pending'`,
-          args: [st.id, targetDate],
-        });
-        for (const pm of pendingMks.rows) {
-          await db.execute({
-            sql: `DELETE FROM hour_ledger WHERE student_id = ? AND ref_type = 'absence' AND ref_id = ?`,
-            args: [st.id, String(pm.id)],
-          });
-          await db.execute({
-            sql: `DELETE FROM makeup_classes WHERE id = ?`,
-            args: [pm.id],
-          });
-        }
-      }
-      return `${st.name} (${st.student_code}, ca ${startTime})`;
+      return `${st.name} (${st.student_code}, ca ${canonicalStartTime})`;
     };
 
     const statusText =
@@ -234,9 +315,9 @@ export async function executeAiCoreActionTool(
       const clsStRes = await db.execute({
         sql: `SELECT id, student_code, name, phone, class_id, teacher_id, registered_days, study_time_detail, schedule_details_json
               FROM students
-              WHERE class_id = ? AND COALESCE(status, 'studying') = 'studying'
+              WHERE class_id = ? AND ${STRICT_SCHOOL_SCOPE} AND COALESCE(NULLIF(status, ''), 'studying') = 'studying'
               ORDER BY name ASC`,
-        args: [cls.id],
+        args: [cls.id, schoolId, schoolId],
       });
       if (clsStRes.rows.length === 0) {
         return { success: false, message: `Lớp **${cls.label}** hiện chưa có học sinh đang học.` };

@@ -10,6 +10,7 @@ import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import { assertEntityInAdminScope, requireAdminPermission } from "@/lib/authHelper";
+import { hashPassword } from "@/lib/passwordHash";
 
 const log = createLogger("api/teachers/id");
 
@@ -37,6 +38,8 @@ export async function handleTeachersIdPut(
       assigned_slot_ids,
       working_shifts_json,
       is_active,
+      password,
+      reset_password,
     } = body;
     const cleanName = typeof name === "string" ? name.trim() : "";
     const cleanPhone = typeof phone === "string" ? phone.trim() : "";
@@ -85,6 +88,18 @@ export async function handleTeachersIdPut(
         : null;
 
     const isActiveVal = is_active === undefined ? null : is_active ? 1 : 0;
+    let hashedPasswordVal: string | null = null;
+    if (reset_password === true) {
+      hashedPasswordVal = hashPassword("123456");
+    } else if (typeof password === "string" && password.trim().length > 0) {
+      if (password.trim().length < 6) {
+        return NextResponse.json(
+          { success: false, message: "Mật khẩu giáo viên phải có ít nhất 6 ký tự!" },
+          { status: 400 }
+        );
+      }
+      hashedPasswordVal = hashPassword(password.trim());
+    }
 
     try {
       await db.execute({
@@ -93,7 +108,8 @@ export async function handleTeachersIdPut(
                   max_students = COALESCE(?, max_students),
                   assigned_slot_ids = COALESCE(?, assigned_slot_ids),
                   working_shifts_json = COALESCE(?, working_shifts_json),
-                  is_active = COALESCE(?, is_active)
+                  is_active = COALESCE(?, is_active),
+                  password = COALESCE(?, password)
               WHERE id = ?`,
         args: [
           cleanName,
@@ -105,13 +121,15 @@ export async function handleTeachersIdPut(
           slotJsonVal,
           shiftJsonVal,
           isActiveVal,
+          hashedPasswordVal,
           id,
         ],
       });
     } catch {
       await db.execute({
         sql: `UPDATE teachers 
-              SET name = ?, phone = ?, email = ?, specialty = ?, color = ?, is_active = COALESCE(?, is_active)
+              SET name = ?, phone = ?, email = ?, specialty = ?, color = ?, is_active = COALESCE(?, is_active),
+                  password = COALESCE(?, password)
               WHERE id = ?`,
         args: [
           cleanName,
@@ -120,6 +138,7 @@ export async function handleTeachersIdPut(
           specialty?.trim() || "",
           color || "indigo",
           isActiveVal,
+          hashedPasswordVal,
           id,
         ],
       });

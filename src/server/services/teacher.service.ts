@@ -9,11 +9,17 @@
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import { timeToMinutes, studentOverlapsShiftOnDay } from "@/lib/shiftDetection";
-import { TeacherDaySchedule, TeacherAssignedShift, DAYS_OF_WEEK, DbRow } from "@/lib/types";
+import {
+  DAYS_OF_WEEK,
+  type DbRow,
+  type TeacherAssignedShift,
+  type TeacherDaySchedule,
+} from "@/lib/types";
 import { getDayNameVi, getTodayDateStr } from "@/lib/tuition";
 import { notifyAdminViaZaloBot } from "@/lib/zaloBot";
 import { parseZaloChatIdInput } from "@/lib/zaloBotPayload";
 import {
+  normalizeStartTimeHm,
   resolveStudentShiftSlotOnDay,
   saveTeacherAttendance,
 } from "@/server/services/teacher-attendance";
@@ -73,8 +79,8 @@ export async function handleTeacherGet(req: Request) {
                  s.name as school_name, s.code as school_code, COUNT(st.id) as student_count
           FROM teachers t
           LEFT JOIN schools s ON t.school_id = s.id
-          LEFT JOIN students st ON st.teacher_id = t.id AND st.status = 'studying'
-          WHERE t.is_active = 1 AND t.school_id = ?
+          LEFT JOIN students st ON st.teacher_id = t.id AND COALESCE(NULLIF(st.status, ''), 'studying') = 'studying'
+          WHERE t.is_active = 1 AND COALESCE(NULLIF(t.school_id, ''), 'school-default') = ?
           GROUP BY t.id
           ORDER BY t.name ASC
         `,
@@ -143,7 +149,7 @@ export async function handleTeacherGet(req: Request) {
       sql: `SELECT h.student_id, COALESCE(SUM(h.minutes), 0) as balance
             FROM hour_ledger h
             JOIN students st ON h.student_id = st.id
-            WHERE st.school_id = ? AND h.type != 'GRANT' AND COALESCE(h.ref_type, '') != 'payment_revoke'
+            WHERE COALESCE(NULLIF(st.school_id, ''), 'school-default') = ? AND h.type != 'GRANT' AND COALESCE(h.ref_type, '') != 'payment_revoke'
             GROUP BY h.student_id`,
       args: [teacherSchoolId],
     });
@@ -156,7 +162,7 @@ export async function handleTeacherGet(req: Request) {
       sql: `SELECT l.student_id, COALESCE(SUM(l.planned_minutes), 0) as scheduled
             FROM lessons l
             JOIN students st ON l.student_id = st.id
-            WHERE l.kind = 'makeup' AND l.status = 'scheduled' AND st.school_id = ?
+            WHERE l.kind = 'makeup' AND l.status = 'scheduled' AND COALESCE(NULLIF(st.school_id, ''), 'school-default') = ?
             GROUP BY l.student_id`,
       args: [teacherSchoolId],
     });
@@ -174,8 +180,8 @@ export async function handleTeacherGet(req: Request) {
                COUNT(s.id) as student_count
         FROM classes c
         LEFT JOIN subjects sub ON c.subject_id = sub.id
-        LEFT JOIN students s ON s.class_id = c.id AND s.status = 'studying'
-        WHERE c.status = 'active' AND c.school_id = ?
+        LEFT JOIN students s ON s.class_id = c.id AND COALESCE(NULLIF(s.status, ''), 'studying') = 'studying'
+        WHERE c.status = 'active' AND COALESCE(NULLIF(c.school_id, ''), 'school-default') = ?
         GROUP BY c.id
         ORDER BY c.name ASC
       `,
@@ -215,7 +221,8 @@ export async function handleTeacherGet(req: Request) {
         FROM students st
         LEFT JOIN level_surcharges l ON st.level_id = l.id
         LEFT JOIN classes c ON st.class_id = c.id
-        WHERE st.status = 'studying' AND st.school_id = ?
+        WHERE COALESCE(NULLIF(st.status, ''), 'studying') = 'studying'
+          AND COALESCE(NULLIF(st.school_id, ''), 'school-default') = ?
         ORDER BY st.name ASC
       `,
       args: [teacherSchoolId],
@@ -310,7 +317,8 @@ export async function handleTeacherGet(req: Request) {
                 st as unknown as DbRow,
                 day,
                 shift.start_time,
-                defaultSessionMin
+                defaultSessionMin,
+                shift.end_time
               );
               shift.students.push({
                 id: String(st.id),
@@ -388,10 +396,10 @@ export async function handleTeacherGet(req: Request) {
         FROM makeup_classes m
         JOIN students st ON m.student_id = st.id
         LEFT JOIN level_surcharges l ON st.level_id = l.id
-        WHERE st.school_id = ?
+        WHERE COALESCE(NULLIF(st.school_id, ''), 'school-default') = ?
           AND (m.makeup_teacher_id = ? 
                OR (st.class_id IS NULL AND st.teacher_id = ?) 
-               OR m.class_id IN (SELECT id FROM classes WHERE school_id = ? AND (teacher_id = ? OR teacher_assignments_json LIKE ?)))
+               OR m.class_id IN (SELECT id FROM classes WHERE COALESCE(NULLIF(school_id, ''), 'school-default') = ? AND (teacher_id = ? OR teacher_assignments_json LIKE ?)))
           AND m.status IN ('scheduled', 'completed', 'pending')
         ORDER BY COALESCE(m.makeup_date, m.absence_date) DESC
       `,
@@ -407,13 +415,13 @@ export async function handleTeacherGet(req: Request) {
 
     // 3. Get all Levels for Level upgrade dropdown (chỉ thuộc cơ sở của GV)
     const levelsRes = await db.execute({
-      sql: "SELECT id, level_name, sort_order FROM level_surcharges WHERE school_id = ? ORDER BY sort_order ASC",
+      sql: "SELECT id, level_name, sort_order FROM level_surcharges WHERE COALESCE(NULLIF(school_id, ''), 'school-default') = ? ORDER BY sort_order ASC",
       args: [teacherSchoolId],
     });
 
     // 4. Get all Time Slots for teacher's school
     const slotsRes = await db.execute({
-      sql: "SELECT * FROM time_slots WHERE school_id = ? ORDER BY id ASC",
+      sql: "SELECT * FROM time_slots WHERE COALESCE(NULLIF(school_id, ''), 'school-default') = ? ORDER BY id ASC",
       args: [teacherSchoolId],
     });
 
@@ -428,12 +436,14 @@ export async function handleTeacherGet(req: Request) {
     const lessonsRes = await db.execute({
       sql: `SELECT l.* FROM lessons l
             JOIN students st ON l.student_id = st.id
-            WHERE l.date = ? AND st.school_id = ?
+            WHERE l.date = ? AND COALESCE(NULLIF(st.school_id, ''), 'school-default') = ?
               AND l.status IN ('attended', 'absent_excused', 'absent_unexcused')`,
       args: [targetDate, teacherSchoolId],
     });
     const lessonsMap: DbRow = {};
     for (const r of lessonsRes.rows) {
+      const lessonKind = String(r.kind || "regular");
+      const normLessonStart = normalizeStartTimeHm(r.start_time, String(r.start_time || ""));
       const payload = {
         id: String(r.id),
         student_id: String(r.student_id),
@@ -443,29 +453,47 @@ export async function handleTeacherGet(req: Request) {
         actual_minutes: Number(r.actual_minutes || 0),
         class_id: r.class_id ? String(r.class_id) : undefined,
         teacher_id: r.teacher_id ? String(r.teacher_id) : undefined,
-        kind: String(r.kind || "regular"),
+        kind: lessonKind,
         status: String(r.status || "scheduled"),
         teacher_notes: String(r.teacher_notes || ""),
         homework: String(r.homework || ""),
         rating: Number(r.rating || 5),
       };
-      lessonsMap[`${r.student_id}_${r.start_time}`] = payload;
-      if (String(r.kind || "regular") === "makeup") {
+      if (lessonKind === "makeup") {
         const linkedMk = makeupsRes.rows.find(
           (m) =>
             String(m.lesson_id || "") === String(r.id) ||
             (String(m.student_id) === String(r.student_id) &&
               String(m.makeup_date || "") === targetDate &&
-              String(m.makeup_start_time || "") === String(r.start_time))
+              normalizeStartTimeHm(m.makeup_start_time, "") === normLessonStart)
         );
         if (linkedMk) {
           lessonsMap[`mk_${linkedMk.id}`] = payload;
         }
       } else {
+        lessonsMap[`${r.student_id}_${r.start_time}`] = payload;
+        if (normLessonStart && normLessonStart !== String(r.start_time)) {
+          lessonsMap[`${r.student_id}_${normLessonStart}`] = payload;
+        }
+        const rStartMin = timeToMinutes(normLessonStart || String(r.start_time));
+        const rEndMin = rStartMin + Math.max(15, Number(r.planned_minutes || defaultSessionMin));
         for (const sh of shiftsOnTargetDay) {
           const matchedSt = sh.students.find((s) => s.id === String(r.student_id));
-          if (matchedSt) {
-            const aliasKey = `${r.student_id}_${matchedSt.start_time || sh.start_time}`;
+          if (!matchedSt) continue;
+          const stSlotStart = String(matchedSt.start_time || sh.start_time);
+          const normSlotStart = normalizeStartTimeHm(stSlotStart, stSlotStart);
+          const stSlotMin = timeToMinutes(normSlotStart);
+          const stSlotEndMin =
+            stSlotMin + Math.max(15, Number(matchedSt.planned_minutes || defaultSessionMin));
+          const shStartMin = timeToMinutes(sh.start_time);
+          const shEndMin = timeToMinutes(sh.end_time);
+          const exactMatch =
+            normSlotStart === normLessonStart || stSlotStart === String(r.start_time);
+          const overlaps = matchedSt.start_time
+            ? Math.max(rStartMin, stSlotMin) < Math.min(rEndMin, stSlotEndMin)
+            : Math.max(rStartMin, shStartMin) < Math.min(rEndMin, shEndMin);
+          if (exactMatch || overlaps) {
+            const aliasKey = `${r.student_id}_${stSlotStart}`;
             if (!lessonsMap[aliasKey]) {
               lessonsMap[aliasKey] = payload;
             }
@@ -574,7 +602,7 @@ export async function handleTeacherPost(req: Request) {
           LEFT JOIN schools s ON t.school_id = s.id
           WHERE replace(replace(replace(replace(t.phone, ' ', ''), '.', ''), '-', ''), '+', '') IN (?, ?)
             AND t.is_active = 1
-            ${domainSchoolId ? "AND t.school_id = ?" : ""}
+            ${domainSchoolId ? "AND COALESCE(NULLIF(t.school_id, ''), 'school-default') = ?" : ""}
         `,
         args: domainSchoolId ? [normPhone, altPhone, domainSchoolId] : [normPhone, altPhone],
       });
@@ -840,7 +868,7 @@ export async function handleTeacherPost(req: Request) {
       }
 
       await db.execute({
-        sql: "UPDATE students SET level_id = ? WHERE id = ? AND school_id = ?",
+        sql: "UPDATE students SET level_id = ? WHERE id = ? AND COALESCE(NULLIF(school_id, ''), 'school-default') = ?",
         args: [new_level_id, student_id, teacherSchoolId],
       });
 
@@ -914,7 +942,7 @@ export async function handleTeacherPost(req: Request) {
       let subName = "";
       if (substitute_teacher_id) {
         const subRes = await db.execute({
-          sql: "SELECT name FROM teachers WHERE id = ? AND school_id = ?",
+          sql: "SELECT name FROM teachers WHERE id = ? AND COALESCE(NULLIF(school_id, ''), 'school-default') = ?",
           args: [substitute_teacher_id, teacherSchoolId],
         });
         if (subRes.rows.length > 0) subName = String(subRes.rows[0].name);

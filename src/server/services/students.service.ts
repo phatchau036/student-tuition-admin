@@ -49,7 +49,10 @@ export async function handleStudentsGet(req: Request) {
     const finalSchoolId = await resolveSchoolScopeForAdmin(req, admin);
 
     const isOwnerOrWildcard = admin.is_owner === 1 || admin.permissions.includes("*");
-    const canViewStudents = isOwnerOrWildcard || admin.permissions.includes("students.view");
+    const canViewStudents =
+      isOwnerOrWildcard ||
+      admin.permissions.includes("students.view") ||
+      admin.permissions.includes("attendance.manage");
     if (!canViewStudents) {
       return NextResponse.json(
         { success: false, message: "Tài khoản không có quyền xem danh sách học sinh!" },
@@ -140,7 +143,7 @@ export async function handleStudentsGet(req: Request) {
         LEFT JOIN teachers tc ON s.teacher_id = tc.id
         LEFT JOIN tuition_packages pkg ON s.tuition_package_id = pkg.id
         LEFT JOIN classes c ON s.class_id = c.id
-        WHERE s.school_id = ?
+        WHERE COALESCE(NULLIF(s.school_id, ''), 'school-default') = ?
         ORDER BY s.created_at DESC
       `,
       args: [finalSchoolId],

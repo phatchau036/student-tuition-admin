@@ -794,7 +794,8 @@ export default function Dashboard() {
     loadTeachers();
     loadClasses();
     loadParentFeedbackUnreadCount();
-    loadStudents(selectedMonth, currentSchool?.id);
+    const isInlineAttendance = activeSection === "operations" && operationsTab === "attendance";
+    loadStudents(selectedMonth, currentSchool?.id, isInlineAttendance);
     setWorkspaceRefreshVersion((v) => v + 1);
   };
 

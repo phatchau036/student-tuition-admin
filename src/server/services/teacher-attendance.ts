@@ -5,14 +5,22 @@ import { timeToMinutes } from "@/lib/shiftDetection";
 import { formatMinutes, getDayNameVi } from "@/lib/tuition";
 import { appendLedger } from "@/lib/wallet";
 import { getSchoolSettings } from "@/server/settings/schoolSettings";
+import {
+  findMatchingRegularLesson,
+  minutesToClampedHm,
+  normalizeStartTimeHm,
+  syncAbsenceMakeupForShift,
+  upsertMakeupLessonAndBacklink,
+} from "@/server/services/attendance-helpers";
 import type { DbRow } from "@/lib/types";
 
-function minutesToClampedHm(totalMin: number): string {
-  const clamped = Math.min(23 * 60 + 59, Math.max(0, Math.round(totalMin)));
-  const hh = String(Math.floor(clamped / 60)).padStart(2, "0");
-  const mm = String(clamped % 60).padStart(2, "0");
-  return `${hh}:${mm}`;
-}
+export {
+  findMatchingRegularLesson,
+  minutesToClampedHm,
+  normalizeStartTimeHm,
+  syncAbsenceMakeupForShift,
+  upsertMakeupLessonAndBacklink,
+};
 
 export function resolveStudentShiftSlotOnDay(
   st: {
@@ -24,7 +32,8 @@ export function resolveStudentShiftSlotOnDay(
   },
   day: string,
   fallbackShiftStart?: string,
-  defaultSessionMinutes = 90
+  defaultSessionMinutes = 90,
+  fallbackShiftEnd?: string
 ): { time_label: string; start_time?: string; end_time?: string; planned_minutes: number } {
   const sessions = Number(st.sessions_per_week || 0);
   const hours = Number(st.hours_per_week || 0);
@@ -33,6 +42,13 @@ export function resolveStudentShiftSlotOnDay(
     .split(",")
     .map((d) => d.trim())
     .filter(Boolean);
+
+  const hasFallbackStart = Boolean(fallbackShiftStart && String(fallbackShiftStart).trim());
+  const fbStartNorm = hasFallbackStart ? normalizeStartTimeHm(fallbackShiftStart, "") : "";
+  const fbMin = hasFallbackStart ? timeToMinutes(fbStartNorm || String(fallbackShiftStart)) : 0;
+  const fbEndMin = fallbackShiftEnd
+    ? Math.max(fbMin + 15, timeToMinutes(fallbackShiftEnd))
+    : fbMin + defaultSessionMinutes;
 
   let jsonEntries: Array<{ day?: string; start_time?: string; end_time?: string }> = [];
   if (st.schedule_details_json) {
@@ -48,22 +64,36 @@ export function resolveStudentShiftSlotOnDay(
     (it) => it?.day && doesScheduleDayMatch(String(it.day), day) && it.start_time
   );
   if (matchedJson.length > 0) {
-    const first = matchedJson[0];
-    const startStr = String(first.start_time);
-    const endStr = first.end_time ? String(first.end_time) : undefined;
-    const totalMin = matchedJson.reduce((sum, it) => {
-      const sM = timeToMinutes(String(it.start_time || "00:00"));
-      const eM = it.end_time ? timeToMinutes(String(it.end_time)) : sM + defaultSessionMinutes;
-      return sum + (eM > sM ? eM - sM : defaultSessionMinutes);
-    }, 0);
+    const picked = hasFallbackStart
+      ? matchedJson.find(
+          (it) => fbStartNorm && normalizeStartTimeHm(it.start_time, "") === fbStartNorm
+        ) ||
+        matchedJson.find((it) => {
+          const sM = timeToMinutes(String(it.start_time || "00:00"));
+          const eM = it.end_time ? timeToMinutes(String(it.end_time)) : sM + defaultSessionMinutes;
+          return sM < fbEndMin && fbMin < eM;
+        })
+      : matchedJson[0];
+
+    if (picked) {
+      const startStr = normalizeStartTimeHm(picked.start_time, String(picked.start_time));
+      const sM = timeToMinutes(startStr);
+      const endStr = picked.end_time ? normalizeStartTimeHm(picked.end_time, "") : undefined;
+      const eM = endStr ? timeToMinutes(endStr) : sM + defaultSessionMinutes;
+      const dur = eM > sM ? eM - sM : defaultSessionMinutes;
+      return {
+        time_label: `${startStr}${endStr ? " - " + endStr : ""}`,
+        start_time: startStr,
+        end_time: endStr || minutesToClampedHm(sM + dur),
+        planned_minutes: dur,
+      };
+    }
+
     return {
-      time_label: matchedJson
-        .map((it) => `${it.start_time}${it.end_time ? " - " + it.end_time : ""}`)
-        .join(", "),
-      start_time: startStr,
-      end_time:
-        endStr || minutesToClampedHm(timeToMinutes(startStr) + (totalMin || defaultSessionMinutes)),
-      planned_minutes: totalMin > 0 ? totalMin : defaultSessionMinutes,
+      time_label: String(st.study_time_detail || "").trim() || "Theo ca mở",
+      start_time: fbStartNorm || String(fallbackShiftStart),
+      end_time: minutesToClampedHm(fbEndMin),
+      planned_minutes: Math.max(15, fbEndMin - fbMin),
     };
   }
 
@@ -74,27 +104,36 @@ export function resolveStudentShiftSlotOnDay(
   }).entries.filter((it) => doesScheduleDayMatch(it.day, day));
 
   if (parsedEntries.length > 0) {
-    const first = parsedEntries[0];
-    const totalMin = parsedEntries.reduce(
-      (sum, it) =>
-        sum + (it.endMin > it.startMin ? it.endMin - it.startMin : defaultSessionMinutes),
-      0
-    );
+    const picked = hasFallbackStart
+      ? parsedEntries.find(
+          (it) => fbStartNorm && normalizeStartTimeHm(it.startTime, "") === fbStartNorm
+        ) || parsedEntries.find((it) => it.startMin < fbEndMin && fbMin < it.endMin)
+      : parsedEntries[0];
+
+    if (picked) {
+      const dur =
+        picked.endMin > picked.startMin ? picked.endMin - picked.startMin : defaultSessionMinutes;
+      return {
+        time_label: `${picked.startTime} - ${picked.endTime}`,
+        start_time: picked.startTime,
+        end_time: picked.endTime,
+        planned_minutes: dur,
+      };
+    }
+
     return {
-      time_label: parsedEntries.map((it) => `${it.startTime} - ${it.endTime}`).join(", "),
-      start_time: first.startTime,
-      end_time: first.endTime,
-      planned_minutes: totalMin > 0 ? totalMin : defaultSessionMinutes,
+      time_label: String(st.study_time_detail || "").trim() || "Theo ca mở",
+      start_time: fbStartNorm || String(fallbackShiftStart),
+      end_time: minutesToClampedHm(fbEndMin),
+      planned_minutes: Math.max(15, fbEndMin - fbMin),
     };
   }
 
   return {
     time_label: String(st.study_time_detail || "").trim() || "Theo ca mở",
-    start_time: fallbackShiftStart,
-    end_time: fallbackShiftStart
-      ? minutesToClampedHm(timeToMinutes(fallbackShiftStart) + defaultSessionMinutes)
-      : undefined,
-    planned_minutes: defaultSessionMinutes,
+    start_time: hasFallbackStart ? fbStartNorm || String(fallbackShiftStart) : undefined,
+    end_time: hasFallbackStart ? minutesToClampedHm(fbEndMin) : undefined,
+    planned_minutes: hasFallbackStart ? Math.max(15, fbEndMin - fbMin) : defaultSessionMinutes,
   };
 }
 
@@ -113,7 +152,8 @@ export async function saveTeacherAttendance(params: {
   const schoolStudentsRes = await db.execute({
     sql: `SELECT id, name, phone, schedule_details_json, study_time_detail,
                  registered_days, sessions_per_week, hours_per_week
-          FROM students WHERE school_id = ?`,
+          FROM students
+          WHERE COALESCE(NULLIF(school_id, ''), 'school-default') = ?`,
     args: [teacherSchoolId],
   });
   const validStudentsMap = new Map<string, DbRow>();
@@ -140,7 +180,10 @@ export async function saveTeacherAttendance(params: {
     if (!stRow) continue;
     if (!["attended", "absent_excused", "absent_unexcused"].includes(String(status))) continue;
 
-    const slotOnDay = resolveStudentShiftSlotOnDay(stRow, dayName, String(start_time), defaultMin);
+    const normInputStart = normalizeStartTimeHm(start_time, "");
+    if (!normInputStart) continue;
+
+    const slotOnDay = resolveStudentShiftSlotOnDay(stRow, dayName, normInputStart, defaultMin);
     const rawMinutes = Number(planned_minutes) || slotOnDay.planned_minutes || defaultMin;
     const pMinutes = Math.min(360, Math.max(15, rawMinutes));
     const actualMin = status === "attended" ? pMinutes : 0;
@@ -151,64 +194,44 @@ export async function saveTeacherAttendance(params: {
     if (is_makeup || makeup_id) {
       const mkRes = makeup_id
         ? await db.execute({
-            sql: `SELECT id, lesson_id, makeup_minutes, absence_minutes, makeup_start_time, status
+            sql: `SELECT id, lesson_id, makeup_minutes, absence_minutes, makeup_start_time, class_id, makeup_teacher_id, status
                   FROM makeup_classes WHERE id = ? AND student_id = ? LIMIT 1`,
             args: [String(makeup_id), String(recStudentId)],
           })
         : await db.execute({
-            sql: `SELECT id, lesson_id, makeup_minutes, absence_minutes, makeup_start_time, status
-                  FROM makeup_classes WHERE student_id = ? AND makeup_date = ? AND status IN ('scheduled', 'completed') LIMIT 1`,
-            args: [String(recStudentId), date],
+            sql: `SELECT id, lesson_id, makeup_minutes, absence_minutes, makeup_start_time, class_id, makeup_teacher_id, status
+                  FROM makeup_classes
+                  WHERE student_id = ? AND makeup_date = ? AND status IN ('scheduled', 'completed')
+                  ORDER BY CASE WHEN makeup_start_time = ? THEN 0 ELSE 1 END, created_at ASC
+                  LIMIT 1`,
+            args: [String(recStudentId), date, normInputStart],
           });
       const mk = mkRes.rows[0];
       const usedMin = mk
         ? Number(mk.makeup_minutes) || Number(mk.absence_minutes) || pMinutes
         : pMinutes;
-      const mkStartTime = String(mk?.makeup_start_time || start_time);
-      const mkActualMin = status === "attended" ? usedMin : 0;
+      const mkStartTime = normalizeStartTimeHm(
+        mk?.makeup_start_time || normInputStart,
+        normInputStart
+      );
 
-      if (mk?.lesson_id) {
-        await db.execute({
-          sql: `UPDATE lessons
-                SET status = ?, actual_minutes = ?, teacher_id = ?, teacher_notes = ?, homework = ?, rating = ?
-                WHERE id = ?`,
-          args: [
-            String(status),
-            mkActualMin,
-            teacherId,
-            cleanNotes,
-            cleanHw,
-            starRating,
-            String(mk.lesson_id),
-          ],
-        });
-      } else {
-        const mkLessonId = `les-mk-${String(recStudentId).slice(0, 8)}-${date}-${mkStartTime.replace(":", "")}`;
-        await db.execute({
-          sql: `INSERT INTO lessons (
-                  id, student_id, date, start_time, planned_minutes, actual_minutes,
-                  class_id, teacher_id, kind, status, teacher_notes, homework, rating, created_by
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'makeup', ?, ?, ?, ?, 'teacher')
-                ON CONFLICT(student_id, date, start_time) DO UPDATE SET
-                  status = excluded.status, actual_minutes = excluded.actual_minutes,
-                  teacher_id = excluded.teacher_id, teacher_notes = excluded.teacher_notes,
-                  homework = excluded.homework, rating = excluded.rating`,
-          args: [
-            mkLessonId,
-            String(recStudentId),
-            date,
-            mkStartTime,
-            usedMin,
-            mkActualMin,
-            class_id ? String(class_id) : null,
-            teacherId,
-            String(status),
-            cleanNotes,
-            cleanHw,
-            starRating,
-          ],
-        });
-      }
+      await upsertMakeupLessonAndBacklink({
+        db,
+        matchedMk: mk
+          ? { id: String(mk.id), lesson_id: mk.lesson_id ? String(mk.lesson_id) : null }
+          : null,
+        studentId: String(recStudentId),
+        date,
+        startTime: mkStartTime,
+        usedMin,
+        classId: class_id ? String(class_id) : mk?.class_id ? String(mk.class_id) : null,
+        teacherId,
+        status: String(status),
+        notes: cleanNotes,
+        homework: cleanHw,
+        rating: starRating,
+        createdBy: "teacher",
+      });
       savedCount++;
 
       if (mk && status === "attended" && String(mk.status) === "scheduled") {
@@ -231,26 +254,32 @@ export async function saveTeacherAttendance(params: {
           args: [mk.id],
         });
         await db.execute({
-          sql: `DELETE FROM hour_ledger WHERE student_id = ? AND ref_type = 'makeup_completed' AND ref_id = ?`,
+          sql: `DELETE FROM hour_ledger WHERE student_id = ? AND ref_type IN ('makeup_completed', 'makeup') AND ref_id = ?`,
           args: [String(recStudentId), String(mk.id)],
         });
       }
       continue;
     }
 
-    // Regular lesson: kiểm tra bản ghi regular có sẵn trong ngày (tránh ghi đè lệch giờ 17:00 vs 18:00)
-    const effectiveStart = String(slotOnDay.start_time || start_time);
+    // Regular lesson: chỉ khớp chính xác start_time hoặc giao thoa khung giờ trong cùng ngày
+    const effectiveStart = normalizeStartTimeHm(
+      slotOnDay.start_time || normInputStart,
+      normInputStart
+    );
     const effectiveEnd =
       slotOnDay.end_time || minutesToClampedHm(timeToMinutes(effectiveStart) + pMinutes);
-    const existingRegRes = await db.execute({
-      sql: `SELECT id, start_time FROM lessons
-            WHERE student_id = ? AND date = ? AND COALESCE(kind, 'regular') = 'regular'
-            ORDER BY CASE WHEN start_time = ? THEN 0 WHEN start_time = ? THEN 1 ELSE 2 END
-            LIMIT 1`,
-      args: [String(recStudentId), date, String(start_time), effectiveStart],
+    const matchedReg = await findMatchingRegularLesson({
+      db,
+      studentId: String(recStudentId),
+      date,
+      startTime: effectiveStart,
+      plannedMinutes: pMinutes,
     });
+    const canonicalStartTime = matchedReg
+      ? normalizeStartTimeHm(matchedReg.start_time, effectiveStart)
+      : effectiveStart;
 
-    if (existingRegRes.rows.length > 0) {
+    if (matchedReg) {
       await db.execute({
         sql: `UPDATE lessons
               SET status = ?, planned_minutes = ?, actual_minutes = ?,
@@ -266,18 +295,19 @@ export async function saveTeacherAttendance(params: {
           cleanNotes,
           cleanHw,
           starRating,
-          String(existingRegRes.rows[0].id),
+          matchedReg.id,
         ],
       });
     } else {
-      const lessonId = `les-${String(recStudentId).slice(0, 8)}-${date}-${effectiveStart.replace(":", "")}`;
+      const lessonId = `les-${String(recStudentId)}-${date}-${canonicalStartTime.replace(/:/g, "")}`;
       await db.execute({
         sql: `INSERT INTO lessons (
                 id, student_id, date, start_time, planned_minutes, actual_minutes,
                 class_id, teacher_id, kind, status, teacher_notes, homework, rating, created_by
               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'regular', ?, ?, ?, ?, 'teacher')
-              ON CONFLICT(student_id, date, start_time) DO UPDATE SET
+              ON CONFLICT(student_id, date, start_time, kind) DO UPDATE SET
                 status = excluded.status,
+                planned_minutes = excluded.planned_minutes,
                 actual_minutes = excluded.actual_minutes,
                 class_id = COALESCE(excluded.class_id, lessons.class_id),
                 teacher_id = excluded.teacher_id,
@@ -288,7 +318,7 @@ export async function saveTeacherAttendance(params: {
           lessonId,
           String(recStudentId),
           date,
-          effectiveStart,
+          canonicalStartTime,
           pMinutes,
           actualMin,
           class_id ? String(class_id) : null,
@@ -302,60 +332,36 @@ export async function saveTeacherAttendance(params: {
     }
     savedCount++;
 
-    if (status === "absent_excused") {
-      const mkExist = await db.execute({
-        sql: `SELECT id FROM makeup_classes WHERE student_id = ? AND absence_date = ? LIMIT 1`,
-        args: [String(recStudentId), date],
-      });
-      if (mkExist.rows.length === 0) {
-        const mkId = `mk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-        await db.execute({
-          sql: `INSERT INTO makeup_classes (
-                  id, student_id, student_name, student_phone, absence_date, absence_reason,
-                  absence_start_time, absence_end_time, absence_minutes, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
-          args: [
-            mkId,
-            String(recStudentId),
-            String(stRow.name || ""),
-            String(stRow.phone || ""),
-            date,
-            cleanNotes ? `Thầy cô ghi nhận: ${cleanNotes}` : "Điểm danh vắng có phép",
-            effectiveStart,
-            effectiveEnd,
-            pMinutes,
-          ],
-        });
-        await appendLedger({
-          studentId: String(recStudentId),
-          type: "REFUND",
-          minutes: pMinutes,
-          refType: "absence",
-          refId: mkId,
-          note: `Tích lũy giờ nghỉ ngày ${date} (+${formatMinutes(pMinutes)}) từ điểm danh giáo viên`,
-          createdBy: "teacher_attendance",
-        });
-      }
-    } else {
-      const pendingMks = await db.execute({
-        sql: `SELECT id FROM makeup_classes WHERE student_id = ? AND absence_date = ? AND status = 'pending'`,
-        args: [String(recStudentId), date],
-      });
-      for (const pm of pendingMks.rows) {
-        await db.execute({
-          sql: `DELETE FROM hour_ledger WHERE student_id = ? AND ref_type = 'absence' AND ref_id = ?`,
-          args: [String(recStudentId), String(pm.id)],
-        });
-        await db.execute({
-          sql: `DELETE FROM makeup_classes WHERE id = ?`,
-          args: [pm.id],
-        });
-      }
-    }
+    await syncAbsenceMakeupForShift({
+      db,
+      studentId: String(recStudentId),
+      studentName: String(stRow.name || ""),
+      studentPhone: String(stRow.phone || ""),
+      date,
+      startTime: canonicalStartTime,
+      endTime: effectiveEnd,
+      plannedMinutes: pMinutes,
+      status: String(status),
+      absenceReason: cleanNotes ? `Thầy cô ghi nhận: ${cleanNotes}` : "Điểm danh vắng có phép",
+      refundNote: `Tích lũy giờ nghỉ ngày ${date} (+${formatMinutes(pMinutes)}) từ điểm danh giáo viên`,
+      createdBy: "teacher_attendance",
+    });
+  }
+
+  if (savedCount === 0) {
+    return NextResponse.json(
+      {
+        success: false,
+        saved_count: 0,
+        message: "Không có bản ghi điểm danh hợp lệ nào được lưu!",
+      },
+      { status: 400 }
+    );
   }
 
   return NextResponse.json({
     success: true,
+    saved_count: savedCount,
     message: `Đã lưu điểm danh và nhận xét thành công cho ${savedCount} học viên!`,
   });
 }

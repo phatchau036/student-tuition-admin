@@ -9,7 +9,7 @@
  *   4. seedDefaults       — cấu hình mặc định + dữ liệu khởi tạo
  */
 import type { Client } from "@libsql/client";
-import { getDb } from "./client";
+import { getDb, getInitPromise, setInitPromise } from "./client";
 import { ensureCoreSchema } from "./schema-core";
 import { ensureDomainSchema } from "./schema-domain";
 import { runDataMigrations } from "./schema-migrations";
@@ -17,14 +17,13 @@ import { seedDefaults } from "./seed";
 import { healCrossSchoolStudentCatalogs } from "./migrate-school-catalog";
 import { healStaleStudentSchedules } from "./migrate-student-schedules";
 
-export { getDb, safeMigration } from "./client";
-
-let initPromise: Promise<void> | null = null;
+export { getDb, safeMigration, resetDbForTesting } from "./client";
 
 export async function initDb(): Promise<void> {
-  if (initPromise) return initPromise;
+  const existing = getInitPromise();
+  if (existing) return existing;
 
-  initPromise = (async () => {
+  const promise = (async () => {
     const db: Client = getDb();
     try {
       await db.execute("PRAGMA busy_timeout = 5000;");
@@ -38,11 +37,12 @@ export async function initDb(): Promise<void> {
     await healCrossSchoolStudentCatalogs(db);
     await healStaleStudentSchedules(db);
   })().catch((err) => {
-    initPromise = null;
+    setInitPromise(null);
     throw err;
   });
 
-  return initPromise;
+  setInitPromise(promise);
+  return promise;
 }
 
 export async function clearAllData(): Promise<void> {

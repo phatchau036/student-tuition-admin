@@ -24,12 +24,20 @@ export async function checkFallbackSlotCapacity(params: {
   excludeMakeupId: string;
 }): Promise<{ ok: true } | { ok: false; message: string }> {
   const { db, targetSlotId, targetSchoolId, makeupDate, excludeMakeupId } = params;
+  const isDefaultSchool = !targetSchoolId || targetSchoolId === "school-default";
   const [schoolCfg, capModeRes] = await Promise.all([
     getSchoolSettings(targetSchoolId),
-    db.execute("SELECT value FROM settings WHERE key = 'capacity_mode' LIMIT 1"),
+    db.execute({
+      sql: "SELECT key, value FROM settings WHERE key IN (?, 'capacity_mode')",
+      args: [isDefaultSchool ? "capacity_mode" : `school:${targetSchoolId}:capacity_mode`],
+    }),
   ]);
+  const capModeMap = new Map(capModeRes.rows.map((r) => [String(r.key), String(r.value || "")]));
   const defaultMaxCapacity = schoolCfg.max_students_per_slot || 10;
-  const capacityMode = String(capModeRes.rows[0]?.value || "by_slot");
+  const capacityMode =
+    (!isDefaultSchool ? capModeMap.get(`school:${targetSchoolId}:capacity_mode`) : undefined) ||
+    capModeMap.get("capacity_mode") ||
+    "by_slot";
   const dayName = getDayNameVi(makeupDate);
 
   let maxCapacity = defaultMaxCapacity;

@@ -42,8 +42,10 @@ export async function replaceSchoolCatalogsTx(
 
     if (Array.isArray(time_slots)) {
       await tx.execute({ sql: "DELETE FROM time_slots WHERE school_id = ?", args: [schoolId] });
+      const insertedSlotIds: string[] = [];
       for (const slot of time_slots) {
         const id = await resolveSafeId("time_slots", slot.id, "slot");
+        insertedSlotIds.push(id);
         const fromDay = String(slot.from_day || "Thứ 2");
         const toDay = String(slot.to_day || "Thứ 7");
         const computedDays = fromDay === toDay ? fromDay : `${fromDay} – ${toDay}`;
@@ -62,6 +64,18 @@ export async function replaceSchoolCatalogsTx(
             Number(slot.max_students) || 10,
             slot.is_active ? 1 : 0,
           ],
+        });
+      }
+      if (insertedSlotIds.length > 0) {
+        const placeholders = insertedSlotIds.map(() => "?").join(", ");
+        await tx.execute({
+          sql: `UPDATE students SET time_slot_id = '' WHERE school_id = ? AND time_slot_id != '' AND time_slot_id NOT IN (${placeholders})`,
+          args: [schoolId, ...insertedSlotIds],
+        });
+      } else {
+        await tx.execute({
+          sql: "UPDATE students SET time_slot_id = '' WHERE school_id = ? AND time_slot_id != ''",
+          args: [schoolId],
         });
       }
     }

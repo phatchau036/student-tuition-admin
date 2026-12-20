@@ -9,6 +9,15 @@ import { createLogger } from "@/lib/logger";
 const log = createLogger("server/db");
 
 let dbInstance: Client | null = null;
+let initPromise: Promise<void> | null = null;
+
+export function getInitPromise(): Promise<void> | null {
+  return initPromise;
+}
+
+export function setInitPromise(promise: Promise<void> | null): void {
+  initPromise = promise;
+}
 
 /**
  * Thực thi một câu lệnh migration (ALTER TABLE / CREATE INDEX) và bỏ qua lỗi
@@ -24,6 +33,14 @@ export async function safeMigration(db: Client, sql: string): Promise<void> {
 
 export function getDb(): Client {
   if (!dbInstance) {
+    const customUrl = process.env.ADMIN_DB_URL?.trim();
+    if (customUrl) {
+      dbInstance = createClient({
+        url: customUrl,
+      });
+      return dbInstance;
+    }
+
     const dataDir = path.join(process.cwd(), "data");
     if (!fs.existsSync(dataDir)) {
       try {
@@ -38,4 +55,25 @@ export function getDb(): Client {
     });
   }
   return dbInstance;
+}
+
+/**
+ * Test seam: đóng kết nối libSQL hiện tại (chống khóa file EBUSY/EPERM trên Windows)
+ * trước khi reset singleton và initPromise để chuyển sang DB cô lập mới.
+ */
+export async function resetDbForTesting(): Promise<void> {
+  if (process.env.NODE_ENV === "production" && !process.env.ADMIN_DB_URL) {
+    throw new Error(
+      "resetDbForTesting() bị chặn ở môi trường production khi chưa đặt ADMIN_DB_URL."
+    );
+  }
+  if (dbInstance) {
+    try {
+      await dbInstance.close();
+    } catch {
+      /* Bỏ qua nếu kết nối libSQL đã đóng trước đó */
+    }
+  }
+  dbInstance = null;
+  initPromise = null;
 }

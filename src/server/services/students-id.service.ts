@@ -11,6 +11,7 @@ import { getDb, initDb } from "@/lib/db";
 import { assertEntityInAdminScope, requireAdminPermission } from "@/lib/authHelper";
 import { validateStudentCatalogScope } from "@/server/db/migrate-school-catalog";
 import { normalizeDayOfWeek, resolveFormScheduleEntries } from "@/lib/scheduleDetailParser";
+import { parseZaloChatIdInput } from "@/lib/zaloBotPayload";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/students/id");
@@ -85,8 +86,16 @@ export async function handleStudentsIdPut(
     let finalDiscountPercent = Math.min(100, Math.max(0, Number(discount_percent) || 0));
     let finalDiscountReason = discount_reason ? String(discount_reason).trim() : "";
 
+    const parsedChatId = zalo_chat_id !== undefined ? parseZaloChatIdInput(zalo_chat_id) : null;
+    if (parsedChatId && !parsedChatId.ok) {
+      return NextResponse.json(
+        { success: false, message: parsedChatId.error || "Mã Zalo Chat ID không hợp lệ!" },
+        { status: 400 }
+      );
+    }
+
     const existingRes = await db.execute({
-      sql: "SELECT school_id, level_id, subject_id, class_id, teacher_id, tuition_package_id, registered_days, study_time_detail, schedule_details_json, is_discount_enabled, discount_percent, discount_reason FROM students WHERE id = ? LIMIT 1",
+      sql: "SELECT school_id, zalo_chat_id, level_id, subject_id, class_id, teacher_id, tuition_package_id, registered_days, study_time_detail, schedule_details_json, is_discount_enabled, discount_percent, discount_reason FROM students WHERE id = ? LIMIT 1",
       args: [id],
     });
     const cur = existingRes.rows[0];
@@ -145,6 +154,12 @@ export async function handleStudentsIdPut(
         ? 3
         : Math.max(0, Number(hours_per_week));
 
+    const finalZaloChatId = parsedChatId
+      ? parsedChatId.chatId
+      : cur?.zalo_chat_id
+        ? String(cur.zalo_chat_id).trim()
+        : null;
+
     await db.execute({
       sql: `UPDATE students 
             SET name = ?, phone = ?, zalo_link = ?, zalo_chat_id = ?, level_id = ?, subject_id = ?, class_id = ?, time_slot_id = ?, teacher_id = ?, tuition_package_id = ?,
@@ -155,7 +170,7 @@ export async function handleStudentsIdPut(
         String(name).trim(),
         phone ? String(phone).trim() : "",
         formattedZalo,
-        zalo_chat_id ? String(zalo_chat_id).trim() : null,
+        finalZaloChatId,
         String(level_id).trim(),
         subject_id || null,
         class_id || null,

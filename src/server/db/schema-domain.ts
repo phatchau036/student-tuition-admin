@@ -352,7 +352,7 @@ export async function ensureDomainSchema(db: Client): Promise<void> {
         reason TEXT,
         created_by TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-        UNIQUE(student_id, date, start_time)
+        UNIQUE(student_id, date, start_time, kind)
       );
     `);
   await db.execute(`CREATE INDEX IF NOT EXISTS idx_lessons_date ON lessons(date, status);`);

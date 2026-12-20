@@ -11,6 +11,7 @@ import {
   buildDailyShifts,
   buildShiftRecordsPayload,
   hydrateAttendanceMapWithShifts,
+  mergeDailyUserEditsAfterSave,
   parseLoadedLessons,
 } from "@/features/schedule/utils/dailyAttendanceUtils";
 import { useToast } from "@/components/ui/Toast";
@@ -73,6 +74,18 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
   const [savedSuccessShiftId, setSavedSuccessShiftId] = useState<string | null>(null);
   const [loadingAiKey, setLoadingAiKey] = useState<string | null>(null);
   const loadSeqRef = useRef(0);
+  const prevLoadContextRef = useRef<{ date: string; schoolId?: string }>({
+    date: "",
+    schoolId: undefined,
+  });
+  const suppressRefreshVersionRef = useRef<number | null>(null);
+  const suppressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (suppressTimerRef.current) clearTimeout(suppressTimerRef.current);
+    };
+  }, []);
 
   // Initialize date on mount or when opening modal
   useEffect(() => {
@@ -88,10 +101,16 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
   }, [isOpen]);
 
   // Load attendance data from backend when date changes
-  const loadAttendance = async (dateStr: string) => {
+  const loadAttendance = async (
+    dateStr: string,
+    options?: { preserveEdits?: boolean; clearKeys?: Iterable<string> }
+  ) => {
     if (!dateStr) return;
     const reqSeq = ++loadSeqRef.current;
-    setUserEditsMap({});
+    const preserveEdits = Boolean(options?.preserveEdits);
+    if (!preserveEdits) {
+      setUserEditsMap({});
+    }
     try {
       const q = schoolId ? `&school_id=${encodeURIComponent(schoolId)}` : "";
       const res = await fetch(`/api/admin/attendance?date=${dateStr}${q}`, {
@@ -108,6 +127,11 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
             ? (json.data.makeups_list as DailyMakeupAttendanceItem[])
             : []
         );
+        if (preserveEdits) {
+          setUserEditsMap((prev) =>
+            options?.clearKeys ? mergeDailyUserEditsAfterSave(prev, options.clearKeys) : prev
+          );
+        }
       } else {
         setRawLessonsMap({});
         setLessonsByStudent({});
@@ -125,8 +149,18 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
 
   useEffect(() => {
     if ((isOpen || inlineMode) && selectedDate) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- Khởi tạo/tải dữ liệu một lần khi mount; modal remount bằng `key` mỗi lần mở nên không đồng bộ theo prop.
-      loadAttendance(selectedDate);
+      const prevCtx = prevLoadContextRef.current;
+      const contextChanged = prevCtx.date !== selectedDate || prevCtx.schoolId !== schoolId;
+      prevLoadContextRef.current = { date: selectedDate, schoolId };
+      if (
+        !contextChanged &&
+        suppressRefreshVersionRef.current !== null &&
+        suppressRefreshVersionRef.current === refreshVersion
+      ) {
+        suppressRefreshVersionRef.current = null;
+        return;
+      }
+      loadAttendance(selectedDate, { preserveEdits: !contextChanged });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Loader là hàm khai báo trong component, chỉ gọi khi mở modal/đổi ngày hoặc Dashboard làm mới.
   }, [isOpen, inlineMode, selectedDate, schoolId, refreshVersion]);
@@ -268,7 +302,13 @@ export const DailyAttendanceModal: React.FC<DailyAttendanceModalProps> = ({
         showToast(json.message, "success");
         setSavedSuccessShiftId(shift.id);
         setTimeout(() => setSavedSuccessShiftId(null), 3000);
-        loadAttendance(dateToUse);
+        const savedKeys = shift.rows.map((r) => r.recordKey);
+        await loadAttendance(dateToUse, { preserveEdits: true, clearKeys: savedKeys });
+        suppressRefreshVersionRef.current = refreshVersion + 1;
+        if (suppressTimerRef.current) clearTimeout(suppressTimerRef.current);
+        suppressTimerRef.current = setTimeout(() => {
+          suppressRefreshVersionRef.current = null;
+        }, 500);
         onRefresh?.();
       } else {
         showToast(json.message || "Lưu điểm danh thất bại!", "error");

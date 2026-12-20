@@ -472,6 +472,11 @@ export async function executeAiExtendedActionTool(
         sqlArgs.push(String(args.discount_reason || "").trim());
       }
       summaryParts.push(`Giảm giá: ${pct}%`);
+    } else if (args.discount_reason !== undefined && String(args.discount_reason).trim()) {
+      const cleanReason = String(args.discount_reason).trim();
+      updates.push("discount_reason = ?");
+      sqlArgs.push(cleanReason);
+      summaryParts.push(`Lý do giảm: ${cleanReason}`);
     }
 
     if (updates.length === 0) {
