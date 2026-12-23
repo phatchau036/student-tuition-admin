@@ -12,6 +12,7 @@ import type { Client } from "@libsql/client";
 import { getDb, getInitPromise, setInitPromise } from "./client";
 import { ensureCoreSchema } from "./schema-core";
 import { ensureDomainSchema } from "./schema-domain";
+import { ensureWebsiteSchema } from "./schema-website";
 import { runDataMigrations } from "./schema-migrations";
 import { seedDefaults } from "./seed";
 import { healCrossSchoolStudentCatalogs } from "./migrate-school-catalog";
@@ -32,6 +33,7 @@ export async function initDb(): Promise<void> {
     }
     await ensureCoreSchema(db);
     await ensureDomainSchema(db);
+    await ensureWebsiteSchema(db);
     await runDataMigrations(db);
     await seedDefaults(db);
     await healCrossSchoolStudentCatalogs(db);

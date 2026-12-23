@@ -3,12 +3,19 @@ import { getDb, initDb } from "./db";
 import crypto from "crypto";
 import { checkSchoolIpAccess } from "@/lib/schoolIpGuard";
 import {
+  getOrgSchoolScope,
+  getRequestHost,
+  isRootPortalHost,
+  isSchoolInSameOrg,
+  normalizeDomainHost,
+} from "@/lib/domainScope";
+import {
   decodeParentToken,
   decodeSchoolAdminToken,
   decodeSystemAdminToken,
   decodeTeacherToken,
 } from "@/lib/sessionToken";
-export { checkSchoolIpAccess };
+export { checkSchoolIpAccess, getOrgSchoolScope, isRootPortalHost, normalizeDomainHost };
 
 export function getPwdHash(pwd: string): string {
   return crypto.createHash("sha256").update(pwd).digest("hex").slice(0, 16);
@@ -76,11 +83,9 @@ function extractToken(req: Request, cookieName: string): string {
 const domainCache: Map<string, { school_id: string; expires_at: number }> = new Map();
 
 export async function resolveSchoolIdByHost(host: string | null): Promise<string | null> {
-  if (!host) return null;
-  const cleanHost = host.split(":")[0].toLowerCase().trim();
-  if (!cleanHost || cleanHost === "localhost" || cleanHost === "127.0.0.1" || cleanHost === "::1") {
-    return null;
-  }
+  if (!host || isRootPortalHost(host)) return null;
+  const cleanHost = normalizeDomainHost(host);
+  if (!cleanHost) return null;
 
   const now = Date.now();
   const cached = domainCache.get(cleanHost);
@@ -92,9 +97,9 @@ export async function resolveSchoolIdByHost(host: string | null): Promise<string
     await initDb();
     const db = getDb();
 
-    // 1. Kiểm tra khớp chính xác custom domain (VD: edu.trungtamhongan.vn)
+    // 1. Kiểm tra khớp chính xác custom domain (đã bỏ www., VD: trungtamhongan.vn / edu.trungtamhongan.vn)
     const domainRes = await db.execute({
-      sql: "SELECT id FROM schools WHERE LOWER(domain) = ? LIMIT 1",
+      sql: "SELECT id FROM schools WHERE REPLACE(LOWER(TRIM(domain)), 'www.', '') = ? LIMIT 1",
       args: [cleanHost],
     });
     if (domainRes.rows.length > 0 && domainRes.rows[0].id) {
@@ -104,10 +109,11 @@ export async function resolveSchoolIdByHost(host: string | null): Promise<string
     }
 
     // 2. Kiểm tra subdomain (VD: hongan.phanmem.vn -> subdomain là "hongan")
-    const subPart = cleanHost.split(".")[0];
+    const labels = cleanHost.split(".");
+    const subPart = labels.length >= 3 ? labels[0] : "";
     if (subPart && subPart !== "www") {
       const subRes = await db.execute({
-        sql: "SELECT id FROM schools WHERE LOWER(subdomain) = ? LIMIT 1",
+        sql: "SELECT id FROM schools WHERE LOWER(TRIM(subdomain)) = ? LIMIT 1",
         args: [subPart],
       });
       if (subRes.rows.length > 0 && subRes.rows[0].id) {
@@ -203,8 +209,14 @@ export async function getAdminFromRequest(req: Request): Promise<RequestAdminCon
       return null;
     }
 
+    // Cô lập tên miền ở mọi request: khi truy cập từ domain riêng của trung tâm A, chặn token thuộc trung tâm B
+    const domainSchoolId = await resolveSchoolIdByHost(getRequestHost(req));
+    if (domainSchoolId && !(await isSchoolInSameOrg(db, String(admin.school_id), domainSchoolId))) {
+      return null;
+    }
+
     // Kiểm tra IP Whitelist ở tầng server cho cơ sở của admin
-    const ipCheck = await checkSchoolIpAccess(req, String(admin.school_id));
+    const ipCheck = await checkSchoolIpAccess(req, domainSchoolId || String(admin.school_id));
     if (!ipCheck.allowed) {
       return null;
     }
@@ -487,9 +499,15 @@ export async function getTeacherFromRequest(req: Request): Promise<RequestTeache
     const currentPwd = row.password ? String(row.password).trim() : "123456";
     if (decoded.pwdHash !== getPwdHash(currentPwd)) return null;
 
+    const teacherSchoolId = row.school_id ? String(row.school_id) : "school-default";
+    const domainSchoolId = await resolveSchoolIdByHost(getRequestHost(req));
+    if (domainSchoolId && !(await isSchoolInSameOrg(db, teacherSchoolId, domainSchoolId))) {
+      return null;
+    }
+
     return {
       id: String(row.id),
-      school_id: row.school_id ? String(row.school_id) : "school-default",
+      school_id: teacherSchoolId,
       name: String(row.name || ""),
       phone: String(row.phone || ""),
     };
@@ -506,6 +524,15 @@ export async function getParentFromRequest(req: Request): Promise<RequestParentC
 
     const decoded = decodeParentToken(token);
     if (!decoded) return null;
+
+    const domainSchoolId = await resolveSchoolIdByHost(getRequestHost(req));
+    if (domainSchoolId) {
+      await initDb();
+      const db = getDb();
+      if (!(await isSchoolInSameOrg(db, decoded.schoolId, domainSchoolId))) {
+        return null;
+      }
+    }
 
     return {
       identifier: decoded.identifier,

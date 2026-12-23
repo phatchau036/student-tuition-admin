@@ -1,56 +1,88 @@
 /**
- * resolve-domain.service.ts - Tang nghiep vu & truy cap du lieu cho endpoint tuong ung.
- *
- * Toan bo truy van SQL cua endpoint nam tai day. Cac file route handler
- * chi con lop chuyen tiep mong (nhan Request -> goi handler -> tra Response).
- *
- * Tu dong tach tu route handler trong Giai doan 2.
+ * resolve-domain.service.ts — Phân giải Tên Miền (Host) sang Cơ sở & xác thực Caddy On-Demand TLS.
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { resolveSchoolIdByHost } from "@/lib/authHelper";
+import {
+  getOrgSchoolScope,
+  isRootPortalHost,
+  normalizeDomainHost,
+  resolveSchoolIdByHost,
+} from "@/lib/authHelper";
 import { getErrorMessage } from "@/lib/errors";
 
-// GET /api/resolve-domain - Xác định cơ sở dựa trên Tên Miền (Host) truy cập
+// GET /api/resolve-domain
+// - Nếu có `?ask=<domain>` (Caddy On-Demand TLS): trả 200 nếu là domain gốc hoặc đã đăng ký trong DB, ngược lại 404.
+// - Bình thường: trả thông tin cơ sở khớp với Host hiện tại.
 export async function handleResolveDomainGet(req: Request) {
   try {
     await initDb();
     const db = getDb();
+    const { searchParams } = new URL(req.url);
 
-    // 1. Lấy Host từ Header (Hỗ trợ cả X-Forwarded-Host khi đứng sau Nginx/Cloudflare)
+    const askDomain = searchParams.get("ask")?.trim() || "";
+    if (askDomain) {
+      const cleanAsk = normalizeDomainHost(askDomain);
+      if (!cleanAsk) {
+        return NextResponse.json({ success: false, allowed: false }, { status: 404 });
+      }
+      if (isRootPortalHost(cleanAsk)) {
+        return NextResponse.json({ success: true, allowed: true, root: true });
+      }
+      const matchedId = await resolveSchoolIdByHost(cleanAsk);
+      if (matchedId) {
+        return NextResponse.json({ success: true, allowed: true, school_id: matchedId });
+      }
+      return NextResponse.json({ success: false, allowed: false }, { status: 404 });
+    }
+
     const forwardedHost = req.headers.get("x-forwarded-host");
     const rawHost = forwardedHost || req.headers.get("host") || "";
-    const cleanHost = rawHost.split(":")[0].toLowerCase().trim();
+    const cleanHost = normalizeDomainHost(rawHost);
 
-    if (
-      !cleanHost ||
-      cleanHost === "localhost" ||
-      cleanHost === "127.0.0.1" ||
-      cleanHost === "::1"
-    ) {
+    if (!cleanHost || isRootPortalHost(cleanHost)) {
       return NextResponse.json({
         success: true,
         matched: false,
+        is_root_host: true,
         host: cleanHost,
         school: null,
       });
     }
 
-    // 2. Tìm schoolId thông qua hàm resolveSchoolIdByHost (có cache)
     const schoolId = await resolveSchoolIdByHost(cleanHost);
-
     if (schoolId) {
+      const org = await getOrgSchoolScope(db, schoolId);
       const schoolRes = await db.execute({
-        sql: "SELECT id, name, code, domain, subdomain, address, phone FROM schools WHERE id = ? LIMIT 1",
+        sql: `SELECT id, name, code, domain, subdomain, address, phone, parent_school_id,
+                     COALESCE(website_enabled, 0) as website_enabled
+              FROM schools WHERE id = ? LIMIT 1`,
         args: [schoolId],
       });
 
       if (schoolRes.rows.length > 0) {
+        const row = schoolRes.rows[0];
+        const rootRes =
+          org.rootSchoolId !== schoolId
+            ? await db.execute({
+                sql: "SELECT COALESCE(website_enabled, 0) as website_enabled FROM schools WHERE id = ? LIMIT 1",
+                args: [org.rootSchoolId],
+              })
+            : null;
+        const websiteEnabled =
+          Number(row.website_enabled || 0) === 1 ||
+          Number(rootRes?.rows[0]?.website_enabled || 0) === 1;
+
         return NextResponse.json({
           success: true,
           matched: true,
+          is_root_host: false,
           host: cleanHost,
-          school: schoolRes.rows[0],
+          root_school_id: org.rootSchoolId,
+          org_branch_count: org.schoolIds.length,
+          website_enabled: websiteEnabled,
+          site_slug: String(row.subdomain || row.code || row.id).toLowerCase(),
+          school: row,
         });
       }
     }
@@ -58,6 +90,7 @@ export async function handleResolveDomainGet(req: Request) {
     return NextResponse.json({
       success: true,
       matched: false,
+      is_root_host: false,
       host: cleanHost,
       school: null,
     });

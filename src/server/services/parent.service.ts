@@ -15,7 +15,7 @@ import {
   resolveStudentTeachers,
 } from "@/lib/tuition";
 import { syncPendingMakeupsToWallet } from "@/lib/wallet";
-import { getParentFromRequest, resolveSchoolIdByHost } from "@/lib/authHelper";
+import { getOrgSchoolScope, getParentFromRequest, resolveSchoolIdByHost } from "@/lib/authHelper";
 import { createParentToken } from "@/lib/sessionToken";
 import { createLogger } from "@/lib/logger";
 import { getSchoolSettings, resolveEffectiveBaseTuition } from "@/server/settings/schoolSettings";
@@ -64,69 +64,42 @@ export async function handleParentPost(req: Request) {
       const altPhone = normPhone.startsWith("0") ? "84" + normPhone.slice(1) : normPhone;
       const isStudentCodeCandidate = /^HS[-_]?\d+/i.test(inputIdentifier) || cleanPhone.length < 8;
 
-      // Cô lập tên miền (Domain Isolation): không fallback chéo sang school-default
+      // Cô lập tên miền theo tổ chức (đa chi nhánh dùng chung 1 domain, chặn trung tâm khác)
       const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
       const domainSchoolId = await resolveSchoolIdByHost(rawHost);
+      const orgIds = domainSchoolId ? (await getOrgSchoolScope(db, domainSchoolId)).schoolIds : [];
+      const orgFilterSql =
+        orgIds.length > 0
+          ? `AND COALESCE(NULLIF(s.school_id, ''), 'school-default') IN (${orgIds.map(() => "?").join(",")})`
+          : "";
 
-      let sql = "";
-      let args: (string | number | null)[] = [];
+      const baseStudentSelect = `
+        SELECT s.*,
+               COALESCE(sc.name, (SELECT name FROM schools LIMIT 1), 'Trung Tâm Đào Tạo') as school_name,
+               COALESCE(sc.address, (SELECT address FROM schools LIMIT 1), '') as school_address,
+               COALESCE(sc.phone, (SELECT phone FROM schools LIMIT 1), '') as school_phone,
+               l.level_name, l.surcharge_amount as level_surcharge, l.surcharge_type as level_surcharge_type,
+               tc.name as teacher_name, tc.phone as teacher_phone, tc.color as teacher_color,
+               c.name as class_name, c.room as class_room, c.teacher_assignments_json as class_teacher_assignments_json,
+               sub.name as subject_name,
+               pkg.name as tuition_package_name, pkg.amount as tuition_package_amount,
+               pkg.cycle_unit as tuition_package_cycle_unit, pkg.cycle_value as tuition_package_cycle_value
+        FROM students s
+        LEFT JOIN schools sc ON s.school_id = sc.id
+        LEFT JOIN level_surcharges l ON s.level_id = l.id
+        LEFT JOIN teachers tc ON s.teacher_id = tc.id
+        LEFT JOIN classes c ON s.class_id = c.id
+        LEFT JOIN subjects sub ON s.subject_id = sub.id
+        LEFT JOIN tuition_packages pkg ON s.tuition_package_id = pkg.id
+      `;
 
-      if (isStudentCodeCandidate && cleanPhone.length < 8) {
-        // Tìm chính xác theo Mã Học Viên (student_code)
-        sql = `
-          SELECT s.*, 
-                 COALESCE(sc.name, (SELECT name FROM schools LIMIT 1), 'Trung Tâm Đào Tạo') as school_name,
-                 COALESCE(sc.address, (SELECT address FROM schools LIMIT 1), '') as school_address,
-                 COALESCE(sc.phone, (SELECT phone FROM schools LIMIT 1), '') as school_phone,
-                 l.level_name, l.surcharge_amount as level_surcharge, l.surcharge_type as level_surcharge_type,
-                 tc.name as teacher_name, tc.phone as teacher_phone, tc.color as teacher_color,
-                 c.name as class_name, c.room as class_room, c.teacher_assignments_json as class_teacher_assignments_json,
-                 sub.name as subject_name,
-                 pkg.name as tuition_package_name, pkg.amount as tuition_package_amount,
-                 pkg.cycle_unit as tuition_package_cycle_unit, pkg.cycle_value as tuition_package_cycle_value
-          FROM students s
-          LEFT JOIN schools sc ON s.school_id = sc.id
-          LEFT JOIN level_surcharges l ON s.level_id = l.id
-          LEFT JOIN teachers tc ON s.teacher_id = tc.id
-          LEFT JOIN classes c ON s.class_id = c.id
-          LEFT JOIN subjects sub ON s.subject_id = sub.id
-          LEFT JOIN tuition_packages pkg ON s.tuition_package_id = pkg.id
-          WHERE (UPPER(s.student_code) = UPPER(?) OR s.id = ?)
-            ${domainSchoolId ? "AND s.school_id = ?" : ""}
-          ORDER BY s.created_at DESC
-        `;
-        args = domainSchoolId
-          ? [inputIdentifier, inputIdentifier, domainSchoolId]
-          : [inputIdentifier, inputIdentifier];
-      } else {
-        // Tìm chính xác theo Số Điện Thoại chuẩn hóa HOẶC Mã Học Viên (tránh khớp chuỗi con LIKE)
-        sql = `
-          SELECT s.*, 
-                 COALESCE(sc.name, (SELECT name FROM schools LIMIT 1), 'Trung Tâm Đào Tạo') as school_name,
-                 COALESCE(sc.address, (SELECT address FROM schools LIMIT 1), '') as school_address,
-                 COALESCE(sc.phone, (SELECT phone FROM schools LIMIT 1), '') as school_phone,
-                 l.level_name, l.surcharge_amount as level_surcharge, l.surcharge_type as level_surcharge_type,
-                 tc.name as teacher_name, tc.phone as teacher_phone, tc.color as teacher_color,
-                 c.name as class_name, c.room as class_room, c.teacher_assignments_json as class_teacher_assignments_json,
-                 sub.name as subject_name,
-                 pkg.name as tuition_package_name, pkg.amount as tuition_package_amount,
-                 pkg.cycle_unit as tuition_package_cycle_unit, pkg.cycle_value as tuition_package_cycle_value
-          FROM students s
-          LEFT JOIN schools sc ON s.school_id = sc.id
-          LEFT JOIN level_surcharges l ON s.level_id = l.id
-          LEFT JOIN teachers tc ON s.teacher_id = tc.id
-          LEFT JOIN classes c ON s.class_id = c.id
-          LEFT JOIN subjects sub ON s.subject_id = sub.id
-          LEFT JOIN tuition_packages pkg ON s.tuition_package_id = pkg.id
-          WHERE ((replace(replace(replace(replace(s.phone, ' ', ''), '.', ''), '-', ''), '+', '') IN (?, ?) AND ? != '')
-             OR UPPER(s.student_code) = UPPER(?))
-             ${domainSchoolId ? "AND s.school_id = ?" : ""}
-          ORDER BY s.created_at DESC
-        `;
-        args = domainSchoolId
-          ? [normPhone, altPhone, normPhone, inputIdentifier, domainSchoolId]
-          : [normPhone, altPhone, normPhone, inputIdentifier];
-      }
+      const isCodeOnly = isStudentCodeCandidate && cleanPhone.length < 8;
+      const sql = isCodeOnly
+        ? `${baseStudentSelect} WHERE (UPPER(s.student_code) = UPPER(?) OR s.id = ?) ${orgFilterSql} ORDER BY s.created_at DESC`
+        : `${baseStudentSelect} WHERE ((replace(replace(replace(replace(s.phone, ' ', ''), '.', ''), '-', ''), '+', '') IN (?, ?) AND ? != '') OR UPPER(s.student_code) = UPPER(?)) ${orgFilterSql} ORDER BY s.created_at DESC`;
+      const args: (string | number | null)[] = isCodeOnly
+        ? [inputIdentifier, inputIdentifier, ...orgIds]
+        : [normPhone, altPhone, normPhone, inputIdentifier, ...orgIds];
 
       // Find students matching this phone or student_code
       const studentsRes = await db.execute({

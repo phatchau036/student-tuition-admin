@@ -10,6 +10,7 @@ export interface SystemSchool {
   phone: string;
   domain?: string;
   subdomain?: string;
+  website_enabled?: number;
   ip_restriction_enabled?: number;
   allowed_ips?: string;
   created_at: string;

@@ -1,12 +1,15 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import MaintenancePage from "@/app/maintenance/page";
 
-export function MaintenanceGuard({ children }: { children: React.ReactNode }) {
+function MaintenanceWatcher({
+  onStatusChange,
+}: {
+  onStatusChange: (maintenance: boolean) => void;
+}) {
   const pathname = usePathname();
-  const [isMaintenance, setIsMaintenance] = useState(false);
 
   useEffect(() => {
     const isExemptPath = () => {
@@ -19,14 +22,13 @@ export function MaintenanceGuard({ children }: { children: React.ReactNode }) {
     };
 
     if (isExemptPath()) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- Tắt màn bảo trì ngay khi chuyển sang tuyến quản trị nội bộ.
-      setIsMaintenance(false);
+      onStatusChange(false);
       return;
     }
 
     const checkMaintenance = async () => {
       if (isExemptPath()) {
-        setIsMaintenance(false);
+        onStatusChange(false);
         return;
       }
       if (typeof document !== "undefined" && document.hidden) {
@@ -36,9 +38,9 @@ export function MaintenanceGuard({ children }: { children: React.ReactNode }) {
         const res = await fetch("/api/system/upgrade/status");
         const json = await res.json();
         if (json.maintenance === true && !isExemptPath()) {
-          setIsMaintenance(true);
+          onStatusChange(true);
         } else {
-          setIsMaintenance(false);
+          onStatusChange(false);
         }
       } catch {
         // Có thể server đang restart, tiếp tục theo dõi
@@ -58,11 +60,20 @@ export function MaintenanceGuard({ children }: { children: React.ReactNode }) {
       clearInterval(interval);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [pathname]);
+  }, [pathname, onStatusChange]);
 
-  if (isMaintenance) {
-    return <MaintenancePage />;
-  }
+  return null;
+}
 
-  return <>{children}</>;
+export function MaintenanceGuard({ children }: { children: React.ReactNode }) {
+  const [isMaintenance, setIsMaintenance] = useState(false);
+
+  return (
+    <>
+      <Suspense fallback={null}>
+        <MaintenanceWatcher onStatusChange={setIsMaintenance} />
+      </Suspense>
+      {isMaintenance ? <MaintenancePage /> : children}
+    </>
+  );
 }

@@ -1,0 +1,573 @@
+/**
+ * Unit & Real-SQLite E2E tests for:
+ *  1. Multi-Domain SaaS & Organization-wide Isolation (1 domain shared across branches,
+ *     cross-center login & stolen token rejection for Admin/Teacher/Parent, Root VPS IP allows all schools,
+ *     Caddy On-Demand TLS `?ask=` endpoint)
+ *  2. School Public Website CMS, Media Upload/Streaming (magic-byte check + path-traversal defense),
+ *     Events/News slug detail, and Trial Leads capture!
+ */
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const moduleApi = require("node:module");
+const { fileURLToPath, pathToFileURL } = require("node:url");
+
+const ts = require("typescript");
+const v8 = require("node:v8");
+const vm = require("node:vm");
+
+v8.setFlagsFromString("--expose_gc");
+const triggerGc = vm.runInNewContext("gc");
+
+const ROOT_DIR = path.resolve(__dirname, "../..");
+const SRC_ROOT = path.join(ROOT_DIR, "src");
+
+function resolveAliasPath(specifier, parentURL) {
+  if (specifier === "next/server") {
+    return path.join(ROOT_DIR, "node_modules", "next", "server.js");
+  }
+  let base = null;
+  if (specifier.startsWith("@/")) {
+    base = path.join(SRC_ROOT, specifier.slice(2));
+  } else if (
+    (specifier.startsWith("./") || specifier.startsWith("../")) &&
+    parentURL &&
+    /\.(ts|tsx)$/.test(parentURL) &&
+    !/\.(ts|tsx|js|mjs|cjs|json)$/.test(specifier)
+  ) {
+    const parentDir = path.dirname(fileURLToPath(parentURL));
+    base = path.resolve(parentDir, specifier);
+  }
+  if (!base) return null;
+  if (fs.existsSync(base + ".ts")) return base + ".ts";
+  if (fs.existsSync(base + ".tsx")) return base + ".tsx";
+  if (fs.existsSync(path.join(base, "index.ts"))) return path.join(base, "index.ts");
+  return null;
+}
+
+if (typeof moduleApi.registerHooks === "function") {
+  moduleApi.registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const target = resolveAliasPath(specifier, context.parentURL);
+      if (target) return nextResolve(pathToFileURL(target).href, context);
+      return nextResolve(specifier, context);
+    },
+    load(url, context, nextLoad) {
+      if (url.startsWith("file:") && /\.(ts|tsx)$/.test(url)) {
+        const filePath = fileURLToPath(url);
+        if (filePath.startsWith(SRC_ROOT)) {
+          const sourceText = fs.readFileSync(filePath, "utf8");
+          const transpiled = ts.transpileModule(sourceText, {
+            fileName: filePath,
+            compilerOptions: {
+              module: ts.ModuleKind.ESNext,
+              target: ts.ScriptTarget.ES2022,
+              jsx: ts.JsxEmit.ReactJSX,
+              esModuleInterop: true,
+            },
+          });
+          return { format: "module", source: transpiled.outputText, shortCircuit: true };
+        }
+      }
+      return nextLoad(url, context);
+    },
+  });
+}
+
+const { getDb, initDb, resetDbForTesting } = require("../../src/server/db/index.ts");
+const { clearDomainCache } = require("../../src/lib/authHelper.ts");
+const {
+  isRootPortalHost,
+  normalizeDomainHost,
+  slugifyVi,
+} = require("../../src/lib/domainScope.ts");
+const { GET: resolveDomainGet } = require("../../src/app/api/resolve-domain/route.ts");
+const { POST: adminAuthPost } = require("../../src/app/api/admin/auth/route.ts");
+const { GET: studentsGet } = require("../../src/app/api/students/route.ts");
+const { GET: teacherGet, POST: teacherPost } = require("../../src/app/api/teacher/route.ts");
+const { POST: parentPost } = require("../../src/app/api/parent/route.ts");
+const { GET: sitePublicGet } = require("../../src/app/api/site/public/route.ts");
+const { POST: siteLeadsPost } = require("../../src/app/api/site/leads/route.ts");
+const { GET: adminSiteGet, POST: adminSitePost } = require("../../src/app/api/admin/site/route.ts");
+const {
+  POST: adminSiteUploadPost,
+  DELETE: adminSiteUploadDelete,
+} = require("../../src/app/api/admin/site/upload/route.ts");
+const {
+  GET: siteMediaGet,
+} = require("../../src/app/api/site/media/[schoolId]/[filename]/route.ts");
+
+// Minimal valid 1x1 PNG binary
+const TINY_PNG = Buffer.from(
+  "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000000020001e221bc330000000049454e44ae426082",
+  "hex"
+);
+
+async function createIsolatedDbContext() {
+  const prevUrl = process.env.ADMIN_DB_URL;
+  const prevUploads = process.env.UPLOADS_DIR;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "sta-saas-site-test-"));
+  const dbFile = path.join(tmpDir, "test.db");
+  const uploadsDir = path.join(tmpDir, "uploads");
+  process.env.ADMIN_DB_URL = `file:${dbFile}`;
+  process.env.UPLOADS_DIR = uploadsDir;
+  clearDomainCache();
+  await resetDbForTesting();
+  await initDb();
+  const ctx = {
+    db: getDb(),
+    uploadsDir,
+    async cleanup() {
+      ctx.db = null;
+      clearDomainCache();
+      await resetDbForTesting();
+      if (prevUrl === undefined) delete process.env.ADMIN_DB_URL;
+      else process.env.ADMIN_DB_URL = prevUrl;
+      if (prevUploads === undefined) delete process.env.UPLOADS_DIR;
+      else process.env.UPLOADS_DIR = prevUploads;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        triggerGc();
+        await new Promise((r) => setTimeout(r, 25));
+        triggerGc();
+        try {
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+          break;
+        } catch (err) {
+          if (attempt === 4) throw err;
+        }
+      }
+    },
+  };
+  return ctx;
+}
+
+test("domainScope normalizes hosts, recognizes VPS IP & ROOT_DOMAINS, and slugifies Vietnamese", () => {
+  assert.equal(normalizeDomainHost("https://WWW.TrungTamA.vn:443/admin"), "trungtama.vn");
+  assert.equal(normalizeDomainHost("103.252.93.54:3000"), "103.252.93.54");
+  assert.equal(isRootPortalHost("103.252.93.54"), true);
+  assert.equal(isRootPortalHost("localhost:3000"), true);
+  assert.equal(isRootPortalHost("trungtama.vn"), false);
+  assert.equal(
+    isRootPortalHost("www.app.saas-goc.vn", { ROOT_DOMAINS: "app.saas-goc.vn, saas-goc.vn" }),
+    true
+  );
+  assert.equal(
+    isRootPortalHost("hongan.saas-goc.vn", { ROOT_DOMAINS: "app.saas-goc.vn, saas-goc.vn" }),
+    false
+  );
+  assert.equal(
+    slugifyVi("Đêm Nhạc Biểu Diễn Tổng Kết Hè 2026!"),
+    "dem-nhac-bieu-dien-tong-ket-he-2026"
+  );
+});
+
+test("Real-SQLite E2E: Multi-Domain Org Isolation (1 domain for multi-branch center, VPS IP allows all, Caddy ask)", async () => {
+  const ctx = await createIsolatedDbContext();
+  try {
+    const { db } = ctx;
+
+    // Seed Center A (2 branches sharing 1 custom domain trungtama.vn) & Center B (trungtamb.vn)
+    await db.execute({
+      sql: `INSERT INTO schools (id, name, code, address, phone, domain, subdomain, parent_school_id, website_enabled)
+            VALUES ('sch-a1', 'Trung Tâm A - CN1', 'TTA1', '123 Lê Lợi', '0901000111', 'trungtama.vn', 'trungtama', NULL, 1),
+                   ('sch-a2', 'Trung Tâm A - CN2', 'TTA2', '456 Nguyễn Trãi', '0901000222', '', '', 'sch-a1', 0),
+                   ('sch-b1', 'Trung Tâm B', 'TTB1', '789 Hai Bà Trưng', '0902000111', 'trungtamb.vn', 'trungtamb', NULL, 0)`,
+      args: [],
+    });
+
+    await db.execute({
+      sql: `INSERT INTO level_surcharges (id, school_id, level_name, surcharge_amount, sort_order)
+            VALUES ('lvl-a1', 'sch-a1', 'Grade 1', 0, 1),
+                   ('lvl-a2', 'sch-a2', 'Grade 1', 0, 1),
+                   ('lvl-b1', 'sch-b1', 'Grade 1', 0, 1)`,
+      args: [],
+    });
+
+    await db.execute({
+      sql: `INSERT INTO school_admins (id, school_id, username, password, full_name, is_owner, is_active)
+            VALUES ('adm-a1', 'sch-a1', 'admin_a1', 'PassA123!', 'Chủ A1', 1, 1),
+                   ('adm-a2', 'sch-a2', 'admin_a2', 'PassA234!', 'QL A2', 1, 1),
+                   ('adm-b1', 'sch-b1', 'admin_b1', 'PassB123!', 'Chủ B1', 1, 1)`,
+      args: [],
+    });
+
+    await db.execute({
+      sql: `INSERT INTO teachers (id, school_id, name, phone, password, specialty, is_active)
+            VALUES ('tc-a1', 'sch-a1', 'Cô Lan A1', '0911111111', '123456', 'Piano', 1),
+                   ('tc-a2', 'sch-a2', 'Thầy Hùng A2', '0912222222', '123456', 'Guitar', 1),
+                   ('tc-b1', 'sch-b1', 'Cô Mai B1', '0913333333', '123456', 'Organ', 1)`,
+      args: [],
+    });
+
+    await db.execute({
+      sql: `INSERT INTO students (id, school_id, student_code, name, phone, level_id, time_slot_id, status)
+            VALUES ('stu-a1', 'sch-a1', 'HS01', 'Bé An A1', '0981111111', 'lvl-a1', '', 'studying'),
+                   ('stu-a2', 'sch-a2', 'HS02', 'Bé Bình A2', '0982222222', 'lvl-a2', '', 'studying'),
+                   ('stu-b1', 'sch-b1', 'HS01', 'Bé Chi B1', '0983333333', 'lvl-b1', '', 'studying')`,
+      args: [],
+    });
+
+    // 1) Caddy On-Demand TLS `?ask=` endpoint
+    const askA = await resolveDomainGet(
+      new Request("http://localhost/api/resolve-domain?ask=www.trungtama.vn")
+    );
+    assert.equal(askA.status, 200);
+    const askRoot = await resolveDomainGet(
+      new Request("http://localhost/api/resolve-domain?ask=103.252.93.54")
+    );
+    assert.equal(askRoot.status, 200);
+    const askUnknown = await resolveDomainGet(
+      new Request("http://localhost/api/resolve-domain?ask=attacker-unknown.com")
+    );
+    assert.equal(askUnknown.status, 404);
+
+    // 2) Admin login on Center A domain (www.trungtama.vn):
+    //    - Admin A1 & Admin A2 (chi nhánh cùng tổ chức) -> 200 PASS
+    //    - Admin B1 (trung tâm khác) -> 403 BLOCKED
+    const loginA1 = await adminAuthPost(
+      new Request("http://www.trungtama.vn/api/admin/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", host: "www.trungtama.vn" },
+        body: JSON.stringify({ username: "admin_a1", password: "PassA123!" }),
+      })
+    );
+    assert.equal(loginA1.status, 200);
+    const tokenA1 = (await loginA1.json()).token;
+
+    const loginA2 = await adminAuthPost(
+      new Request("http://trungtama.vn/api/admin/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", host: "trungtama.vn" },
+        body: JSON.stringify({ username: "admin_a2", password: "PassA234!" }),
+      })
+    );
+    assert.equal(loginA2.status, 200);
+    const tokenA2 = (await loginA2.json()).token;
+
+    const loginBOnA = await adminAuthPost(
+      new Request("http://trungtama.vn/api/admin/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", host: "trungtama.vn" },
+        body: JSON.stringify({ username: "admin_b1", password: "PassB123!" }),
+      })
+    );
+    assert.equal(loginBOnA.status, 403);
+
+    // 3) Admin B1 logs in on VPS IP (Root Host) -> 200 PASS!
+    const loginBOnVps = await adminAuthPost(
+      new Request("http://103.252.93.54/api/admin/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", host: "103.252.93.54" },
+        body: JSON.stringify({ username: "admin_b1", password: "PassB123!" }),
+      })
+    );
+    assert.equal(loginBOnVps.status, 200);
+    const tokenB1 = (await loginBOnVps.json()).token;
+
+    // 4) Request-level domain isolation: using Admin B1's valid token on Host trungtama.vn -> 401 REJECTED!
+    const stolenAdminReq = await studentsGet(
+      new Request("http://trungtama.vn/api/students?month=2026-12", {
+        headers: { Authorization: `Bearer ${tokenB1}`, host: "trungtama.vn" },
+      })
+    );
+    assert.equal(stolenAdminReq.status, 401);
+
+    // Meanwhile Admin A2's token works cleanly on Host trungtama.vn!
+    const validBranchAdminReq = await studentsGet(
+      new Request("http://trungtama.vn/api/students?month=2026-12", {
+        headers: { Authorization: `Bearer ${tokenA2}`, host: "trungtama.vn" },
+      })
+    );
+    assert.equal(validBranchAdminReq.status, 200);
+
+    // 5) Teacher login across branches on 1 domain:
+    //    - Teacher A2 logs in on trungtama.vn -> 200 PASS
+    //    - Teacher B1 tries to log in on trungtama.vn -> 404 BLOCKED
+    //    - Teacher B1 logs in on VPS IP 103.252.93.54 -> 200 PASS, but token rejected on trungtama.vn -> 401
+    const tcA2Login = await teacherPost(
+      new Request("http://trungtama.vn/api/teacher", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", host: "trungtama.vn" },
+        body: JSON.stringify({ action: "login_by_phone", phone: "0912222222", password: "123456" }),
+      })
+    );
+    assert.equal(tcA2Login.status, 200);
+
+    const tcBOnA = await teacherPost(
+      new Request("http://trungtama.vn/api/teacher", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", host: "trungtama.vn" },
+        body: JSON.stringify({ action: "login_by_phone", phone: "0913333333", password: "123456" }),
+      })
+    );
+    assert.equal(tcBOnA.status, 404);
+
+    const tcBOnVps = await teacherPost(
+      new Request("http://103.252.93.54/api/teacher", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", host: "103.252.93.54" },
+        body: JSON.stringify({ action: "login_by_phone", phone: "0913333333", password: "123456" }),
+      })
+    );
+    assert.equal(tcBOnVps.status, 200);
+    const tcBToken = (await tcBOnVps.json()).token;
+
+    const stolenTeacherReq = await teacherGet(
+      new Request("http://trungtama.vn/api/teacher?teacher_id=me", {
+        headers: { Authorization: `Bearer ${tcBToken}`, host: "trungtama.vn" },
+      })
+    );
+    assert.equal(stolenTeacherReq.status, 401);
+
+    // 6) Parent login across branches on 1 domain:
+    //    - Parent A2 logs in on trungtama.vn -> 200 PASS
+    //    - Parent B1 tries to log in on trungtama.vn -> 404 BLOCKED
+    //    - Parent B1 logs in on VPS IP 103.252.93.54 -> 200 PASS
+    const parentA2Login = await parentPost(
+      new Request("http://trungtama.vn/api/parent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", host: "trungtama.vn" },
+        body: JSON.stringify({ action: "login", phone: "0982222222" }),
+      })
+    );
+    assert.equal(parentA2Login.status, 200);
+
+    const parentBOnA = await parentPost(
+      new Request("http://trungtama.vn/api/parent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", host: "trungtama.vn" },
+        body: JSON.stringify({ action: "login", phone: "0983333333" }),
+      })
+    );
+    assert.equal(parentBOnA.status, 404);
+
+    const parentBOnVps = await parentPost(
+      new Request("http://103.252.93.54/api/parent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", host: "103.252.93.54" },
+        body: JSON.stringify({ action: "login", phone: "0983333333" }),
+      })
+    );
+    assert.equal(parentBOnVps.status, 200);
+
+    // =========================================================================
+    // 7) School Website CMS + Local VPS Media Upload + Public API + Leads E2E
+    // =========================================================================
+    const headersA2 = {
+      Authorization: `Bearer ${tokenA2}`,
+      "Content-Type": "application/json",
+      host: "103.252.93.54",
+    };
+    const headersB1 = {
+      Authorization: `Bearer ${tokenB1}`,
+      "Content-Type": "application/json",
+      host: "103.252.93.54",
+    };
+
+    // Upload valid PNG image as Admin A2 (stored under root school sch-a1!)
+    const formGood = new FormData();
+    formGood.append("file", new File([TINY_PNG], "banner.png", { type: "image/png" }));
+    const uploadRes = await adminSiteUploadPost(
+      new Request("http://103.252.93.54/api/admin/site/upload", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tokenA2}`, host: "103.252.93.54" },
+        body: formGood,
+      })
+    );
+    assert.equal(uploadRes.status, 200);
+    const uploadJson = await uploadRes.json();
+    assert.ok(uploadJson.data.url.startsWith("/api/site/media/sch-a1/"));
+
+    // Reject fake non-image file
+    const formFake = new FormData();
+    formFake.append(
+      "file",
+      new File(["<script>alert(1)</script>"], "evil.png", { type: "image/png" })
+    );
+    const badUploadRes = await adminSiteUploadPost(
+      new Request("http://103.252.93.54/api/admin/site/upload", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tokenA2}`, host: "103.252.93.54" },
+        body: formFake,
+      })
+    );
+    assert.equal(badUploadRes.status, 400);
+
+    // Stream uploaded image & verify path traversal is blocked
+    const [, , , , mediaSchool, mediaFile] = uploadJson.data.url.split("/");
+    const mediaRes = await siteMediaGet(new Request(`http://103.252.93.54${uploadJson.data.url}`), {
+      params: Promise.resolve({ schoolId: mediaSchool, filename: mediaFile }),
+    });
+    assert.equal(mediaRes.status, 200);
+    assert.equal(mediaRes.headers.get("content-type"), "image/png");
+
+    const traversalRes = await siteMediaGet(
+      new Request("http://103.252.93.54/api/site/media/x/y"),
+      {
+        params: Promise.resolve({ schoolId: "..", filename: "admin.db" }),
+      }
+    );
+    assert.equal(traversalRes.status, 404);
+
+    // Cross-tenant media delete must be forbidden (403)
+    const crossDelRes = await adminSiteUploadDelete(
+      new Request(
+        `http://103.252.93.54/api/admin/site/upload?url=${encodeURIComponent(uploadJson.data.url)}`,
+        { method: "DELETE", headers: { Authorization: `Bearer ${tokenB1}`, host: "103.252.93.54" } }
+      )
+    );
+    assert.equal(crossDelRes.status, 403);
+
+    // Admin A2 saves shared org website profile, program, teacher public showcase, and event post
+    const saveProf = await adminSitePost(
+      new Request("http://103.252.93.54/api/admin/site", {
+        method: "POST",
+        headers: headersA2,
+        body: JSON.stringify({
+          action: "save_profile",
+          website_enabled: true,
+          tagline: "Học viện Âm nhạc Chuẩn Quốc Tế",
+          hero_title: "Trung Tâm Âm Nhạc A",
+          hero_subtitle: "Lộ trình bài bản cho mọi lứa tuổi",
+          hero_image_url: uploadJson.data.url,
+          theme_color: "emerald",
+          about_content: "Thành lập từ 2016 với 2 cơ sở hiện đại.",
+          stats: [{ value: "10+", label: "Năm kinh nghiệm" }],
+        }),
+      })
+    );
+    assert.equal(saveProf.status, 200);
+
+    const saveProg = await adminSitePost(
+      new Request("http://103.252.93.54/api/admin/site", {
+        method: "POST",
+        headers: headersA2,
+        body: JSON.stringify({
+          action: "save_program",
+          title: "Piano Cổ Điển & Đệm Hát",
+          target_audience: "Từ 5 tuổi",
+          duration_text: "2 buổi/tuần",
+          tuition_text: "1.000.000đ/tháng",
+          highlights: ["Sĩ số nhỏ", "Học 1 kèm 1 thực hành"],
+        }),
+      })
+    );
+    assert.equal(saveProg.status, 200);
+
+    // Publish teachers from BOTH branches A1 and A2
+    for (const tid of ["tc-a1", "tc-a2"]) {
+      const tRes = await adminSitePost(
+        new Request("http://103.252.93.54/api/admin/site", {
+          method: "POST",
+          headers: headersA2,
+          body: JSON.stringify({
+            action: "save_teacher_public",
+            teacher_id: tid,
+            public_title: "Giảng viên chuyên môn",
+            public_bio: "Kinh nghiệm 7 năm giảng dạy.",
+            show_on_website: true,
+          }),
+        })
+      );
+      assert.equal(tRes.status, 200);
+    }
+
+    // Cannot edit Center B's teacher (403)
+    const crossTeacherEdit = await adminSitePost(
+      new Request("http://103.252.93.54/api/admin/site", {
+        method: "POST",
+        headers: headersA2,
+        body: JSON.stringify({
+          action: "save_teacher_public",
+          teacher_id: "tc-b1",
+          show_on_website: true,
+        }),
+      })
+    );
+    assert.equal(crossTeacherEdit.status, 403);
+
+    // Publish event post
+    const savePost = await adminSitePost(
+      new Request("http://103.252.93.54/api/admin/site", {
+        method: "POST",
+        headers: headersA2,
+        body: JSON.stringify({
+          action: "save_post",
+          title: "Đêm Nhạc Giáng Sinh 2026",
+          category: "recital",
+          event_date: "2026-12-24",
+          event_location: "Hội trường Cơ sở 1",
+          content: "Kính mời quý phụ huynh tham dự đêm nhạc biểu diễn cuối năm.",
+          is_pinned: true,
+          is_published: true,
+        }),
+      })
+    );
+    assert.equal(savePost.status, 200);
+    const postSlug = (await savePost.json()).slug;
+    assert.equal(postSlug, "dem-nhac-giang-sinh-2026");
+
+    // Public API on custom domain trungtama.vn returns full shared website (2 branches, 2 teachers, 1 program, 1 post)
+    const pubRes = await sitePublicGet(
+      new Request("http://trungtama.vn/api/site/public", { headers: { host: "trungtama.vn" } })
+    );
+    assert.equal(pubRes.status, 200);
+    const pubJson = await pubRes.json();
+    assert.equal(pubJson.matched, true);
+    assert.equal(pubJson.website_enabled, true);
+    assert.equal(pubJson.data.branches.length, 2);
+    assert.equal(pubJson.data.programs.length, 1);
+    assert.equal(pubJson.data.teachers.length, 2);
+    assert.equal(pubJson.data.posts.length, 1);
+    assert.equal(pubJson.data.profile.theme_color, "emerald");
+
+    // Public post detail API
+    const postDetailRes = await sitePublicGet(
+      new Request(`http://trungtama.vn/api/site/public?post_slug=${postSlug}`, {
+        headers: { host: "trungtama.vn" },
+      })
+    );
+    assert.equal(postDetailRes.status, 200);
+    const postDetailJson = await postDetailRes.json();
+    assert.equal(postDetailJson.data.post.title, "Đêm Nhạc Giáng Sinh 2026");
+
+    // Submit trial lead on trungtama.vn choosing branch sch-a2
+    const leadRes = await siteLeadsPost(
+      new Request("http://trungtama.vn/api/site/leads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", host: "trungtama.vn" },
+        body: JSON.stringify({
+          parent_name: "Chị Thu Hà",
+          student_name: "Bé Bảo Ngọc",
+          phone: "0909888777",
+          branch_school_id: "sch-a2",
+          program_interest: "Piano Cổ Điển & Đệm Hát",
+          note: "Muốn học thử tối Thứ 4",
+        }),
+      })
+    );
+    assert.equal(leadRes.status, 200);
+
+    // Admin A1 (root) sees the lead; Admin B1 sees ZERO leads
+    const adminSiteA1 = await (
+      await adminSiteGet(
+        new Request("http://103.252.93.54/api/admin/site", {
+          headers: { Authorization: `Bearer ${tokenA1}`, host: "103.252.93.54" },
+        })
+      )
+    ).json();
+    assert.equal(adminSiteA1.data.leads.length, 1);
+    assert.equal(adminSiteA1.data.leads[0].parent_name, "Chị Thu Hà");
+    assert.equal(adminSiteA1.data.leads[0].branch_school_id, "sch-a2");
+
+    const adminSiteB1 = await (
+      await adminSiteGet(new Request("http://103.252.93.54/api/admin/site", { headers: headersB1 }))
+    ).json();
+    assert.equal(adminSiteB1.data.leads.length, 0);
+  } finally {
+    await ctx.cleanup();
+  }
+});

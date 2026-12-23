@@ -1,4 +1,4 @@
-# API_REFERENCE.md — Danh mục 40 API Endpoints & Ma trận RBAC
+# API_REFERENCE.md — Danh mục 45 API Endpoints & Ma trận RBAC
 
 > **Dành cho:** `api-db-designer`, `security-auditor`, Main Agent.  
 > **Quy tắc bắt buộc:** Mọi file `src/app/api/**/route.ts` phải là **Thin Wrapper <= 60 dòng**, ủy quyền toàn bộ nghiệp vụ và SQL sang `src/server/services/*.service.ts`. Đọc thêm chuẩn HTTP tại [response.ts](../src/server/http/response.ts).
@@ -17,7 +17,7 @@
 
 ---
 
-## 2. Danh mục Đầy đủ 40 API Endpoints
+## 2. Danh mục Đầy đủ 45 API Endpoints
 
 ### 2.1. Xác thực, Nhân sự & Hệ thống cơ sở (`/api/admin/*`, `/api/resolve-domain`)
 
@@ -32,7 +32,12 @@
 | `/api/admin/attendance` | `GET`, `POST` | Admin | Điểm danh & nhận xét buổi học hàng ngày toàn trường |
 | `/api/admin/teacher-leaves` | `GET`, `POST` | Admin | Xem, duyệt/từ chối đơn xin nghỉ & gán giáo viên dạy thay |
 | `/api/admin/tuition-reminders` | `GET`, `POST` | `GET`: `tuition.view`/`tuition.remind`; `POST`: `tuition.remind` | Hàng đợi nhắc học phí, ghi log nhắc trong ngày & gửi Zalo Bot |
-| `/api/resolve-domain` | `GET` | Public | Giải mã `host` → `school_id`, tên và thông tin cơ sở |
+| `/api/resolve-domain` | `GET` | Public | Giải mã `host` → `school_id`, thông tin cơ sở & xác thực Caddy On-Demand TLS (`?ask=<domain>`) |
+| `/api/admin/site` | `GET`, `POST` | `settings.manage` (`leads`: `settings.manage` \| `students.create`) | CMS quản trị Website giới thiệu trung tâm (hồ sơ, khóa học, GV công khai, tin tức/sự kiện, khách đăng ký học thử) dùng chung toàn chuỗi chi nhánh |
+| `/api/admin/site/upload` | `POST`, `DELETE` | `settings.manage` | Tải lên/xóa ảnh cục bộ trên VPS (`data/uploads/<rootSchoolId>/`, kiểm tra magic bytes WebP/JPG/PNG/GIF ≤ 3MB) |
+| `/api/site/public` | `GET` | Public | Đọc dữ liệu Website công khai của trung tâm theo `Host` / `?slug=` / `?post_slug=` |
+| `/api/site/leads` | `POST` | Public (Rate-limited) | Tiếp nhận phiếu đăng ký học thử từ Website và tự gửi thông báo về Zalo Admin trung tâm |
+| `/api/site/media/[schoolId]/[filename]` | `GET` | Public | Phục vụ tệp ảnh đã upload từ `data/uploads/` (chống path traversal, `Cache-Control: immutable`) |
 
 ### 2.2. Học sinh, Lớp học & Lịch học
 
@@ -115,3 +120,4 @@
 | 2026-11-30 | Cập nhật mô tả `/api/classes/occupancy` (SSOT `classes.max_students`), `/api/ai/chat` (25 tools, xác nhận 2 bước, `action: "reset"`, `mutated`) & `/api/zalo-bot/webhook` | Main Agent |
 | 2026-12-01 | Bổ sung `POST /api/reconciliation/summary` (gán thủ công/bỏ qua/khôi phục giao dịch SePay) & cập nhật hợp đồng Fail-Closed / Dry-Run cho `/api/sepay/webhook` | Main Agent |
 | 2026-12-05 | Bổ sung `GET /api/tuition-override`, mở quyền đọc `GET /api/teachers` cho các vai trò tác nghiệp (`/admin`), trả đủ `receipt_number`, `school_id`, `class_name` (makeups) & bảo toàn trường ẩn khi cập nhật | Main Agent |
+| 2026-12-23 | Bổ sung 5 endpoint Website Giới Thiệu Trung Tâm (`/api/site/public`, `/api/site/leads`, `/api/site/media/[schoolId]/[filename]`, `/api/admin/site`, `/api/admin/site/upload`), mở rộng `/api/resolve-domain?ask=` cho Caddy On-Demand TLS & siết cô lập tên miền theo tổ chức trên toàn bộ API | Main Agent |

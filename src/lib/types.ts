@@ -13,3 +13,4 @@ export * from "@/types/class";
 export * from "@/types/finance";
 export * from "@/types/feedback";
 export * from "@/types/lesson";
+export * from "@/types/website";

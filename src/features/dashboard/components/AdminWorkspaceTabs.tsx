@@ -4,7 +4,7 @@ import React from "react";
 
 export type OperationsTab = "attendance" | "makeups" | "status_logs";
 export type FinanceTab = "summary" | "reminders";
-export type ManageTab = "classes" | "staff" | "settings";
+export type ManageTab = "classes" | "staff" | "settings" | "website";
 
 export interface WorkspaceSubTabItem {
   id: string;

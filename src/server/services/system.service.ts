@@ -8,7 +8,7 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { clearDomainCache, getSystemAdminFromRequest } from "@/lib/authHelper";
+import { clearDomainCache, getSystemAdminFromRequest, normalizeDomainHost } from "@/lib/authHelper";
 import { hashPassword } from "@/lib/passwordHash";
 import { createLogger } from "@/lib/logger";
 import { getErrorMessage } from "@/lib/errors";
@@ -106,6 +106,7 @@ export async function handleSystemPost(req: Request) {
         phone,
         domain,
         subdomain,
+        website_enabled,
       } = body;
       if (!name || !code) {
         return NextResponse.json(
@@ -128,8 +129,8 @@ export async function handleSystemPost(req: Request) {
 
       const id = `school-${Date.now()}`;
       await db.execute({
-        sql: `INSERT INTO schools (id, name, code, school_type, street, city, branch_num, address, phone, domain, subdomain) 
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        sql: `INSERT INTO schools (id, name, code, school_type, street, city, branch_num, address, phone, domain, subdomain, website_enabled) 
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           id,
           name.trim(),
@@ -140,21 +141,17 @@ export async function handleSystemPost(req: Request) {
           String(branch_num || "1"),
           address?.trim() || "",
           phone?.trim() || "",
-          domain
-            ? domain
-                .trim()
-                .toLowerCase()
-                .replace(/^https?:\/\//, "")
-                .replace(/\/.*$/, "")
-            : "",
+          domain ? normalizeDomainHost(domain) : "",
           subdomain
             ? subdomain
                 .trim()
                 .toLowerCase()
                 .replace(/[^a-z0-9-]/g, "")
             : "",
+          website_enabled ? 1 : 0,
         ],
       });
+      clearDomainCache();
 
       // Tự động khởi tạo dữ liệu mẫu (Seed Data) riêng biệt cho trường mới
       // 1. Ca học mở cửa
@@ -327,6 +324,7 @@ export async function handleSystemPost(req: Request) {
         phone,
         domain,
         subdomain,
+        website_enabled,
       } = body;
       if (!school_id || !name || !code) {
         return NextResponse.json(
@@ -347,37 +345,48 @@ export async function handleSystemPost(req: Request) {
         );
       }
 
-      const cleanDomain = domain
-        ? domain
-            .trim()
-            .toLowerCase()
-            .replace(/^https?:\/\//, "")
-            .replace(/\/.*$/, "")
-        : "";
+      const cleanDomain = domain ? normalizeDomainHost(domain) : "";
       const cleanSubdomain = subdomain
         ? subdomain
             .trim()
             .toLowerCase()
             .replace(/[^a-z0-9-]/g, "")
         : "";
+      const hasWebsiteFlag = website_enabled !== undefined;
 
       await db.execute({
         sql: `UPDATE schools 
-              SET name = ?, code = ?, school_type = ?, street = ?, city = ?, branch_num = ?, address = ?, phone = ?, domain = ?, subdomain = ? 
+              SET name = ?, code = ?, school_type = ?, street = ?, city = ?, branch_num = ?, address = ?, phone = ?, domain = ?, subdomain = ?
+                  ${hasWebsiteFlag ? ", website_enabled = ?" : ""}
               WHERE id = ?`,
-        args: [
-          name.trim(),
-          code.trim().toUpperCase(),
-          school_type?.trim() || "TT",
-          street?.trim() || "",
-          city?.trim() || "TPHCM",
-          String(branch_num || "1"),
-          address?.trim() || "",
-          phone?.trim() || "",
-          cleanDomain,
-          cleanSubdomain,
-          school_id,
-        ],
+        args: hasWebsiteFlag
+          ? [
+              name.trim(),
+              code.trim().toUpperCase(),
+              school_type?.trim() || "TT",
+              street?.trim() || "",
+              city?.trim() || "TPHCM",
+              String(branch_num || "1"),
+              address?.trim() || "",
+              phone?.trim() || "",
+              cleanDomain,
+              cleanSubdomain,
+              website_enabled ? 1 : 0,
+              school_id,
+            ]
+          : [
+              name.trim(),
+              code.trim().toUpperCase(),
+              school_type?.trim() || "TT",
+              street?.trim() || "",
+              city?.trim() || "TPHCM",
+              String(branch_num || "1"),
+              address?.trim() || "",
+              phone?.trim() || "",
+              cleanDomain,
+              cleanSubdomain,
+              school_id,
+            ],
       });
 
       clearDomainCache();
@@ -430,6 +439,10 @@ export async function handleSystemPost(req: Request) {
         "time_slots",
         "level_surcharges",
         "discount_presets",
+        "school_site_profiles",
+        "school_programs",
+        "school_posts",
+        "school_leads",
       ];
       for (const tbl of schoolScopedTables) {
         await db.execute({

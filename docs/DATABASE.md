@@ -15,13 +15,14 @@
   - Chuỗi thực thi tuần tự trong `initDb()`:
     1. `ensureCoreSchema(db)` ([schema-core.ts](../src/server/db/schema-core.ts))
     2. `ensureDomainSchema(db)` ([schema-domain.ts](../src/server/db/schema-domain.ts))
-    3. `runDataMigrations(db)` ([schema-migrations.ts](../src/server/db/schema-migrations.ts))
-    4. `seedDefaults(db)` ([seed.ts](../src/server/db/seed.ts))
+    3. `ensureWebsiteSchema(db)` ([schema-website.ts](../src/server/db/schema-website.ts))
+    4. `runDataMigrations(db)` ([schema-migrations.ts](../src/server/db/schema-migrations.ts))
+    5. `seedDefaults(db)` ([seed.ts](../src/server/db/seed.ts))
 - **Compat Barrel:** `src/lib/db.ts` tái xuất `@/server/db` cho code cũ; code mới trong `src/server/services/` import trực tiếp từ `@/server/db` hoặc `@/lib/db`.
 
 ---
 
-## 2. Sơ đồ Quan hệ & Danh mục 27 Bảng SQLite
+## 2. Sơ đồ Quan hệ & Danh mục 31 Bảng SQLite
 
 ```text
 schools (Cơ sở / Chi nhánh — parent_school_id, domain, subdomain, SePay/Zalo/Tuition config)
@@ -54,6 +55,7 @@ Toàn hệ thống: settings (Key-Value toàn cục) · system_feedbacks · syst
 | **Đào tạo & Lịch** | `schema-domain.ts` | `teachers`, `teacher_leaves`, `classes`, `time_slots`, `subjects`, `level_surcharges`, `students`, `lessons` |
 | **Tài chính & Ví giờ** | `schema-domain.ts` | `tuition_packages`, `discount_presets`, `student_payments`, `student_monthly_tuitions`, `student_status_logs`, `sepay_transactions`, `student_plans`, `billing_cycles`, `hour_ledger`, `tuition_reminders`, `makeup_classes` |
 | **Tương tác & Hậu đài** | `schema-domain.ts` (22 tổng) + `schema-migrations.ts` (1) | `parent_feedbacks`, `system_feedbacks`, `system_team_members`, `zalo_inbound_messages` |
+| **Website Trung Tâm (Mini-Site)** | `schema-website.ts` (4) | `school_site_profiles`, `school_programs`, `school_posts`, `school_leads` (kèm cột `schools.website_enabled`, `teachers.avatar_url/public_title/public_bio/show_on_website/website_sort_order`) |
 
 ---
 
@@ -100,3 +102,4 @@ Toàn hệ thống: settings (Key-Value toàn cục) · system_feedbacks · syst
 | 2026-12-15 | v2.15.4 | Bổ sung `src/server/db/migrate-student-schedules.ts` (`healStaleStudentSchedules`) tự động chuẩn hóa `schedule_details_json` lệch `study_time_detail` trong `initDb()`, mở rộng `validateStudentCatalogScope` cho `classId`/`teacherId` và cô lập key `settings` theo `school:<id>:<key>` |
 | 2026-12-20 | v2.15.5 | Bổ sung cơ chế cô lập DB kiểm thử `ADMIN_DB_URL` + `resetDbForTesting()` (`client.ts`, `index.ts`), khử va chạm PK `lessons.id` & đồng bộ `makeup_classes.lesson_id`, dọn `students.time_slot_id` khi xóa khung giờ ở `schoolCatalogSync`, chặn `package_id` chéo cơ sở trong `payments`, cô lập `capacity_mode` theo cơ sở và xác minh bằng 4 bộ test real-DB E2E (`attendance-saving`, `e2e-admin-operations`, `e2e-finance-sepay-excel`, `e2e-portals-ai-zalo`) |
 | 2026-12-20 | v2.15.6 | Nâng cấp ràng buộc bảng `lessons` từ `UNIQUE(student_id, date, start_time)` lên `UNIQUE(student_id, date, start_time, kind)` kèm migration rebuild bảng idempotent (`migrateLessonsUniqueWithKind` tại `schema-migrations.ts`) & đồng bộ toàn bộ `ON CONFLICT` / truy vấn `kind = 'makeup'`, tuần tự hóa sinh `student_code` theo `school_id` (`students-create.ts`), chuẩn hóa `cleanupMakeupLessonOnReset` (`attendance-helpers.ts`, `makeups.service.ts`, `aiStudentExtraTool.ts`) và chặn `class_id`/`teacher_id` chéo cơ sở trong `admin-attendance.service.ts` |
+| 2026-12-23 | v2.16.0 | Bổ sung `src/server/db/schema-website.ts` (4 bảng Website giới thiệu dùng chung theo tổ chức gốc: `school_site_profiles`, `school_programs`, `school_posts`, `school_leads`) + `safeMigration` thêm `schools.website_enabled` và 5 cột hồ sơ công khai trên `teachers` (`avatar_url`, `public_title`, `public_bio`, `show_on_website`, `website_sort_order`); ảnh tải lên lưu cục bộ tại `data/uploads/<rootSchoolId>/` (chặn khỏi Git trong `.gitignore`) |

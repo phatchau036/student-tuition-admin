@@ -16,6 +16,7 @@ interface SchoolFormValues {
   phone: string;
   domain: string;
   subdomain: string;
+  websiteEnabled: boolean;
 }
 
 interface SchoolCrudModalsProps {
@@ -268,11 +269,23 @@ export function SchoolCrudModals({
                       className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-emerald-300 font-mono font-bold focus:outline-hidden focus:ring-2 focus:ring-purple-500"
                     />
                     <p className="text-[10px] text-slate-400 mt-1">
-                      Dành cho trung tâm <strong>tự mua tên miền riêng</strong> (chỉ cần trỏ CNAME
-                      về server bạn)
+                      Dành cho trung tâm <strong>tự mua tên miền riêng</strong> (trỏ bản ghi A về IP
+                      VPS; đa chi nhánh dùng chung 1 tên miền)
                     </p>
                   </div>
                 </div>
+
+                <label className="flex items-center justify-between gap-2 pt-2 border-t border-indigo-800/40 cursor-pointer">
+                  <span className="text-xs font-semibold text-indigo-200">
+                    Bật Website Giới Thiệu Trung Tâm trên tên miền riêng
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={editValues.websiteEnabled}
+                    onChange={(e) => onChangeEdit({ websiteEnabled: e.target.checked })}
+                    className="w-4 h-4 rounded text-indigo-500"
+                  />
+                </label>
               </div>
 
               {/* Live Preview định dạng tài khoản Admin sẽ tạo */}
@@ -609,11 +622,23 @@ export function SchoolCrudModals({
                       className="w-full px-3 py-2 text-sm rounded-xl bg-slate-800 border border-slate-700 text-emerald-300 font-mono font-bold focus:outline-hidden focus:ring-2 focus:ring-purple-500"
                     />
                     <p className="text-[10px] text-slate-400 mt-1">
-                      Dành cho trung tâm <strong>tự mua tên miền riêng</strong> (chỉ cần trỏ CNAME
-                      về server bạn)
+                      Dành cho trung tâm <strong>tự mua tên miền riêng</strong> (trỏ bản ghi A về IP
+                      VPS; đa chi nhánh dùng chung 1 tên miền)
                     </p>
                   </div>
                 </div>
+
+                <label className="flex items-center justify-between gap-2 pt-2 border-t border-indigo-800/40 cursor-pointer">
+                  <span className="text-xs font-semibold text-indigo-200">
+                    Bật sẵn Website Giới Thiệu Trung Tâm
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={createValues.websiteEnabled}
+                    onChange={(e) => onChangeCreate({ websiteEnabled: e.target.checked })}
+                    className="w-4 h-4 rounded text-indigo-500"
+                  />
+                </label>
               </div>
 
               {/* Live Preview định dạng tài khoản Admin sẽ tạo */}

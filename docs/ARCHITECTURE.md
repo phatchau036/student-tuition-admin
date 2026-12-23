@@ -98,9 +98,11 @@ student-tuition-admin/
    - `resolveSchoolScopeForAdmin()` tại [authHelper.ts](../src/lib/authHelper.ts) chỉ cho phép chuyển ngữ cảnh `x-school-id` hoặc `?school_id` khi thuộc cùng cây tổ chức (`parent_school_id`). Mọi tham số trỏ sang trường ngoài bị bỏ qua an toàn.
 2. **Cô lập cấu hình theo cơ sở (`schoolSettings.ts`):**
    - Bảng `schools` lưu trực tiếp cấu hình riêng của từng trường (SePay, Zalo Bot, học phí chuẩn, lịch mẫu). Bảng `settings` chỉ giữ key toàn hệ thống và bản tương thích ngược cho `school-default`.
-3. **Custom Domain & Subdomain (`/api/resolve-domain`):**
-   - Ánh xạ `Host` / `x-forwarded-host` tới `domain` hoặc `subdomain` của từng cơ sở với in-memory cache.
-   - Khi mở từ tên miền riêng của Cơ sở A, đăng nhập `/admin`, `/giao-vien` và `/phu-huynh` bị khóa chặt vào phạm vi `school_id` của Cơ sở A.
+3. **Custom Domain, Subdomain & Website Giới Thiệu Trung Tâm (`/api/resolve-domain`, `domainScope.ts`):**
+   - Ánh xạ `Host` / `x-forwarded-host` (chuẩn hóa bỏ port và `www.`) tới `domain` hoặc `subdomain` của trung tâm gốc kèm hỗ trợ Caddy On-Demand TLS (`GET /api/resolve-domain?ask=<domain>` trả `200`/`404`).
+   - **Host gốc (IP VPS / `localhost` / `ROOT_DOMAINS`):** Cho phép tài khoản của **mọi trung tâm** đăng nhập bình thường.
+   - **Tên miền riêng của trung tâm A:** Khóa chặt đăng nhập lẫn toàn bộ API đã xác thực (`getAdminFromRequest`, `getTeacherFromRequest`, `getParentFromRequest`) theo phạm vi **cả tổ chức** (`rootSchoolId` + toàn bộ chi nhánh con dùng chung `parent_school_id`); mọi tài khoản/token của trung tâm B bị chặn (`403`/`401`).
+   - **Trang giới thiệu công khai (`/` khi `website_enabled = 1` trên domain riêng, `/truong/[slug]`, `/tin-tuc/[slug]`):** 1 trung tâm nhiều chi nhánh dùng chung 1 tên miền và 1 Website giới thiệu (quản trị tại tab **Website Trung Tâm** trong `/admin`, ảnh nén WebP lưu tại `data/uploads/<rootSchoolId>/` và phục vụ qua `/api/site/media/[schoolId]/[filename]`). Khi chưa bật website hoặc truy cập từ IP gốc, `/` giữ nguyên `<ParentPortal />`.
 
 ---
 
@@ -138,3 +140,4 @@ flowchart LR
 | 2026-11-28 | Main Agent / `ui-builder` | Tách nốt 6 monolith lớn (`ClassroomScheduleMatrix`, `SettingsModal`, `Dashboard`, `ParentPortal`, `/giao-vien`, `/he-thong`), tách `localhostGuard.ts`, thêm `initPromise` trong `src/server/db/index.ts` | Hoàn thành |
 | 2026-11-29 | Main Agent | Chuẩn hóa ranh giới client/server cho hệ sinh thái Zalo Bot & AI (`zaloBotPayload.ts`, `zaloBotSecret.ts`, `aiToolsQuery.ts`, `aiToolsActions.ts`, `zaloAssistantCommands.ts`, `zalo-bot-poller.service.ts`) & khóa boundary bằng 13 guardrails | Hoàn thành |
 | 2026-11-30 | Main Agent | Mở rộng hệ sinh thái Trợ lý AI/Zalo lên 25 tools module hóa (`aiSystemPrompt.ts`, `aiAdminExtraQuery.ts`, `aiConfirmGuard.ts`, `aiZaloChatId.ts`, `aiCenterQueryTool.ts`, `aiCenterManageTool.ts`...), thêm hàng đợi `chatId` trên Local Poller, tách `SettingsModal` thành 4 tab + hooks & trích xuất shared modals (`ZaloConnectModal`, `ChangePasswordModal`) | Hoàn thành |
+| 2026-12-23 | Main Agent | Triển khai **Multi-Domain White-Label Org Isolation** (`domainScope.ts`, `authHelper.ts`, `/api/resolve-domain?ask=`) cho phép 1 VPS quản lý nhiều domain riêng cô lập theo tổ chức (nhiều chi nhánh dùng chung 1 domain) trong khi IP/domain gốc cho đăng nhập toàn bộ trường; đồng thời bổ sung **Website Giới Thiệu Trung Tâm + CMS** (`src/features/website/`, `/`, `/truong/[slug]`, `/tin-tuc/[slug]`, 5 API routes mới lên 45 routes & lưu ảnh cục bộ `data/uploads/`) | Hoàn thành |

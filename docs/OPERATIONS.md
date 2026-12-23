@@ -22,6 +22,7 @@ Sao chép [`.env.example`](../.env.example) thành `.env` tại thư mục gốc
 | `AI_BASE_URL` | *(tùy chọn, fallback sau DB)* | Base URL chuẩn OpenAI-compatible khi bật Trợ lý AI qua `.env` |
 | `AI_API_KEY` | *(tùy chọn, fallback sau DB)* | API Key cho Trợ lý AI & Trợ lý Zalo Admin ngôn ngữ tự nhiên |
 | `AI_MODEL` | `gemini-3.8-flash` | Tên model AI mặc định khi dùng biến môi trường |
+| `ROOT_DOMAINS` | `""` hoặc `"app.tenmiengoc.vn"` | Danh sách domain gốc (phân tách dấu phẩy) cho phép đăng nhập tất cả cơ sở; IP VPS và `localhost` mặc định luôn là host gốc |
 
 *(Cấu hình SePay & Zalo Bot theo từng cơ sở nằm trong bảng `schools` và quản lý qua `schoolSettings.ts` thay vì `.env`).*
 
@@ -49,8 +50,30 @@ proxy_set_header Host $host;
 Nếu thiếu `X-Forwarded-For`, cả Localhost Guard và IP Whitelist chỉ thấy `127.0.0.1` của NGINX.
 
 ### 2.3. Sao lưu, Khôi phục & Auto-Upgrade
-- **Sao lưu / Khôi phục:** Sao chép/khôi phục nguyên tệp `data/admin.db` (tốt nhất khi server tạm dừng ghi hoặc copy cùng file `-wal` nếu có).
+- **Sao lưu / Khôi phục:** Sao chép/khôi phục nguyên tệp `data/admin.db` (tốt nhất khi server tạm dừng ghi hoặc copy cùng file `-wal` nếu có) **cùng thư mục `data/uploads/`** (chứa ảnh Website giới thiệu của các trung tâm).
 - **Auto-Upgrade ([run-upgrade.js](../scripts/run-upgrade.js)):** Tự động bật cờ `.maintenance` (hiện trang `/maintenance`), sao lưu `.env` trước `git pull`, cài dependencies, `npm run build`, phục hồi `.env` và gỡ `.maintenance`.
+
+### 2.3b. Reverse Proxy Đa Tên Miền + Auto-SSL với Caddy (On-Demand TLS)
+Khi gắn domain riêng cho nhiều trung tâm trên cùng 1 VPS (trỏ DNS `A record` của từng domain về IP VPS), cấu hình Caddy tự cấp SSL tự động cho mọi domain đã đăng ký trong hệ thống:
+```caddyfile
+{
+  on_demand_tls {
+    ask http://127.0.0.1:3000/api/resolve-domain
+  }
+}
+
+https:// {
+  tls {
+    on_demand
+  }
+  reverse_proxy 127.0.0.1:3000 {
+    header_up X-Forwarded-For {remote_host}
+    header_up X-Forwarded-Host {host}
+    header_up Host {host}
+  }
+}
+```
+Endpoint `GET /api/resolve-domain?ask=<domain>` chỉ trả `200 OK` cho domain nằm trong `schools.domain` / `schools.subdomain` hoặc `ROOT_DOMAINS`, tránh bị bên ngoài lạm dụng cấp chứng chỉ rác.
 
 ### 2.4. Quy tắc Bảo vệ Server (Strict Deployment Guard)
 - **AI Agent nghiêm cấm tự ý chạy `npm start`, `npm run dev` ở chế độ nền hoặc tự SSH/deploy lên VPS/Production** khi chưa có yêu cầu trực tiếp từ người dùng. Nhiệm vụ phát triển chỉ kiểm chứng bằng `npm run verify`.
@@ -89,6 +112,7 @@ Zalo Bot Platform quy định cơ chế **Long-polling (`getUpdates`)** và **We
 | **KI-011** | Bot Zalo chạy local mất token khi test, lệch `secret_token` / payload, hoặc xung đột Webhook cũ khi gọi `getUpdates` | Đã tự lưu token khi Test Bot/Admin, thêm `deleteWebhook` + `getWebhookInfo`, thống nhất `zaloBotPayload.ts` & Trợ lý Admin Local Poller | 2026-11-29 |
 | **KI-012** | AI/Zalo từng gán nhầm Zalo Chat ID (hex/dài) vào ô SĐT, Local Poller bị nghẽn khi AI xử lý lâu, hoặc Bot xưng nhầm tên Admin thay vì tên cơ sở | Đã tách bạch SĐT vs Zalo Chat ID (`aiZaloChatId.ts`), xử lý hàng đợi theo từng `chatId` trên Poller & cố định danh tính cơ sở qua `aiSystemPrompt.ts` | 2026-11-30 |
 | **KI-013** | Máy chủ VPS bị chặn/timeout kết nối `fonts.gstatic.com` làm `next build` thất bại khi tải font Google | Đã gỡ `next/font/google` khỏi `src/app/layout.tsx`, định nghĩa `--font-geist-sans` & `--font-geist-mono` bằng system UI font stack trong `globals.css` để `next build` chạy offline 100% | 2026-11-30 |
+| **KI-014** | Next.js 16.4.6 `cacheComponents` báo lỗi prerender trên dynamic routes (`/tin-tuc/[slug]`, `/truong/[slug]`) do `usePathname()` trong `MaintenanceGuard` nằm ngoài `<Suspense>` | Đã tách `MaintenanceWatcher` bọc trong `<Suspense fallback={null}>` tại `src/components/ui/MaintenanceGuard.tsx` và gắn `/*turbopackIgnore: true*/` cho đọc/xóa ảnh động trong `site-media.service.ts` | 2026-12-23 |
 
 ### Nợ kỹ thuật theo dõi cho tương lai
 - [ ] Bổ sung Rate Limiting tại `/api/parent` và `/api/teacher` chống quét SĐT.

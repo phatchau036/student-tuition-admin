@@ -30,6 +30,7 @@ import {
 import {
   assertEntityInAdminScope,
   getAdminFromRequest,
+  getOrgSchoolScope,
   getPwdHash,
   getTeacherFromRequest,
   resolveSchoolIdByHost,
@@ -611,9 +612,11 @@ export async function handleTeacherPost(req: Request) {
           : cleanPhone;
       const altPhone = normPhone.startsWith("0") ? "84" + normPhone.slice(1) : normPhone;
 
-      // Cô lập tên miền (Domain Isolation): không fallback chéo sang school-default
+      // Cô lập tên miền theo tổ chức (nhiều chi nhánh dùng chung 1 domain vẫn đăng nhập được, chặn trung tâm khác)
       const rawHost = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
       const domainSchoolId = await resolveSchoolIdByHost(rawHost);
+      const orgIds = domainSchoolId ? (await getOrgSchoolScope(db, domainSchoolId)).schoolIds : [];
+      const orgPlaceholders = orgIds.map(() => "?").join(",");
 
       const teacherRes = await db.execute({
         sql: `
@@ -622,9 +625,9 @@ export async function handleTeacherPost(req: Request) {
           LEFT JOIN schools s ON t.school_id = s.id
           WHERE replace(replace(replace(replace(t.phone, ' ', ''), '.', ''), '-', ''), '+', '') IN (?, ?)
             AND t.is_active = 1
-            ${domainSchoolId ? "AND COALESCE(NULLIF(t.school_id, ''), 'school-default') = ?" : ""}
+            ${orgIds.length > 0 ? `AND COALESCE(NULLIF(t.school_id, ''), 'school-default') IN (${orgPlaceholders})` : ""}
         `,
-        args: domainSchoolId ? [normPhone, altPhone, domainSchoolId] : [normPhone, altPhone],
+        args: orgIds.length > 0 ? [normPhone, altPhone, ...orgIds] : [normPhone, altPhone],
       });
 
       if (teacherRes.rows.length === 0) {

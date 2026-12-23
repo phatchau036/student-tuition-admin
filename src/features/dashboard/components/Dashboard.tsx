@@ -1024,7 +1024,7 @@ export default function Dashboard() {
   const effectiveManageTab: ManageTab =
     (manageTab === "classes" && canClasses) ||
     (manageTab === "staff" && canStaff) ||
-    (manageTab === "settings" && canSettings)
+    ((manageTab === "settings" || manageTab === "website") && canSettings)
       ? manageTab
       : canClasses
         ? "classes"

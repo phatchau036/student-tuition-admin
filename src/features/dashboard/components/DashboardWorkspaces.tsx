@@ -4,6 +4,7 @@ import React from "react";
 import {
   CalendarCheck,
   ClipboardCheck,
+  Globe,
   History,
   Layers,
   MessageSquare,
@@ -42,6 +43,7 @@ import { TuitionReminderQueueModal } from "@/features/tuition/components/Tuition
 import { ClassManagementModal } from "@/features/classes/components/ClassManagementModal";
 import { StaffManagementModal } from "@/features/staff/components/StaffManagementModal";
 import { SettingsModal } from "@/features/settings/components/SettingsModal";
+import { WebsiteManagerPanel } from "@/features/website/components/admin/WebsiteManagerPanel";
 
 export interface DashboardSchoolSettingsBundle {
   baseTuition: number;
@@ -307,6 +309,12 @@ export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
               icon: Sliders,
               visible: permissions.canSettings,
             },
+            {
+              id: "website",
+              label: "Website Trung Tâm",
+              icon: Globe,
+              visible: permissions.canSettings,
+            },
           ]}
         />
 
@@ -393,6 +401,13 @@ export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
               schoolId={currentSchool?.id}
             />
           ))}
+
+        {manageTab === "website" && (
+          <WebsiteManagerPanel
+            key={`inline-website-${currentSchool?.id || "none"}`}
+            schoolId={currentSchool?.id}
+          />
+        )}
       </div>
     );
   }

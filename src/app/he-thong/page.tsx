@@ -52,6 +52,7 @@ const DEFAULT_SCHOOL_FORM = {
   phone: "",
   domain: "",
   subdomain: "",
+  websiteEnabled: false,
 };
 
 function getSystemAuthHeaders(withJson = true): Record<string, string> {
@@ -672,6 +673,7 @@ export default function SystemAdminPage() {
       phone: school.phone || "",
       domain: school.domain || "",
       subdomain: school.subdomain || "",
+      websiteEnabled: Number(school.website_enabled || 0) === 1,
     });
     setIsEditSchoolModalOpen(true);
   };
@@ -701,6 +703,7 @@ export default function SystemAdminPage() {
           phone: editSchoolForm.phone.trim(),
           domain: editSchoolForm.domain.trim(),
           subdomain: editSchoolForm.subdomain.trim(),
+          website_enabled: editSchoolForm.websiteEnabled ? 1 : 0,
         }),
       });
       const data = await res.json();
@@ -741,6 +744,7 @@ export default function SystemAdminPage() {
           phone: createSchoolForm.phone.trim(),
           domain: createSchoolForm.domain.trim(),
           subdomain: createSchoolForm.subdomain.trim(),
+          website_enabled: createSchoolForm.websiteEnabled ? 1 : 0,
         }),
       });
       const data = await res.json();
