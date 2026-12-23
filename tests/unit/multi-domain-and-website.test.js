@@ -84,6 +84,19 @@ const {
   normalizeDomainHost,
   slugifyVi,
 } = require("../../src/lib/domainScope.ts");
+const {
+  buildDisciplinesTicker,
+  buildPostHref,
+  buildSiteHref,
+  normalizeWebsiteSectionSlug,
+  resolveSlideHref,
+} = require("../../src/lib/websiteDefaults.ts");
+const {
+  cleanExternalUrl,
+  cleanMapEmbedUrl,
+  cleanSiteHref,
+  cleanSiteUrl,
+} = require("../../src/server/services/admin-site-helpers.ts");
 const { GET: resolveDomainGet } = require("../../src/app/api/resolve-domain/route.ts");
 const { POST: adminAuthPost } = require("../../src/app/api/admin/auth/route.ts");
 const { GET: studentsGet } = require("../../src/app/api/students/route.ts");
@@ -567,7 +580,229 @@ test("Real-SQLite E2E: Multi-Domain Org Isolation (1 domain for multi-branch cen
       await adminSiteGet(new Request("http://103.252.93.54/api/admin/site", { headers: headersB1 }))
     ).json();
     assert.equal(adminSiteB1.data.leads.length, 0);
+
+    // =========================================================================
+    // 8) Commercial Editorial Partial-Save Preservation & 1-Click Template Seeder
+    // =========================================================================
+    // Seed a real subject for Center B so seed_commercial_template converts it into starter programs
+    await db.execute({
+      sql: `INSERT INTO subjects (id, name, school_id) VALUES ('sub-b-piano', 'Piano Thiếu Nhi', 'sch-b1'), ('sub-b-violin', 'Violin Cổ Điển', 'sch-b1')`,
+      args: [],
+    });
+
+    // Save editorial fields (Mission/Vision/Core Values/FAQs) on Center A
+    const saveEditorialA = await adminSitePost(
+      new Request("http://103.252.93.54/api/admin/site", {
+        method: "POST",
+        headers: headersA2,
+        body: JSON.stringify({
+          action: "save_profile",
+          mission_text: "Sứ mệnh riêng của Trung Tâm A",
+          vision_text: "Tầm nhìn riêng của Trung Tâm A",
+          core_values: [{ title: "TẬN TÂM", description: "Luôn đồng hành", color: "crimson" }],
+          faqs: [{ question: "Có học thử không?", answer: "Miễn phí 1 buổi." }],
+        }),
+      })
+    );
+    assert.equal(saveEditorialA.status, 200);
+
+    // Next save ONLY theme/announcement from Profile tab -> MUST preserve mission_text, core_values, faqs!
+    const saveThemeOnlyA = await adminSitePost(
+      new Request("http://103.252.93.54/api/admin/site", {
+        method: "POST",
+        headers: headersA2,
+        body: JSON.stringify({
+          action: "save_profile",
+          website_enabled: true,
+          announcement_text: "Chào mừng học kỳ mới!",
+          promo_banner_text: "Ưu đãi 20% tháng khai giảng!",
+        }),
+      })
+    );
+    assert.equal(saveThemeOnlyA.status, 200);
+
+    const pubAfterPartial = await (
+      await sitePublicGet(
+        new Request("http://trungtama.vn/api/site/public", { headers: { host: "trungtama.vn" } })
+      )
+    ).json();
+    assert.equal(pubAfterPartial.data.profile.announcement_text, "Chào mừng học kỳ mới!");
+    assert.equal(pubAfterPartial.data.profile.promo_banner_text, "Ưu đãi 20% tháng khai giảng!");
+    assert.equal(pubAfterPartial.data.profile.mission_text, "Sứ mệnh riêng của Trung Tâm A");
+    assert.equal(pubAfterPartial.data.profile.core_values.length, 1);
+    assert.equal(pubAfterPartial.data.profile.core_values[0].title, "TẬN TÂM");
+    assert.equal(pubAfterPartial.data.profile.faqs.length, 1);
+
+    // 1-Click seed_commercial_template for Center B (auto-creates programs from subjects & starter posts)
+    const seedBRes = await adminSitePost(
+      new Request("http://103.252.93.54/api/admin/site", {
+        method: "POST",
+        headers: headersB1,
+        body: JSON.stringify({ action: "seed_commercial_template" }),
+      })
+    );
+    assert.equal(seedBRes.status, 200);
+    const seedBJson = await seedBRes.json();
+    assert.equal(seedBJson.data.programsCreated, 2);
+    assert.equal(seedBJson.data.postsCreated, 2);
+
+    // Re-running seed_commercial_template must be idempotent (0 duplicates created)
+    const seedB2Json = await (
+      await adminSitePost(
+        new Request("http://103.252.93.54/api/admin/site", {
+          method: "POST",
+          headers: headersB1,
+          body: JSON.stringify({ action: "seed_commercial_template" }),
+        })
+      )
+    ).json();
+    assert.equal(seedB2Json.data.programsCreated, 0);
+    assert.equal(seedB2Json.data.postsCreated, 0);
+
+    // Public API for Center B: website_enabled = 0 -> public data is hidden unless preview=1!
+    const pubBHidden = await (
+      await sitePublicGet(
+        new Request("http://trungtamb.vn/api/site/public", { headers: { host: "trungtamb.vn" } })
+      )
+    ).json();
+    assert.equal(pubBHidden.website_enabled, false);
+    assert.equal(pubBHidden.data, null);
+
+    // Lead submission to Center B (website_enabled = 0) must be rejected (403)
+    const leadBBlocked = await siteLeadsPost(
+      new Request("http://trungtamb.vn/api/site/leads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", host: "trungtamb.vn" },
+        body: JSON.stringify({
+          parent_name: "Phụ huynh thử",
+          phone: "0909111222",
+        }),
+      })
+    );
+    assert.equal(leadBBlocked.status, 403);
+
+    // Enable Center B website, verify public API returns real subjects & seeded programs/posts
+    await adminSitePost(
+      new Request("http://103.252.93.54/api/admin/site", {
+        method: "POST",
+        headers: headersB1,
+        body: JSON.stringify({ action: "save_profile", website_enabled: true }),
+      })
+    );
+    const pubBJson = await (
+      await sitePublicGet(
+        new Request("http://trungtamb.vn/api/site/public", { headers: { host: "trungtamb.vn" } })
+      )
+    ).json();
+    assert.equal(pubBJson.website_enabled, true);
+    assert.ok(pubBJson.data.subjects.includes("Piano Thiếu Nhi"));
+    assert.equal(pubBJson.data.programs.length, 2);
+    assert.equal(pubBJson.data.posts.length, 2);
+
+    // Malformed URI encoding in slug must NOT throw 500
+    const badSlugRes = await sitePublicGet(
+      new Request("http://103.252.93.54/api/site/public?slug=%E0%A4%A", {
+        headers: { host: "103.252.93.54" },
+      })
+    );
+    assert.equal(badSlugRes.status, 200);
+    assert.equal((await badSlugRes.json()).matched, false);
+
+    // Clearing FAQs explicitly (`[]`) persists empty instead of resurrecting defaults,
+    // and turning OFF website_enabled disables ALL branches in the org!
+    await db.execute({
+      sql: "UPDATE schools SET website_enabled = 1 WHERE id = 'sch-a2'",
+      args: [],
+    });
+    await adminSitePost(
+      new Request("http://103.252.93.54/api/admin/site", {
+        method: "POST",
+        headers: headersA2,
+        body: JSON.stringify({ action: "save_profile", website_enabled: false, faqs: [] }),
+      })
+    );
+    const pubAAfterOff = await (
+      await sitePublicGet(
+        new Request("http://trungtama.vn/api/site/public?preview=1", {
+          headers: { host: "trungtama.vn" },
+        })
+      )
+    ).json();
+    assert.equal(pubAAfterOff.website_enabled, false);
+    assert.equal(pubAAfterOff.data.profile.faqs.length, 0);
   } finally {
     await ctx.cleanup();
   }
+});
+
+test("websiteDefaults & URL sanitizers: chuẩn hóa URL đa trang, chặn open-redirect //evil.com và iframe spoof", () => {
+  assert.equal(normalizeWebsiteSectionSlug("ve-chung-toi"), "about");
+  assert.equal(normalizeWebsiteSectionSlug("bo-mon-dao-tao"), "programs");
+  assert.equal(normalizeWebsiteSectionSlug("doi-ngu-giao-vien"), "teachers");
+  assert.equal(normalizeWebsiteSectionSlug("tin-tuc"), "news");
+  assert.equal(normalizeWebsiteSectionSlug("lien-he"), "contact");
+  assert.equal(normalizeWebsiteSectionSlug("unknown-page"), null);
+
+  assert.equal(
+    buildSiteHref("about", { isSlugRoute: false, siteSlug: "tt-ha", isPreview: false }),
+    "/ve-chung-toi"
+  );
+  assert.equal(
+    buildSiteHref(
+      "contact",
+      { isSlugRoute: true, siteSlug: "tt-ha", isPreview: true },
+      "dang-ky-hoc-thu",
+      { program: "Piano" }
+    ),
+    "/truong/tt-ha/lien-he?preview=1&program=Piano#dang-ky-hoc-thu"
+  );
+  assert.equal(
+    resolveSlideHref(
+      "/chuong-trinh",
+      { isSlugRoute: true, siteSlug: "tt-ha", isPreview: true },
+      true
+    ).href,
+    "/truong/tt-ha/chuong-trinh?preview=1"
+  );
+  assert.equal(
+    resolveSlideHref(
+      "#dang-ky-hoc-thu",
+      { isSlugRoute: false, siteSlug: "tt-ha", isPreview: false },
+      false
+    ).href,
+    "/lien-he"
+  );
+  assert.equal(
+    buildPostHref("dem-nhac-2026", { isSlugRoute: true, siteSlug: "tt-ha", isPreview: true }),
+    "/tin-tuc/dem-nhac-2026?school=tt-ha&preview=1"
+  );
+  assert.equal(
+    buildPostHref("dem-nhac-2026", { isSlugRoute: false, siteSlug: "tt-ha", isPreview: false }),
+    "/tin-tuc/dem-nhac-2026"
+  );
+  assert.ok(
+    buildDisciplinesTicker("", [], ["Piano", "Violin"]).includes("PIANO") &&
+      buildDisciplinesTicker("", [], ["Piano", "Violin"]).includes("VIOLIN")
+  );
+
+  // Security sanitizer checks
+  assert.equal(cleanSiteUrl("//evil.com/x.png"), "");
+  assert.equal(cleanSiteUrl("/\\evil.com/x.png"), "");
+  assert.equal(cleanSiteUrl("/admin"), "");
+  assert.equal(
+    cleanSiteUrl("/api/site/media/sch-a1/img-1.webp"),
+    "/api/site/media/sch-a1/img-1.webp"
+  );
+  assert.equal(cleanExternalUrl("/admin"), "");
+  assert.equal(cleanExternalUrl("javascript:alert(1)"), "");
+  assert.equal(cleanExternalUrl("https://zalo.me/123456"), "https://zalo.me/123456");
+  assert.equal(cleanSiteHref("#dang-ky-hoc-thu"), "#dang-ky-hoc-thu");
+  assert.equal(cleanSiteHref("/chuong-trinh"), "/chuong-trinh");
+  assert.equal(cleanSiteHref("//evil.com"), "");
+  assert.equal(cleanMapEmbedUrl("https://maps.google.com.evil.com/phish"), "");
+  assert.equal(cleanMapEmbedUrl("https://maps.google.com@evil.com/phish"), "");
+  assert.equal(
+    cleanMapEmbedUrl('<iframe src="https://www.google.com/maps/embed?pb=!1m18"></iframe>'),
+    "https://www.google.com/maps/embed?pb=!1m18"
+  );
 });

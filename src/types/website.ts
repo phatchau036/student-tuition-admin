@@ -1,10 +1,13 @@
 /**
- * website.ts — Kiểu dữ liệu cho Website Giới Thiệu Trung Tâm (Public & CMS).
+ * website.ts — Kiểu dữ liệu cho Website Giới Thiệu Trung Tâm chuẩn thương mại (Public & CMS).
  */
 
 export type WebsiteThemeColor = "indigo" | "emerald" | "rose" | "amber" | "sky" | "violet";
 export type WebsitePostCategory = "event" | "news" | "enrollment" | "recital" | "notice";
 export type WebsiteLeadStatus = "new" | "contacted" | "trial_scheduled" | "enrolled" | "cancelled";
+export type WebsiteSiteSection = "home" | "about" | "programs" | "teachers" | "news" | "contact";
+export type WebsiteValueBadgeColor =
+  "crimson" | "amber" | "sky" | "charcoal" | "emerald" | "indigo";
 
 export interface WebsiteStatItem {
   label: string;
@@ -17,22 +20,71 @@ export interface WebsiteGalleryItem {
 }
 
 export interface WebsiteTestimonialItem {
+  title?: string;
   author: string;
   role: string;
   content: string;
   rating: number;
+  avatar_url?: string;
+}
+
+export interface WebsiteHeroSlide {
+  image_url: string;
+  title: string;
+  subtitle: string;
+  cta_label?: string;
+  cta_href?: string;
+}
+
+export interface WebsiteCoreValue {
+  title: string;
+  description: string;
+  color: WebsiteValueBadgeColor;
+}
+
+export interface WebsitePillarItem {
+  title: string;
+  description: string;
+  target_section?: WebsiteSiteSection;
+}
+
+export interface WebsiteDifferentiatorItem {
+  icon: string;
+  title: string;
+  description: string;
+}
+
+export interface WebsiteFaqItem {
+  question: string;
+  answer: string;
 }
 
 export interface SchoolSiteProfile {
   school_id: string;
   tagline: string;
+  announcement_text: string;
+  disciplines_bar: string;
   hero_title: string;
   hero_subtitle: string;
   hero_image_url: string;
+  hero_slides: WebsiteHeroSlide[];
   logo_url: string;
   theme_color: WebsiteThemeColor;
   about_title: string;
   about_content: string;
+  about_image_url: string;
+  about_secondary_image_url: string;
+  mission_text: string;
+  vision_text: string;
+  core_values: WebsiteCoreValue[];
+  pillars: WebsitePillarItem[];
+  differentiators: WebsiteDifferentiatorItem[];
+  philosophy_quote: string;
+  philosophy_author: string;
+  promo_banner_text: string;
+  consult_banner_title: string;
+  consult_banner_note: string;
+  faqs: WebsiteFaqItem[];
   stats: WebsiteStatItem[];
   gallery: WebsiteGalleryItem[];
   testimonials: WebsiteTestimonialItem[];
@@ -141,6 +193,7 @@ export interface PublicSchoolSummary {
 export interface PublicSchoolWebsiteData {
   school: PublicSchoolSummary;
   branches: PublicSchoolBranch[];
+  subjects: string[];
   profile: SchoolSiteProfile;
   programs: SchoolProgramItem[];
   teachers: SchoolPublicTeacher[];

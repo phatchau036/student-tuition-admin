@@ -2,13 +2,7 @@
 
 import React, { useState } from "react";
 import { Globe, Plus, Save, Trash2 } from "lucide-react";
-import type {
-  SchoolSiteProfile,
-  WebsiteGalleryItem,
-  WebsiteStatItem,
-  WebsiteTestimonialItem,
-  WebsiteThemeColor,
-} from "@/types/website";
+import type { SchoolSiteProfile, WebsiteHeroSlide, WebsiteThemeColor } from "@/types/website";
 import { WEBSITE_THEMES } from "../websiteTheme";
 import { ImageUploadField } from "./ImageUploadField";
 
@@ -17,7 +11,7 @@ interface WebsiteProfileTabProps {
   websiteEnabled: boolean;
   initialProfile: SchoolSiteProfile;
   saving: boolean;
-  onSave: (payload: SchoolSiteProfile & { website_enabled: boolean }) => Promise<void>;
+  onSave: (payload: Partial<SchoolSiteProfile> & { website_enabled: boolean }) => Promise<void>;
 }
 
 export const WebsiteProfileTab: React.FC<WebsiteProfileTabProps> = ({
@@ -32,37 +26,48 @@ export const WebsiteProfileTab: React.FC<WebsiteProfileTabProps> = ({
 
   const patch = (p: Partial<SchoolSiteProfile>) => setProfile((prev) => ({ ...prev, ...p }));
 
-  const updateStat = (idx: number, field: keyof WebsiteStatItem, val: string) => {
-    const next = [...profile.stats];
+  const updateSlide = (idx: number, field: keyof WebsiteHeroSlide, val: string) => {
+    const next = [...profile.hero_slides];
     next[idx] = { ...next[idx], [field]: val };
-    patch({ stats: next });
-  };
-
-  const updateGallery = (idx: number, field: keyof WebsiteGalleryItem, val: string) => {
-    const next = [...profile.gallery];
-    next[idx] = { ...next[idx], [field]: val };
-    patch({ gallery: next });
-  };
-
-  const updateTestimonial = (
-    idx: number,
-    field: keyof WebsiteTestimonialItem,
-    val: string | number
-  ) => {
-    const next = [...profile.testimonials];
-    next[idx] = { ...next[idx], [field]: val };
-    patch({ testimonials: next });
+    patch({ hero_slides: next });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onSave({ ...profile, website_enabled: enabled });
+    await onSave({
+      website_enabled: enabled,
+      theme_color: profile.theme_color,
+      logo_url: profile.logo_url,
+      hero_image_url: profile.hero_image_url,
+      hero_slides: profile.hero_slides,
+      tagline: profile.tagline,
+      announcement_text: profile.announcement_text,
+      disciplines_bar: profile.disciplines_bar,
+      hero_title: profile.hero_title,
+      hero_subtitle: profile.hero_subtitle,
+      promo_banner_text: profile.promo_banner_text,
+      consult_banner_title: profile.consult_banner_title,
+      consult_banner_note: profile.consult_banner_note,
+      working_hours: profile.working_hours,
+      contact_email: profile.contact_email,
+      zalo_url: profile.zalo_url,
+      facebook_url: profile.facebook_url,
+      youtube_url: profile.youtube_url,
+      tiktok_url: profile.tiktok_url,
+      map_embed_url: profile.map_embed_url,
+      show_programs: profile.show_programs,
+      show_teachers: profile.show_teachers,
+      show_events: profile.show_events,
+      show_gallery: profile.show_gallery,
+      show_testimonials: profile.show_testimonials,
+      show_trial_form: profile.show_trial_form,
+    });
   };
 
   const themeList = Object.values(WEBSITE_THEMES);
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
+    <form onSubmit={handleSubmit} className="space-y-5">
       {/* Trạng thái Bật/Tắt Website */}
       <div className="p-4 rounded-2xl border border-indigo-200/80 dark:border-indigo-900/60 bg-indigo-50/60 dark:bg-indigo-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-3">
@@ -71,12 +76,12 @@ export const WebsiteProfileTab: React.FC<WebsiteProfileTabProps> = ({
           </div>
           <div>
             <div className="text-sm font-black text-slate-900 dark:text-white">
-              Kích hoạt Trang Giới Thiệu Trung Tâm
+              Kích hoạt Website Thương Mại Công Khai
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-              Khi bật, khách vào tên miền riêng của trung tâm (hoặc link giới thiệu) sẽ thấy trang
-              web giới thiệu đầy đủ kèm nút tra cứu phụ huynh &amp; đăng ký học thử. Khi tắt, trang
-              chủ mặc định mở thẳng Cổng Phụ Huynh.
+              Khi bật, khách vào tên miền riêng của trung tâm sẽ thấy đầy đủ Website đa trang (Trang
+              chủ, Về chúng tôi, Chương trình, Giảng viên, Tin tức, Liên hệ) kèm nút truy cập Cổng
+              Phụ Huynh &amp; Giáo Viên.
             </p>
           </div>
         </div>
@@ -94,36 +99,38 @@ export const WebsiteProfileTab: React.FC<WebsiteProfileTabProps> = ({
         </label>
       </div>
 
-      {/* Thương hiệu & Hero */}
+      {/* 1. Thương hiệu & Tông màu */}
       <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
         <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          1. Thương hiệu, Màu sắc &amp; Banner đầu trang
+          1. Bảng màu thương hiệu, Logo &amp; Thanh thông báo đầu trang
         </h3>
 
-        <div>
-          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-2">
-            Tông màu chủ đạo
-          </label>
-          <div className="flex flex-wrap gap-2">
-            {themeList.map((t) => {
-              const selected = profile.theme_color === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => patch({ theme_color: t.id as WebsiteThemeColor })}
-                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                    selected
-                      ? "border-slate-900 dark:border-white bg-slate-900 text-white dark:bg-white dark:text-slate-900"
-                      : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
-                  }`}
-                >
-                  <span className={`w-3 h-3 rounded-full ${t.swatch}`} />
-                  <span>{t.label}</span>
-                </button>
-              );
-            })}
-          </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {themeList.map((t) => {
+            const selected = profile.theme_color === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => patch({ theme_color: t.id as WebsiteThemeColor })}
+                className={`p-3 rounded-xl text-left border transition cursor-pointer flex items-start gap-2.5 ${
+                  selected
+                    ? "border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40 ring-1 ring-indigo-600"
+                    : "border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-600"
+                }`}
+              >
+                <span className={`w-4 h-4 rounded-full mt-0.5 shrink-0 ${t.swatch}`} />
+                <div className="min-w-0">
+                  <div className="text-xs font-black text-slate-900 dark:text-white leading-tight">
+                    {t.label}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">
+                    {t.description}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -136,11 +143,11 @@ export const WebsiteProfileTab: React.FC<WebsiteProfileTabProps> = ({
             onChange={(url) => patch({ logo_url: url })}
           />
           <ImageUploadField
-            label="Ảnh bìa đầu trang (Hero Banner)"
+            label="Ảnh bìa đầu trang chính (Hero Banner)"
             value={profile.hero_image_url}
             schoolId={schoolId}
             maxWidth={1600}
-            aspectHint="Ngang 16:10 (VD: 1200×750)"
+            aspectHint="Ngang toàn màn hình (VD: 1600×700)"
             onChange={(url) => patch({ hero_image_url: url })}
           />
         </div>
@@ -148,123 +155,198 @@ export const WebsiteProfileTab: React.FC<WebsiteProfileTabProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              Khẩu hiệu ngắn (Tagline)
+              Lời chào thanh vàng trên cùng
+            </label>
+            <input
+              type="text"
+              value={profile.announcement_text}
+              onChange={(e) => patch({ announcement_text: e.target.value })}
+              placeholder="VD: Trung Tâm Âm Nhạc Hồng Ân xin chào Quý phụ huynh!"
+              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              Dải bộ môn trên cùng (để trống sẽ tự lấy theo môn học của trường)
+            </label>
+            <input
+              type="text"
+              value={profile.disciplines_bar}
+              onChange={(e) => patch({ disciplines_bar: e.target.value })}
+              placeholder="VD: PIANO · VIOLIN · GUITAR · THANH NHẠC · ABRSM"
+              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              Khẩu hiệu ngắn (Tagline dưới Logo)
             </label>
             <input
               type="text"
               value={profile.tagline}
               onChange={(e) => patch({ tagline: e.target.value })}
-              placeholder="VD: Nơi khơi nguồn đam mê âm nhạc & nghệ thuật"
-              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
             />
           </div>
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              Tiêu đề lớn (Hero Title)
+              Tiêu đề lớn đầu trang (Hero Title)
             </label>
             <input
               type="text"
               value={profile.hero_title}
               onChange={(e) => patch({ hero_title: e.target.value })}
-              placeholder="VD: Trung Tâm Âm Nhạc Hồng Ân"
-              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
             />
           </div>
         </div>
 
         <div>
           <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-            Mô tả ngắn dưới tiêu đề
+            Mô tả ngắn dưới tiêu đề đầu trang
           </label>
           <textarea
             rows={2}
             value={profile.hero_subtitle}
             onChange={(e) => patch({ hero_subtitle: e.target.value })}
-            placeholder="Giới thiệu súc tích điểm mạnh của trung tâm trong 2-3 dòng..."
-            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
-          />
-        </div>
-      </div>
-
-      {/* Giới thiệu & Chỉ số nổi bật */}
-      <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-        <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          2. Giới thiệu Trung tâm &amp; Con số nổi bật
-        </h3>
-        <div>
-          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-            Tiêu đề mục Giới thiệu
-          </label>
-          <input
-            type="text"
-            value={profile.about_title}
-            onChange={(e) => patch({ about_title: e.target.value })}
-            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-            Nội dung giới thiệu (lịch sử, phương pháp, cơ sở vật chất)
-          </label>
-          <textarea
-            rows={4}
-            value={profile.about_content}
-            onChange={(e) => patch({ about_content: e.target.value })}
-            placeholder="Viết bài giới thiệu chi tiết về trung tâm của bạn..."
-            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
+            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
           />
         </div>
 
-        {/* Con số nổi bật */}
-        <div className="space-y-2">
+        {/* Slider nhiều ảnh Hero (tùy chọn) */}
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-              Con số nổi bật (VD: 10+ Năm kinh nghiệm, 300+ Học viên)
+              Slider ảnh bìa chuyển động ({profile.hero_slides.length} slide — tùy chọn)
             </span>
             <button
               type="button"
+              disabled={profile.hero_slides.length >= 6}
               onClick={() =>
-                patch({ stats: [...profile.stats, { value: "", label: "" }].slice(0, 4) })
+                patch({
+                  hero_slides: [
+                    ...profile.hero_slides,
+                    {
+                      image_url: "",
+                      title: "",
+                      subtitle: "",
+                      cta_label: "Hỗ trợ & Tư vấn",
+                      cta_href: "#dang-ky-hoc-thu",
+                    },
+                  ].slice(0, 6),
+                })
               }
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 cursor-pointer disabled:opacity-40"
             >
-              <Plus className="w-3 h-3" /> Thêm chỉ số
+              <Plus className="w-3 h-3" /> Thêm slide ({profile.hero_slides.length}/6)
             </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {profile.stats.map((st, idx) => (
-              <div key={idx} className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={st.value}
-                  onChange={(e) => updateStat(idx, "value", e.target.value)}
-                  placeholder="10+"
-                  className="w-24 px-2.5 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                />
-                <input
-                  type="text"
-                  value={st.label}
-                  onChange={(e) => updateStat(idx, "label", e.target.value)}
-                  placeholder="Năm kinh nghiệm"
-                  className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                />
+          {profile.hero_slides.map((sl, idx) => (
+            <div
+              key={idx}
+              className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2"
+            >
+              <div className="flex justify-between items-center">
+                <span className="text-[11px] font-bold text-slate-500">Slide #{idx + 1}</span>
                 <button
                   type="button"
-                  onClick={() => patch({ stats: profile.stats.filter((_, i) => i !== idx) })}
-                  className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer"
+                  onClick={() =>
+                    patch({ hero_slides: profile.hero_slides.filter((_, i) => i !== idx) })
+                  }
+                  className="text-rose-500 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Trash2 className="w-3 h-3" /> Xóa
                 </button>
               </div>
-            ))}
+              <ImageUploadField
+                label="Ảnh slide"
+                value={sl.image_url}
+                schoolId={schoolId}
+                maxWidth={1600}
+                onChange={(url) => updateSlide(idx, "image_url", url)}
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={sl.title}
+                  onChange={(e) => updateSlide(idx, "title", e.target.value)}
+                  placeholder="Tiêu đề trên slide"
+                  className="px-2.5 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                />
+                <input
+                  type="text"
+                  value={sl.subtitle}
+                  onChange={(e) => updateSlide(idx, "subtitle", e.target.value)}
+                  placeholder="Mô tả ngắn trên slide"
+                  className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                />
+                <input
+                  type="text"
+                  value={sl.cta_label || ""}
+                  onChange={(e) => updateSlide(idx, "cta_label", e.target.value)}
+                  placeholder="Nhãn nút (VD: Hỗ trợ & Tư vấn)"
+                  className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                />
+                <input
+                  type="text"
+                  value={sl.cta_href || ""}
+                  onChange={(e) => updateSlide(idx, "cta_href", e.target.value)}
+                  placeholder="Link nút (VD: #dang-ky-hoc-thu hoặc /chuong-trinh)"
+                  className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 2. Dải ưu đãi & Thanh tư vấn cuối trang */}
+      <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3.5">
+        <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+          2. Banner Ưu đãi &amp; Khung tư vấn nhanh cuối trang
+        </h3>
+        <div>
+          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+            Dải thông báo ưu đãi nổi bật (Promo Strip)
+          </label>
+          <input
+            type="text"
+            value={profile.promo_banner_text}
+            onChange={(e) => patch({ promo_banner_text: e.target.value })}
+            placeholder="VD: Hỗ trợ học thử 1-1 miễn phí & ưu đãi học phí khi đăng ký theo khóa!"
+            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+          />
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              Tiêu đề khung tư vấn màu vàng cuối trang
+            </label>
+            <input
+              type="text"
+              value={profile.consult_banner_title}
+              onChange={(e) => patch({ consult_banner_title: e.target.value })}
+              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+              Ghi chú phía trên khung tư vấn
+            </label>
+            <input
+              type="text"
+              value={profile.consult_banner_note}
+              onChange={(e) => patch({ consult_banner_note: e.target.value })}
+              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+            />
           </div>
         </div>
       </div>
 
-      {/* Liên hệ, MXH & Công tắc các khối */}
+      {/* 3. Liên hệ, MXH & Công tắc các mục */}
       <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
         <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          3. Liên hệ, Mạng xã hội &amp; Hiển thị các mục
+          3. Liên hệ, Mạng xã hội, Bản đồ &amp; Hiển thị các mục
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div>
@@ -275,7 +357,6 @@ export const WebsiteProfileTab: React.FC<WebsiteProfileTabProps> = ({
               type="text"
               value={profile.working_hours}
               onChange={(e) => patch({ working_hours: e.target.value })}
-              placeholder="Thứ 2 - Chủ Nhật: 08:00 - 20:30"
               className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
             />
           </div>
@@ -293,7 +374,7 @@ export const WebsiteProfileTab: React.FC<WebsiteProfileTabProps> = ({
           </div>
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              Link Zalo OA / Tư vấn
+              Link Zalo OA / Tư vấn (hiện ở nút nổi bên phải &amp; Mobile)
             </label>
             <input
               type="url"
@@ -343,7 +424,7 @@ export const WebsiteProfileTab: React.FC<WebsiteProfileTabProps> = ({
 
         <div>
           <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-            Link nhúng Google Maps (dán URL embed hoặc cả thẻ &lt;iframe&gt;)
+            Link nhúng Google Maps (dán URL embed hoặc nguyên thẻ &lt;iframe&gt;)
           </label>
           <input
             type="text"
@@ -354,7 +435,6 @@ export const WebsiteProfileTab: React.FC<WebsiteProfileTabProps> = ({
           />
         </div>
 
-        {/* Công tắc bật tắt các phần */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-2">
           {[
             { key: "show_programs", label: "Chương trình học" },
@@ -383,120 +463,6 @@ export const WebsiteProfileTab: React.FC<WebsiteProfileTabProps> = ({
         </div>
       </div>
 
-      {/* Thư viện ảnh & Cảm nhận phụ huynh */}
-      <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              4. Thư viện hình ảnh cơ sở vật chất / biểu diễn ({profile.gallery.length})
-            </h3>
-            <button
-              type="button"
-              onClick={() =>
-                patch({ gallery: [...profile.gallery, { url: "", caption: "" }].slice(0, 12) })
-              }
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 cursor-pointer"
-            >
-              <Plus className="w-3 h-3" /> Thêm ảnh
-            </button>
-          </div>
-          {profile.gallery.map((g, idx) => (
-            <div
-              key={idx}
-              className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2"
-            >
-              <div className="flex justify-between items-center">
-                <span className="text-[11px] font-bold text-slate-500">Ảnh #{idx + 1}</span>
-                <button
-                  type="button"
-                  onClick={() => patch({ gallery: profile.gallery.filter((_, i) => i !== idx) })}
-                  className="text-rose-500 text-xs font-bold hover:underline cursor-pointer"
-                >
-                  Xóa
-                </button>
-              </div>
-              <ImageUploadField
-                label="Hình ảnh"
-                value={g.url}
-                schoolId={schoolId}
-                maxWidth={1280}
-                onChange={(url) => updateGallery(idx, "url", url)}
-              />
-              <input
-                type="text"
-                value={g.caption}
-                onChange={(e) => updateGallery(idx, "caption", e.target.value)}
-                placeholder="Chú thích ảnh (VD: Phòng học Piano chuẩn Nhật)"
-                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-              />
-            </div>
-          ))}
-        </div>
-
-        <div className="space-y-3 pt-4 border-t border-slate-100 dark:border-slate-800">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              5. Cảm nhận phụ huynh ({profile.testimonials.length})
-            </h3>
-            <button
-              type="button"
-              onClick={() =>
-                patch({
-                  testimonials: [
-                    ...profile.testimonials,
-                    { author: "", role: "", content: "", rating: 5 },
-                  ].slice(0, 8),
-                })
-              }
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 cursor-pointer"
-            >
-              <Plus className="w-3 h-3" /> Thêm cảm nhận
-            </button>
-          </div>
-          {profile.testimonials.map((t, idx) => (
-            <div
-              key={idx}
-              className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2"
-            >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  value={t.author}
-                  onChange={(e) => updateTestimonial(idx, "author", e.target.value)}
-                  placeholder="Tên phụ huynh (VD: Chị Minh Hằng)"
-                  className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                />
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={t.role}
-                    onChange={(e) => updateTestimonial(idx, "role", e.target.value)}
-                    placeholder="VD: Phụ huynh bé Gia Bảo - Lớp Piano"
-                    className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      patch({ testimonials: profile.testimonials.filter((_, i) => i !== idx) })
-                    }
-                    className="p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-              <textarea
-                rows={2}
-                value={t.content}
-                onChange={(e) => updateTestimonial(idx, "content", e.target.value)}
-                placeholder="Nội dung nhận xét của phụ huynh..."
-                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-              />
-            </div>
-          ))}
-        </div>
-      </div>
-
       <div className="flex justify-end">
         <button
           type="submit"
@@ -504,7 +470,7 @@ export const WebsiteProfileTab: React.FC<WebsiteProfileTabProps> = ({
           className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black uppercase tracking-wider shadow-md inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
         >
           <Save className="w-4 h-4" />
-          <span>{saving ? "Đang lưu..." : "Lưu cấu hình Website"}</span>
+          <span>{saving ? "Đang lưu..." : "Lưu Giao diện & Liên hệ"}</span>
         </button>
       </div>
     </form>

@@ -5,12 +5,14 @@ import {
   BookOpen,
   Copy,
   ExternalLink,
+  FileText,
   Globe,
   GraduationCap,
   Inbox,
   LayoutTemplate,
   Newspaper,
   RefreshCw,
+  Sparkles,
 } from "lucide-react";
 import type {
   PublicSchoolWebsiteData,
@@ -20,6 +22,7 @@ import type {
 } from "@/types/website";
 import { useToast } from "@/components/ui/Toast";
 import { WebsiteProfileTab } from "./WebsiteProfileTab";
+import { WebsiteEditorialTab } from "./WebsiteEditorialTab";
 import { WebsiteProgramsTab } from "./WebsiteProgramsTab";
 import { WebsiteTeachersTab } from "./WebsiteTeachersTab";
 import { WebsitePostsTab } from "./WebsitePostsTab";
@@ -35,7 +38,7 @@ interface WebsiteManagerPanelProps {
   schoolId?: string;
 }
 
-type SiteCmsTab = "profile" | "programs" | "teachers" | "posts" | "leads";
+type SiteCmsTab = "profile" | "editorial" | "programs" | "teachers" | "posts" | "leads";
 
 export const WebsiteManagerPanel: React.FC<WebsiteManagerPanelProps> = ({ schoolId }) => {
   const { showToast } = useToast();
@@ -148,6 +151,7 @@ export const WebsiteManagerPanel: React.FC<WebsiteManagerPanelProps> = ({ school
     : typeof window !== "undefined"
       ? `${window.location.origin}${data.public_path}`
       : data.public_path;
+  const aboutPreviewPath = `${data.public_path}/ve-chung-toi?preview=1`;
 
   const handleCopyPublicLink = async () => {
     try {
@@ -164,7 +168,8 @@ export const WebsiteManagerPanel: React.FC<WebsiteManagerPanelProps> = ({ school
     icon: React.ComponentType<{ className?: string }>;
     badge?: number;
   }> = [
-    { id: "profile", label: "Giao diện & Giới thiệu", icon: LayoutTemplate },
+    { id: "profile", label: "Giao diện & Banner", icon: LayoutTemplate },
+    { id: "editorial", label: "Về chúng tôi & FAQ", icon: FileText },
     { id: "programs", label: "Chương trình học", icon: BookOpen, badge: data.programs.length },
     {
       id: "teachers",
@@ -179,12 +184,12 @@ export const WebsiteManagerPanel: React.FC<WebsiteManagerPanelProps> = ({ school
   return (
     <div className="space-y-4">
       {/* Header Status & Preview Bar */}
-      <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <Globe className="w-4 h-4 text-indigo-600 shrink-0" />
+            <Globe className="w-4 h-4 text-emerald-600 shrink-0" />
             <h2 className="text-sm font-black text-slate-900 dark:text-white truncate">
-              Website Giới Thiệu — {data.school.name}
+              Website Thương Mại — {data.school.name}
             </h2>
             <span
               className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${
@@ -209,18 +214,35 @@ export const WebsiteManagerPanel: React.FC<WebsiteManagerPanelProps> = ({ school
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
+            disabled={saving}
+            onClick={() => void mutateSite({ action: "seed_commercial_template" })}
+            className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            title="Tự tạo chương trình theo môn học của trường, bài viết mở đầu, Sứ mệnh/Tầm nhìn & FAQ mà không ghi đè nội dung đã có"
+          >
+            <Sparkles className="w-3.5 h-3.5" /> Khởi tạo mẫu chuẩn
+          </button>
+          <button
+            type="button"
             onClick={() => void handleCopyPublicLink()}
             className="px-3 py-1.5 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Copy className="w-3.5 h-3.5" /> Copy link
           </button>
           <a
+            href={aboutPreviewPath}
+            target="_blank"
+            rel="noreferrer"
+            className="px-3 py-1.5 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+          >
+            <ExternalLink className="w-3.5 h-3.5" /> Xem Về chúng tôi
+          </a>
+          <a
             href={data.preview_path}
             target="_blank"
             rel="noreferrer"
             className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 shadow-xs"
           >
-            <ExternalLink className="w-3.5 h-3.5" /> Xem trước Website
+            <ExternalLink className="w-3.5 h-3.5" /> Xem Trang chủ
           </a>
           <button
             type="button"
@@ -270,12 +292,24 @@ export const WebsiteManagerPanel: React.FC<WebsiteManagerPanelProps> = ({ school
       {/* Active tab content */}
       {activeTab === "profile" && (
         <WebsiteProfileTab
-          key={data.profile.updated_at || data.school.id}
+          key={`prof-${data.profile.updated_at || data.school.id}`}
           schoolId={data.school.id}
           websiteEnabled={data.school.website_enabled}
           initialProfile={data.profile}
           saving={saving}
-          onSave={async (payload: SchoolSiteProfile & { website_enabled: boolean }) => {
+          onSave={async (payload: Partial<SchoolSiteProfile> & { website_enabled: boolean }) => {
+            await mutateSite({ action: "save_profile", ...payload });
+          }}
+        />
+      )}
+
+      {activeTab === "editorial" && (
+        <WebsiteEditorialTab
+          key={`edit-${data.profile.updated_at || data.school.id}`}
+          schoolId={data.school.id}
+          initialProfile={data.profile}
+          saving={saving}
+          onSave={async (payload: Partial<SchoolSiteProfile>) => {
             await mutateSite({ action: "save_profile", ...payload });
           }}
         />
@@ -308,6 +342,7 @@ export const WebsiteManagerPanel: React.FC<WebsiteManagerPanelProps> = ({ school
         <WebsitePostsTab
           schoolId={data.school.id}
           siteSlug={data.school.site_slug}
+          domain={data.school.domain}
           posts={data.posts}
           saving={saving}
           onSavePost={(payload) => mutateSite({ action: "save_post", ...payload })}

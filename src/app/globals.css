@@ -12,6 +12,7 @@
   --font-geist-mono:
     ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
     monospace;
+  --font-editorial-serif: Georgia, Cambria, "Times New Roman", Times, serif;
 }
 
 .dark {
@@ -73,6 +74,7 @@
   --font-sans:
     var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: var(--font-geist-mono);
+  --font-serif: var(--font-editorial-serif);
 }
 
 body {

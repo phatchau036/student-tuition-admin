@@ -6,20 +6,27 @@ import { SchoolWebsiteView } from "@/features/website/components/SchoolWebsiteVi
 import { isRootPortalHost, resolveSchoolIdByHost } from "@/lib/authHelper";
 import { loadPublicSchoolWebsite } from "@/server/services/site-public.service";
 
-async function resolveSiteForCurrentHost() {
+type HomePageProps = {
+  searchParams: Promise<{ preview?: string }>;
+};
+
+async function resolveSiteForCurrentHost(allowPreview: boolean) {
   const hdrs = await headers();
   const rawHost = hdrs.get("x-forwarded-host") || hdrs.get("host") || "";
   if (!rawHost || isRootPortalHost(rawHost)) return null;
   const schoolId = await resolveSchoolIdByHost(rawHost);
   if (!schoolId) return null;
   const site = await loadPublicSchoolWebsite(schoolId);
-  if (!site || !site.school.website_enabled) return null;
+  if (!site) return null;
+  if (!site.school.website_enabled && !allowPreview) return null;
   return site;
 }
 
-export async function generateMetadata(): Promise<Metadata> {
+export async function generateMetadata({ searchParams }: HomePageProps): Promise<Metadata> {
   try {
-    const site = await resolveSiteForCurrentHost();
+    const query = await searchParams;
+    const isPreview = query.preview === "1" || query.preview === "true";
+    const site = await resolveSiteForCurrentHost(isPreview);
     if (!site) {
       return {
         title: "Quản Lý Trung Tâm Đào Tạo",
@@ -48,15 +55,17 @@ export async function generateMetadata(): Promise<Metadata> {
   }
 }
 
-async function DomainAwareHome() {
-  const site = await resolveSiteForCurrentHost();
+async function DomainAwareHome({ searchParams }: HomePageProps) {
+  const query = await searchParams;
+  const isPreview = query.preview === "1" || query.preview === "true";
+  const site = await resolveSiteForCurrentHost(isPreview);
   if (site) {
-    return <SchoolWebsiteView data={site} />;
+    return <SchoolWebsiteView data={site} isPreview={isPreview} />;
   }
   return <ParentPortal />;
 }
 
-export default function Home() {
+export default function Home({ searchParams }: HomePageProps) {
   return (
     <Suspense
       fallback={
@@ -65,7 +74,7 @@ export default function Home() {
         </div>
       }
     >
-      <DomainAwareHome />
+      <DomainAwareHome searchParams={searchParams} />
     </Suspense>
   );
 }

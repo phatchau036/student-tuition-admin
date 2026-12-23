@@ -1,11 +1,21 @@
 /**
- * site-public.service.ts — Truy vấn dữ liệu công khai cho Website Giới Thiệu Trung Tâm
- * (dùng chung cho cả Server Components SSR ở `/`, `/truong/[slug]`, `/tin-tuc/[slug]` và API `/api/site/public`).
+ * site-public.service.ts — Truy vấn dữ liệu công khai cho Website Giới Thiệu Trung Tâm chuẩn thương mại
+ * (dùng chung cho Server Components SSR ở `/`, `/ve-chung-toi`, `/chuong-trinh`, `/doi-ngu-giao-vien`,
+ * `/tin-tuc`, `/tin-tuc/[slug]`, `/lien-he`, `/truong/[slug]` và API `/api/site/public`).
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import { getOrgSchoolScope, isRootPortalHost, resolveSchoolIdByHost } from "@/lib/authHelper";
 import { getErrorMessage } from "@/lib/errors";
+import {
+  buildDefaultAboutContent,
+  buildDefaultCoreValues,
+  buildDefaultDifferentiators,
+  buildDefaultFaqs,
+  buildDefaultMission,
+  buildDefaultPillars,
+  buildDefaultVision,
+} from "@/lib/websiteDefaults";
 import type {
   PublicSchoolBranch,
   PublicSchoolSummary,
@@ -14,7 +24,12 @@ import type {
   SchoolProgramItem,
   SchoolPublicTeacher,
   SchoolSiteProfile,
+  WebsiteCoreValue,
+  WebsiteDifferentiatorItem,
+  WebsiteFaqItem,
   WebsiteGalleryItem,
+  WebsiteHeroSlide,
+  WebsitePillarItem,
   WebsitePostCategory,
   WebsiteStatItem,
   WebsiteTestimonialItem,
@@ -48,11 +63,24 @@ function safeJsonArray<T>(raw: unknown): T[] {
   }
 }
 
+function safeDecodeURIComponent(raw: unknown): string | null {
+  try {
+    return decodeURIComponent(String(raw || ""));
+  } catch {
+    return null;
+  }
+}
+
+function hasExplicitJsonArray(raw: unknown): boolean {
+  if (raw === null || raw === undefined) return false;
+  return String(raw).trim().startsWith("[");
+}
+
 export function normalizeThemeColor(val: unknown): WebsiteThemeColor {
-  const s = String(val || "indigo")
+  const s = String(val || "emerald")
     .trim()
     .toLowerCase() as WebsiteThemeColor;
-  return VALID_THEMES.has(s) ? s : "indigo";
+  return VALID_THEMES.has(s) ? s : "emerald";
 }
 
 export function normalizePostCategory(val: unknown): WebsitePostCategory {
@@ -81,9 +109,9 @@ export function buildSchoolSiteSlug(row: {
 
 /** Tìm `rootSchoolId` theo slug (`subdomain`, `code`, hoặc `id`) cho trang `/truong/[slug]`. */
 export async function resolveSchoolIdBySiteSlug(slug: string): Promise<string | null> {
-  const clean = decodeURIComponent(String(slug || ""))
-    .trim()
-    .toLowerCase();
+  const decoded = safeDecodeURIComponent(slug);
+  if (decoded === null) return null;
+  const clean = decoded.trim().toLowerCase();
   if (!clean) return null;
   await initDb();
   const db = getDb();
@@ -134,9 +162,10 @@ export async function loadPublicSchoolWebsite(
   }));
 
   const websiteEnabled = branchesRes.rows.some((r) => Number(r.website_enabled || 0) === 1);
+  const schoolName = String(rootRow.name || "Trung Tâm Đào Tạo");
   const school: PublicSchoolSummary = {
     id: rootId,
-    name: String(rootRow.name || "Trung Tâm Đào Tạo"),
+    name: schoolName,
     code: String(rootRow.code || ""),
     address: String(rootRow.address || ""),
     phone: String(rootRow.phone || ""),
@@ -150,7 +179,7 @@ export async function loadPublicSchoolWebsite(
     }),
   };
 
-  const [profileRes, programsRes, teachersRes, postsRes] = await Promise.all([
+  const [profileRes, programsRes, teachersRes, postsRes, subjectsRes] = await Promise.all([
     db.execute({
       sql: "SELECT * FROM school_site_profiles WHERE school_id = ? LIMIT 1",
       args: [rootId],
@@ -181,22 +210,76 @@ export async function loadPublicSchoolWebsite(
             ORDER BY COALESCE(is_pinned, 0) DESC, created_at DESC`,
       args: [rootId],
     }),
+    db.execute({
+      sql: `SELECT DISTINCT name FROM subjects
+            WHERE COALESCE(NULLIF(school_id, ''), 'school-default') IN (${placeholders})
+            ORDER BY name ASC LIMIT 12`,
+      args: org.schoolIds,
+    }),
   ]);
 
+  const subjects = subjectsRes.rows.map((r) => String(r.name || "").trim()).filter(Boolean);
   const pRow = profileRes.rows[0];
+
+  const storedCoreValues = safeJsonArray<WebsiteCoreValue>(pRow?.core_values_json);
+  const storedPillars = safeJsonArray<WebsitePillarItem>(pRow?.pillars_json);
+  const storedDiffs = safeJsonArray<WebsiteDifferentiatorItem>(pRow?.differentiators_json);
+  const storedFaqs = safeJsonArray<WebsiteFaqItem>(pRow?.faqs_json);
+
   const profile: SchoolSiteProfile = {
     school_id: rootId,
     tagline: String(pRow?.tagline || "Nơi ươm mầm tài năng & phát triển toàn diện"),
-    hero_title: String(pRow?.hero_title || school.name),
+    announcement_text: String(
+      pRow?.announcement_text || `Chào mừng Quý phụ huynh & học viên đến với ${schoolName}!`
+    ),
+    disciplines_bar: String(pRow?.disciplines_bar || ""),
+    hero_title: String(pRow?.hero_title || `Phát triển tài năng cùng ${schoolName}`),
     hero_subtitle: String(
       pRow?.hero_subtitle ||
-        "Môi trường học tập chuyên nghiệp, lộ trình bài bản cùng đội ngũ giảng viên tận tâm."
+        "Môi trường đào tạo chuẩn mực, lộ trình cá nhân hóa theo năng lực cùng đội ngũ giảng viên giàu kinh nghiệm và tận tâm."
     ),
     hero_image_url: String(pRow?.hero_image_url || ""),
+    hero_slides: safeJsonArray<WebsiteHeroSlide>(pRow?.hero_slides_json),
     logo_url: String(pRow?.logo_url || ""),
-    theme_color: normalizeThemeColor(pRow?.theme_color),
-    about_title: String(pRow?.about_title || `Giới thiệu về ${school.name}`),
-    about_content: String(pRow?.about_content || ""),
+    theme_color: normalizeThemeColor(pRow?.theme_color || "emerald"),
+    about_title: String(pRow?.about_title || `Giới thiệu về ${schoolName}`),
+    about_content: String(pRow?.about_content || buildDefaultAboutContent(schoolName)),
+    about_image_url: String(pRow?.about_image_url || ""),
+    about_secondary_image_url: String(pRow?.about_secondary_image_url || ""),
+    mission_text: String(pRow?.mission_text || buildDefaultMission(schoolName)),
+    vision_text: String(pRow?.vision_text || buildDefaultVision(schoolName)),
+    core_values:
+      storedCoreValues.length > 0 || (pRow && hasExplicitJsonArray(pRow.core_values_json))
+        ? storedCoreValues
+        : buildDefaultCoreValues(),
+    pillars:
+      storedPillars.length > 0 || (pRow && hasExplicitJsonArray(pRow.pillars_json))
+        ? storedPillars
+        : buildDefaultPillars(),
+    differentiators:
+      storedDiffs.length > 0 || (pRow && hasExplicitJsonArray(pRow.differentiators_json))
+        ? storedDiffs
+        : buildDefaultDifferentiators(schoolName),
+    philosophy_quote: String(
+      pRow?.philosophy_quote || "Giáo dục tận tâm hôm nay là nền tảng tỏa sáng ngày mai!"
+    ),
+    philosophy_author: String(pRow?.philosophy_author || schoolName),
+    promo_banner_text: String(
+      pRow?.promo_banner_text ||
+        "Đăng ký buổi học thử & kiểm tra năng lực đầu vào MIỄN PHÍ — Nhiều ưu đãi học phí hấp dẫn cho học viên mới!"
+    ),
+    consult_banner_title: String(
+      pRow?.consult_banner_title ||
+        `ĐĂNG KÝ NHẬN TƯ VẤN LỘ TRÌNH HỌC TỪ BỘ PHẬN GIÁO VỤ ${schoolName.toUpperCase()}`
+    ),
+    consult_banner_note: String(
+      pRow?.consult_banner_note ||
+        "Để lại thông tin để bộ phận giáo vụ liên hệ tư vấn môn học, lịch học phù hợp và sắp xếp buổi học thử miễn phí!"
+    ),
+    faqs:
+      storedFaqs.length > 0 || (pRow && hasExplicitJsonArray(pRow.faqs_json))
+        ? storedFaqs
+        : buildDefaultFaqs(schoolName),
     stats: safeJsonArray<WebsiteStatItem>(pRow?.stats_json),
     gallery: safeJsonArray<WebsiteGalleryItem>(pRow?.gallery_json),
     testimonials: safeJsonArray<WebsiteTestimonialItem>(pRow?.testimonials_json),
@@ -265,7 +348,7 @@ export async function loadPublicSchoolWebsite(
     updated_at: r.updated_at ? String(r.updated_at) : undefined,
   }));
 
-  return { school, branches, profile, programs, teachers, posts };
+  return { school, branches, subjects, profile, programs, teachers, posts };
 }
 
 /** Tải bài viết sự kiện theo `slug` (kèm dữ liệu thương hiệu trung tâm). */
@@ -276,7 +359,9 @@ export async function loadPublicPostDetail(params: {
 }): Promise<{ site: PublicSchoolWebsiteData; post: SchoolPostItem } | null> {
   await initDb();
   const db = getDb();
-  const cleanPostSlug = decodeURIComponent(String(params.postSlug || "")).trim();
+  const decodedSlug = safeDecodeURIComponent(params.postSlug);
+  if (decodedSlug === null) return null;
+  const cleanPostSlug = decodedSlug.trim();
   if (!cleanPostSlug) return null;
 
   let resolvedSchoolId: string | null = null;
@@ -357,11 +442,13 @@ export async function handleSitePublicGet(req: Request) {
       return NextResponse.json({ success: true, matched: false, data: null });
     }
 
+    const previewAllowed = searchParams.get("preview") === "1";
+    const canExpose = site.school.website_enabled || previewAllowed;
     return NextResponse.json({
       success: true,
       matched: true,
       website_enabled: site.school.website_enabled,
-      data: site,
+      data: canExpose ? site : null,
     });
   } catch (error: unknown) {
     return NextResponse.json(

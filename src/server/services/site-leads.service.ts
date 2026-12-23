@@ -94,6 +94,29 @@ export async function handleSiteLeadsPost(req: Request) {
 
     const org = await getOrgSchoolScope(db, targetSchoolId);
     const rootSchoolId = org.rootSchoolId;
+    const orgPlaceholders = org.schoolIds.map(() => "?").join(",");
+    const [enabledRes, profRes] = await Promise.all([
+      db.execute({
+        sql: `SELECT MAX(COALESCE(website_enabled, 0)) as enabled FROM schools WHERE id IN (${orgPlaceholders})`,
+        args: org.schoolIds,
+      }),
+      db.execute({
+        sql: "SELECT COALESCE(show_trial_form, 1) as show_trial_form FROM school_site_profiles WHERE school_id = ? LIMIT 1",
+        args: [rootSchoolId],
+      }),
+    ]);
+    const isWebsiteOn = Number(enabledRes.rows[0]?.enabled || 0) === 1;
+    const isFormOn = profRes.rows[0] ? Number(profRes.rows[0].show_trial_form ?? 1) === 1 : true;
+    if (!isWebsiteOn || !isFormOn) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Biểu mẫu đăng ký học thử trực tuyến của trung tâm hiện đang tạm đóng!",
+        },
+        { status: 403 }
+      );
+    }
+
     const validBranchId =
       requestedBranchId && org.schoolIds.includes(requestedBranchId)
         ? requestedBranchId

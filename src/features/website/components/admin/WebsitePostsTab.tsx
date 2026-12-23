@@ -10,6 +10,7 @@ import { useToast } from "@/components/ui/Toast";
 interface WebsitePostsTabProps {
   schoolId: string;
   siteSlug: string;
+  domain?: string;
   posts: SchoolPostItem[];
   saving: boolean;
   onSavePost: (payload: Record<string, unknown>) => Promise<boolean>;
@@ -33,6 +34,7 @@ const EMPTY_POST = {
 export const WebsitePostsTab: React.FC<WebsitePostsTabProps> = ({
   schoolId,
   siteSlug,
+  domain,
   posts,
   saving,
   onSavePost,
@@ -89,7 +91,10 @@ export const WebsitePostsTab: React.FC<WebsitePostsTabProps> = ({
   const copyPostUrl = async (slug: string) => {
     try {
       const origin = typeof window !== "undefined" ? window.location.origin : "";
-      const url = `${origin}/tin-tuc/${encodeURIComponent(slug)}?school=${encodeURIComponent(siteSlug)}`;
+      const cleanDomain = String(domain || "").trim();
+      const url = cleanDomain
+        ? `https://${cleanDomain}/tin-tuc/${encodeURIComponent(slug)}`
+        : `${origin}/tin-tuc/${encodeURIComponent(slug)}?school=${encodeURIComponent(siteSlug)}`;
       await navigator.clipboard.writeText(url);
       showToast("Đã copy link bài viết để chia sẻ lên Zalo/Facebook!", "success");
     } catch {

@@ -19,6 +19,20 @@ import {
   normalizePostCategory,
   normalizeThemeColor,
 } from "@/server/services/site-public.service";
+import {
+  cleanExternalUrl,
+  cleanMapEmbedUrl,
+  cleanSiteUrl,
+  sanitizeCoreValues,
+  sanitizeDifferentiators,
+  sanitizeFaqs,
+  sanitizeGallery,
+  sanitizeHeroSlides,
+  sanitizePillars,
+  sanitizeStats,
+  sanitizeTestimonials,
+  seedCommercialTemplateForOrg,
+} from "@/server/services/admin-site-helpers";
 import type { SchoolLeadItem, WebsiteLeadStatus } from "@/types/website";
 
 const log = createLogger("api/admin/site");
@@ -31,23 +45,17 @@ const VALID_LEAD_STATUSES = new Set<WebsiteLeadStatus>([
   "cancelled",
 ]);
 
-function cleanUrl(value: unknown): string {
-  const s = String(value || "").trim();
-  if (!s) return "";
-  if (s.startsWith("/api/site/media/") || /^https?:\/\//i.test(s)) return s.slice(0, 500);
-  return "";
-}
-
-function cleanMapEmbedUrl(value: unknown): string {
-  const raw = String(value || "").trim();
-  if (!raw) return "";
-  // Nếu admin dán nguyên thẻ <iframe src="..."> thì tự bóc lấy URL src an toàn
-  const iframeSrcMatch = /src=["'](https:\/\/[^"']+)["']/i.exec(raw);
-  const candidate = iframeSrcMatch ? iframeSrcMatch[1] : raw;
-  if (/^https:\/\/(www\.)?(google\.com\/maps|maps\.google\.com)/i.test(candidate)) {
-    return candidate.slice(0, 1000);
-  }
-  return "";
+function pickStr(
+  bodyVal: unknown,
+  existingVal: unknown,
+  maxLen: number,
+  cleaner?: (v: unknown) => string
+): string {
+  if (bodyVal === undefined) return String(existingVal || "");
+  if (cleaner) return cleaner(bodyVal);
+  return String(bodyVal || "")
+    .trim()
+    .slice(0, maxLen);
 }
 
 export async function handleAdminSiteGet(req: Request) {
@@ -131,83 +139,110 @@ export async function handleAdminSitePost(req: Request) {
     const org = await getOrgSchoolScope(db, scopedSchoolId);
     const rootId = org.rootSchoolId;
 
-    // 1. Lưu cấu hình chung & bật/tắt Website
+    // 0. Khởi tạo bộ nội dung mẫu chuẩn thương mại 1 chạm (không ghi đè dữ liệu đã có)
+    if (action === "seed_commercial_template") {
+      const rootSchoolRes = await db.execute({
+        sql: "SELECT name FROM schools WHERE id = ? LIMIT 1",
+        args: [rootId],
+      });
+      const schoolName = String(rootSchoolRes.rows[0]?.name || "Trung Tâm Đào Tạo");
+      const seeded = await seedCommercialTemplateForOrg(db, rootId, org.schoolIds, schoolName);
+      clearDomainCache();
+      return NextResponse.json({
+        success: true,
+        message: `Đã khởi tạo nội dung mẫu chuẩn thương mại (${seeded.programsCreated} chương trình, ${seeded.postsCreated} bài viết)!`,
+        data: seeded,
+      });
+    }
+
+    // 1. Lưu cấu hình chung & nội dung biên tập (hỗ trợ lưu từng phần, bảo toàn cột không gửi lên)
     if (action === "save_profile") {
       if (body.website_enabled !== undefined) {
+        const orgPlaceholders = org.schoolIds.map(() => "?").join(",");
         await db.execute({
-          sql: "UPDATE schools SET website_enabled = ? WHERE id = ?",
-          args: [body.website_enabled ? 1 : 0, rootId],
+          sql: `UPDATE schools SET website_enabled = ? WHERE id IN (${orgPlaceholders})`,
+          args: [body.website_enabled ? 1 : 0, ...org.schoolIds],
         });
         clearDomainCache();
       }
 
-      const statsJson = JSON.stringify(
-        Array.isArray(body.stats)
-          ? body.stats
-              .slice(0, 6)
-              .map((s: { label?: unknown; value?: unknown }) => ({
-                label: String(s?.label || "")
-                  .trim()
-                  .slice(0, 60),
-                value: String(s?.value || "")
-                  .trim()
-                  .slice(0, 30),
-              }))
-              .filter((s: { label: string; value: string }) => s.label && s.value)
-          : []
-      );
-      const galleryJson = JSON.stringify(
-        Array.isArray(body.gallery)
-          ? body.gallery
-              .slice(0, 16)
-              .map((g: { url?: unknown; caption?: unknown }) => ({
-                url: cleanUrl(g?.url),
-                caption: String(g?.caption || "")
-                  .trim()
-                  .slice(0, 120),
-              }))
-              .filter((g: { url: string }) => Boolean(g.url))
-          : []
-      );
-      const testimonialsJson = JSON.stringify(
-        Array.isArray(body.testimonials)
-          ? body.testimonials
-              .slice(0, 12)
-              .map(
-                (t: { author?: unknown; role?: unknown; content?: unknown; rating?: unknown }) => ({
-                  author: String(t?.author || "")
-                    .trim()
-                    .slice(0, 80),
-                  role: String(t?.role || "")
-                    .trim()
-                    .slice(0, 80),
-                  content: String(t?.content || "")
-                    .trim()
-                    .slice(0, 500),
-                  rating: Math.min(5, Math.max(1, Number(t?.rating || 5))),
-                })
-              )
-              .filter((t: { author: string; content: string }) => t.author && t.content)
-          : []
-      );
+      const existingRes = await db.execute({
+        sql: "SELECT * FROM school_site_profiles WHERE school_id = ? LIMIT 1",
+        args: [rootId],
+      });
+      const ex = existingRes.rows[0];
+
+      const statsJson =
+        body.stats !== undefined ? sanitizeStats(body.stats) : String(ex?.stats_json || "[]");
+      const galleryJson =
+        body.gallery !== undefined
+          ? sanitizeGallery(body.gallery)
+          : String(ex?.gallery_json || "[]");
+      const testimonialsJson =
+        body.testimonials !== undefined
+          ? sanitizeTestimonials(body.testimonials)
+          : String(ex?.testimonials_json || "[]");
+      const heroSlidesJson =
+        body.hero_slides !== undefined
+          ? sanitizeHeroSlides(body.hero_slides)
+          : String(ex?.hero_slides_json || "[]");
+      const coreValuesJson =
+        body.core_values !== undefined
+          ? sanitizeCoreValues(body.core_values)
+          : String(ex?.core_values_json ?? "");
+      const pillarsJson =
+        body.pillars !== undefined ? sanitizePillars(body.pillars) : String(ex?.pillars_json ?? "");
+      const differentiatorsJson =
+        body.differentiators !== undefined
+          ? sanitizeDifferentiators(body.differentiators)
+          : String(ex?.differentiators_json ?? "");
+      const faqsJson =
+        body.faqs !== undefined ? sanitizeFaqs(body.faqs) : String(ex?.faqs_json ?? "");
+
+      const pickBool = (val: unknown, fallback: unknown) =>
+        val === undefined ? Number(fallback ?? 1) : val === false ? 0 : 1;
 
       await db.execute({
         sql: `INSERT INTO school_site_profiles (
-                school_id, tagline, hero_title, hero_subtitle, hero_image_url, logo_url, theme_color,
-                about_title, about_content, stats_json, gallery_json, testimonials_json,
+                school_id, tagline, announcement_text, disciplines_bar,
+                hero_title, hero_subtitle, hero_image_url, hero_slides_json, logo_url, theme_color,
+                about_title, about_content, about_image_url, about_secondary_image_url,
+                mission_text, vision_text, core_values_json, pillars_json, differentiators_json,
+                philosophy_quote, philosophy_author, promo_banner_text,
+                consult_banner_title, consult_banner_note, faqs_json,
+                stats_json, gallery_json, testimonials_json,
                 contact_email, facebook_url, zalo_url, youtube_url, tiktok_url, map_embed_url, working_hours,
                 show_programs, show_teachers, show_events, show_gallery, show_testimonials, show_trial_form,
                 updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+              ) VALUES (
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP
+              )
               ON CONFLICT(school_id) DO UPDATE SET
                 tagline = excluded.tagline,
+                announcement_text = excluded.announcement_text,
+                disciplines_bar = excluded.disciplines_bar,
                 hero_title = excluded.hero_title,
                 hero_subtitle = excluded.hero_subtitle,
                 hero_image_url = excluded.hero_image_url,
+                hero_slides_json = excluded.hero_slides_json,
                 logo_url = excluded.logo_url,
                 theme_color = excluded.theme_color,
                 about_title = excluded.about_title,
                 about_content = excluded.about_content,
+                about_image_url = excluded.about_image_url,
+                about_secondary_image_url = excluded.about_secondary_image_url,
+                mission_text = excluded.mission_text,
+                vision_text = excluded.vision_text,
+                core_values_json = excluded.core_values_json,
+                pillars_json = excluded.pillars_json,
+                differentiators_json = excluded.differentiators_json,
+                philosophy_quote = excluded.philosophy_quote,
+                philosophy_author = excluded.philosophy_author,
+                promo_banner_text = excluded.promo_banner_text,
+                consult_banner_title = excluded.consult_banner_title,
+                consult_banner_note = excluded.consult_banner_note,
+                faqs_json = excluded.faqs_json,
                 stats_json = excluded.stats_json,
                 gallery_json = excluded.gallery_json,
                 testimonials_json = excluded.testimonials_json,
@@ -227,44 +262,48 @@ export async function handleAdminSitePost(req: Request) {
                 updated_at = CURRENT_TIMESTAMP`,
         args: [
           rootId,
-          String(body.tagline || "")
-            .trim()
-            .slice(0, 160),
-          String(body.hero_title || "")
-            .trim()
-            .slice(0, 160),
-          String(body.hero_subtitle || "")
-            .trim()
-            .slice(0, 500),
-          cleanUrl(body.hero_image_url),
-          cleanUrl(body.logo_url),
-          normalizeThemeColor(body.theme_color),
-          String(body.about_title || "")
-            .trim()
-            .slice(0, 160),
-          String(body.about_content || "")
-            .trim()
-            .slice(0, 4000),
+          pickStr(body.tagline, ex?.tagline, 160),
+          pickStr(body.announcement_text, ex?.announcement_text, 180),
+          pickStr(body.disciplines_bar, ex?.disciplines_bar, 240),
+          pickStr(body.hero_title, ex?.hero_title, 160),
+          pickStr(body.hero_subtitle, ex?.hero_subtitle, 500),
+          pickStr(body.hero_image_url, ex?.hero_image_url, 500, cleanSiteUrl),
+          heroSlidesJson,
+          pickStr(body.logo_url, ex?.logo_url, 500, cleanSiteUrl),
+          body.theme_color !== undefined
+            ? normalizeThemeColor(body.theme_color)
+            : normalizeThemeColor(ex?.theme_color || "emerald"),
+          pickStr(body.about_title, ex?.about_title, 160),
+          pickStr(body.about_content, ex?.about_content, 4000),
+          pickStr(body.about_image_url, ex?.about_image_url, 500, cleanSiteUrl),
+          pickStr(body.about_secondary_image_url, ex?.about_secondary_image_url, 500, cleanSiteUrl),
+          pickStr(body.mission_text, ex?.mission_text, 1600),
+          pickStr(body.vision_text, ex?.vision_text, 1600),
+          coreValuesJson,
+          pillarsJson,
+          differentiatorsJson,
+          pickStr(body.philosophy_quote, ex?.philosophy_quote, 360),
+          pickStr(body.philosophy_author, ex?.philosophy_author, 100),
+          pickStr(body.promo_banner_text, ex?.promo_banner_text, 280),
+          pickStr(body.consult_banner_title, ex?.consult_banner_title, 200),
+          pickStr(body.consult_banner_note, ex?.consult_banner_note, 360),
+          faqsJson,
           statsJson,
           galleryJson,
           testimonialsJson,
-          String(body.contact_email || "")
-            .trim()
-            .slice(0, 120),
-          cleanUrl(body.facebook_url),
-          cleanUrl(body.zalo_url),
-          cleanUrl(body.youtube_url),
-          cleanUrl(body.tiktok_url),
-          cleanMapEmbedUrl(body.map_embed_url),
-          String(body.working_hours || "")
-            .trim()
-            .slice(0, 160),
-          body.show_programs === false ? 0 : 1,
-          body.show_teachers === false ? 0 : 1,
-          body.show_events === false ? 0 : 1,
-          body.show_gallery === false ? 0 : 1,
-          body.show_testimonials === false ? 0 : 1,
-          body.show_trial_form === false ? 0 : 1,
+          pickStr(body.contact_email, ex?.contact_email, 120),
+          pickStr(body.facebook_url, ex?.facebook_url, 500, cleanExternalUrl),
+          pickStr(body.zalo_url, ex?.zalo_url, 500, cleanExternalUrl),
+          pickStr(body.youtube_url, ex?.youtube_url, 500, cleanExternalUrl),
+          pickStr(body.tiktok_url, ex?.tiktok_url, 500, cleanExternalUrl),
+          pickStr(body.map_embed_url, ex?.map_embed_url, 1000, cleanMapEmbedUrl),
+          pickStr(body.working_hours, ex?.working_hours, 160),
+          pickBool(body.show_programs, ex?.show_programs),
+          pickBool(body.show_teachers, ex?.show_teachers),
+          pickBool(body.show_events, ex?.show_events),
+          pickBool(body.show_gallery, ex?.show_gallery),
+          pickBool(body.show_testimonials, ex?.show_testimonials),
+          pickBool(body.show_trial_form, ex?.show_trial_form),
         ],
       });
 
@@ -312,7 +351,7 @@ export async function handleAdminSitePost(req: Request) {
             String(body.tuition_text || "")
               .trim()
               .slice(0, 120),
-            cleanUrl(body.image_url),
+            cleanSiteUrl(body.image_url),
             String(body.badge || "")
               .trim()
               .slice(0, 40),
@@ -350,7 +389,7 @@ export async function handleAdminSitePost(req: Request) {
           String(body.tuition_text || "")
             .trim()
             .slice(0, 120),
-          cleanUrl(body.image_url),
+          cleanSiteUrl(body.image_url),
           String(body.badge || "")
             .trim()
             .slice(0, 40),
@@ -396,7 +435,7 @@ export async function handleAdminSitePost(req: Request) {
               SET avatar_url = ?, public_title = ?, public_bio = ?, show_on_website = ?, website_sort_order = ?
               WHERE id = ?`,
         args: [
-          cleanUrl(body.avatar_url),
+          cleanSiteUrl(body.avatar_url),
           String(body.public_title || "")
             .trim()
             .slice(0, 120),
@@ -450,14 +489,14 @@ export async function handleAdminSitePost(req: Request) {
               .slice(0, 400),
             content.slice(0, 12000),
             normalizePostCategory(body.category),
-            cleanUrl(body.cover_image_url),
+            cleanSiteUrl(body.cover_image_url),
             String(body.event_date || "")
               .trim()
               .slice(0, 40),
             String(body.event_location || "")
               .trim()
               .slice(0, 180),
-            cleanUrl(body.video_url),
+            cleanExternalUrl(body.video_url),
             body.is_pinned ? 1 : 0,
             body.is_published === false ? 0 : 1,
             id,
@@ -488,14 +527,14 @@ export async function handleAdminSitePost(req: Request) {
             .slice(0, 400),
           content.slice(0, 12000),
           normalizePostCategory(body.category),
-          cleanUrl(body.cover_image_url),
+          cleanSiteUrl(body.cover_image_url),
           String(body.event_date || "")
             .trim()
             .slice(0, 40),
           String(body.event_location || "")
             .trim()
             .slice(0, 180),
-          cleanUrl(body.video_url),
+          cleanExternalUrl(body.video_url),
           body.is_pinned ? 1 : 0,
           body.is_published === false ? 0 : 1,
         ],

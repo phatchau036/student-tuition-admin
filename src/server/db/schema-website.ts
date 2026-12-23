@@ -24,7 +24,7 @@ export async function ensureWebsiteSchema(db: Client): Promise<void> {
       hero_subtitle TEXT DEFAULT '',
       hero_image_url TEXT DEFAULT '',
       logo_url TEXT DEFAULT '',
-      theme_color TEXT DEFAULT 'indigo',
+      theme_color TEXT DEFAULT 'emerald',
       about_title TEXT DEFAULT '',
       about_content TEXT DEFAULT '',
       stats_json TEXT DEFAULT '[]',
@@ -46,6 +46,69 @@ export async function ensureWebsiteSchema(db: Client): Promise<void> {
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
   `);
+
+  // 3b. Bổ sung các trường thương mại & biên tập cho trang Về chúng tôi / Trang chủ (idempotent)
+  await safeMigration(
+    db,
+    "ALTER TABLE school_site_profiles ADD COLUMN announcement_text TEXT DEFAULT ''"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE school_site_profiles ADD COLUMN disciplines_bar TEXT DEFAULT ''"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE school_site_profiles ADD COLUMN hero_slides_json TEXT DEFAULT '[]'"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE school_site_profiles ADD COLUMN about_image_url TEXT DEFAULT ''"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE school_site_profiles ADD COLUMN about_secondary_image_url TEXT DEFAULT ''"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE school_site_profiles ADD COLUMN mission_text TEXT DEFAULT ''"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE school_site_profiles ADD COLUMN vision_text TEXT DEFAULT ''"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE school_site_profiles ADD COLUMN core_values_json TEXT DEFAULT ''"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE school_site_profiles ADD COLUMN pillars_json TEXT DEFAULT ''"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE school_site_profiles ADD COLUMN differentiators_json TEXT DEFAULT ''"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE school_site_profiles ADD COLUMN philosophy_quote TEXT DEFAULT ''"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE school_site_profiles ADD COLUMN philosophy_author TEXT DEFAULT ''"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE school_site_profiles ADD COLUMN promo_banner_text TEXT DEFAULT ''"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE school_site_profiles ADD COLUMN consult_banner_title TEXT DEFAULT ''"
+  );
+  await safeMigration(
+    db,
+    "ALTER TABLE school_site_profiles ADD COLUMN consult_banner_note TEXT DEFAULT ''"
+  );
+  await safeMigration(db, "ALTER TABLE school_site_profiles ADD COLUMN faqs_json TEXT DEFAULT ''");
 
   // 4. Chương trình giảng dạy / Khóa học
   await db.execute(`
