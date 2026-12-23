@@ -67,6 +67,27 @@ export const SheetMusicWatermark: React.FC<{ className?: string }> = ({
   </svg>
 );
 
+const CARD_PRESET_CYCLE = [
+  WEBSITE_PRESET_IMAGES.aboutStudio,
+  WEBSITE_PRESET_IMAGES.aboutMission,
+  WEBSITE_PRESET_IMAGES.hero,
+  WEBSITE_PRESET_IMAGES.subpageBanner,
+] as const;
+
+function pickPresetPhotoForTitle(title: string): string {
+  const norm = title.toLowerCase();
+  if (norm.includes("piano")) return WEBSITE_PRESET_IMAGES.hero;
+  if (norm.includes("organ") || norm.includes("keyboard") || norm.includes("phím")) {
+    return WEBSITE_PRESET_IMAGES.aboutMission;
+  }
+  if (norm.includes("guitar") || norm.includes("ukulele") || norm.includes("violin")) {
+    return WEBSITE_PRESET_IMAGES.aboutStudio;
+  }
+  let hash = 0;
+  for (let i = 0; i < norm.length; i++) hash = (hash * 31 + norm.charCodeAt(i)) % 997;
+  return CARD_PRESET_CYCLE[hash % CARD_PRESET_CYCLE.length];
+}
+
 /** Nền nhiếp ảnh học viện phủ màu thương hiệu cho thẻ Chương trình / Bài viết khi chưa upload ảnh */
 export const EditorialCardBackdrop: React.FC<{
   title: string;
@@ -78,10 +99,10 @@ export const EditorialCardBackdrop: React.FC<{
   >
     {/* eslint-disable-next-line @next/next/no-img-element */}
     <img
-      src={WEBSITE_PRESET_IMAGES.aboutStudio}
+      src={pickPresetPhotoForTitle(title)}
       alt=""
       aria-hidden="true"
-      className="absolute inset-0 w-full h-full object-cover opacity-25 mix-blend-luminosity"
+      className="absolute inset-0 w-full h-full object-cover opacity-35 mix-blend-luminosity"
     />
     <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/35 to-transparent" />
     <div className="relative z-10 space-y-1">

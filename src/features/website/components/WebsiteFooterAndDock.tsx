@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   ArrowUp,
   CheckCircle2,
-  ChevronDown,
   Clock,
   GraduationCap,
   Mail,
@@ -21,6 +20,7 @@ import type { PublicSchoolWebsiteData, WebsiteSiteSection } from "@/types/websit
 import { buildSiteHref, type SiteRouteContext } from "@/lib/websiteDefaults";
 import type { WebsiteThemeMeta } from "./websiteTheme";
 import { AcademyCrestLogo } from "./WebsiteArtworks";
+import { WebsiteSelect } from "./WebsiteSelect";
 
 interface WebsiteFooterAndDockProps {
   data: PublicSchoolWebsiteData;
@@ -170,23 +170,17 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
                       className="w-full h-11 pl-9 pr-3 rounded-sm bg-white text-slate-900 placeholder:text-slate-400 text-xs font-medium outline-none focus:ring-2 focus:ring-slate-900/30"
                     />
                   </div>
-                  <div className="relative">
-                    <select
-                      value={quickProgram}
-                      onChange={(e) => setQuickProgram(e.target.value)}
-                      aria-label="Lựa chọn khóa học"
-                      className="appearance-none w-full h-11 pl-3.5 pr-9 rounded-sm bg-white text-slate-800 text-xs font-medium outline-none focus:ring-2 focus:ring-slate-900/30"
-                    >
-                      <option value="">-- Lựa chọn khóa học --</option>
-                      {programOptions.map((title) => (
-                        <option key={title} value={title}>
-                          {title}
-                        </option>
-                      ))}
-                      <option value="Tư vấn lộ trình phù hợp">Tư vấn lộ trình phù hợp</option>
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  </div>
+                  <WebsiteSelect
+                    value={quickProgram}
+                    onChange={setQuickProgram}
+                    ariaLabel="Lựa chọn khóa học"
+                    placeholder="-- Lựa chọn khóa học --"
+                    options={[
+                      ...programOptions.map((title) => ({ value: title, label: title })),
+                      { value: "Tư vấn lộ trình phù hợp", label: "Tư vấn lộ trình phù hợp" },
+                    ]}
+                    buttonClassName="w-full h-11 px-3.5 rounded-sm bg-white text-slate-800 text-xs font-medium outline-none focus:ring-2 focus:ring-slate-900/30"
+                  />
                   <button
                     type="submit"
                     disabled={submitting}

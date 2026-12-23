@@ -114,8 +114,8 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
 
       {/* 2. UTILITY BRAND HEADER (STRICT LIGHT COMMERCIAL) */}
       <div className="bg-white border-b border-slate-200/90 text-slate-900">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4">
-          <Link href={hrefFor("home")} className="flex items-center gap-3 min-w-0 group">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
+          <Link href={hrefFor("home")} className="flex items-center gap-3 min-w-0 group shrink-0">
             {profile.logo_url ? (
               <>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -139,7 +139,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
               {profile.tagline && (
                 <div
                   title={profile.tagline}
-                  className="text-[11px] text-slate-500 leading-snug line-clamp-1 mt-0.5 max-w-[230px] sm:max-w-[300px] xl:max-w-[245px]"
+                  className="text-[11px] text-slate-500 leading-snug mt-0.5 max-w-[235px] sm:max-w-[300px] xl:max-w-[270px] line-clamp-1"
                 >
                   {profile.tagline}
                 </div>
@@ -148,9 +148,9 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
           </Link>
 
           {/* 3 Icon-Paired Commercial Contact Info Blocks (Desktop) */}
-          <div className="hidden xl:flex items-center gap-5 text-xs text-slate-600">
+          <div className="hidden xl:flex items-center gap-4 text-xs text-slate-600 min-w-0">
             {primaryPhone && (
-              <div className="flex items-center gap-2.5 shrink-0">
+              <div className="flex items-center gap-2 shrink-0">
                 <span
                   className={`w-8 h-8 rounded-full ${theme.softBg} ${theme.accentText} flex items-center justify-center shrink-0`}
                 >
@@ -163,21 +163,23 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                   >
                     {primaryPhone}
                   </a>
-                  <span className="text-[11px] text-slate-500 truncate max-w-[155px] block">
-                    {profile.contact_email || "Tư vấn ghi danh trực tiếp"}
+                  <span className="text-[11px] text-slate-500 truncate max-w-[145px] block">
+                    {profile.contact_email || "Tư vấn ghi danh"}
                   </span>
                 </div>
               </div>
             )}
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
               <span
                 className={`w-8 h-8 rounded-full ${theme.softBg} ${theme.accentText} flex items-center justify-center shrink-0`}
               >
                 <MapPin className="w-4 h-4" />
               </span>
-              <div className="leading-tight max-w-[260px]" title={primaryAddress}>
-                <div className="font-bold text-slate-900 line-clamp-1">{primaryAddress}</div>
+              <div className="leading-tight max-w-[275px]" title={primaryAddress}>
+                <div className="font-bold text-slate-900 text-[11.5px] line-clamp-1">
+                  {primaryAddress}
+                </div>
                 <div className="text-[11px] text-slate-500 truncate">
                   {branches.length > 1
                     ? `Hệ thống ${branches.length} cơ sở đào tạo`
@@ -186,14 +188,14 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               <span
                 className={`w-8 h-8 rounded-full ${theme.softBg} ${theme.accentText} flex items-center justify-center shrink-0`}
               >
                 <Clock className="w-4 h-4" />
               </span>
-              <div className="leading-tight max-w-[180px]">
-                <div className="font-bold text-slate-900 truncate">Giờ hoạt động</div>
+              <div className="leading-tight max-w-[175px]">
+                <div className="font-bold text-slate-900 text-[11.5px] truncate">Giờ hoạt động</div>
                 <div className="text-[11px] text-slate-500 truncate">
                   {profile.working_hours || "Thứ 2 - CN: 08:00 - 20:30"}
                 </div>
@@ -204,7 +206,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             <Link
               href={ctaHref}
-              className={`hidden sm:inline-flex items-center justify-center px-5 py-2.5 rounded-sm text-xs font-extrabold uppercase tracking-wider shadow-sm transition whitespace-nowrap ${theme.ctaBtn}`}
+              className={`hidden sm:inline-flex items-center justify-center px-4 py-2.5 rounded-sm text-xs font-extrabold uppercase tracking-wider shadow-sm transition whitespace-nowrap ${theme.ctaBtn}`}
             >
               {ctaText}
             </Link>

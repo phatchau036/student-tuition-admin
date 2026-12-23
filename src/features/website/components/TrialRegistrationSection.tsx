@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useState } from "react";
-import { CheckCircle2, ChevronDown, Minus, Plus, Send } from "lucide-react";
+import { CheckCircle2, Minus, Plus, Send } from "lucide-react";
 import type { PublicSchoolWebsiteData } from "@/types/website";
 import type { WebsiteThemeMeta } from "./websiteTheme";
+import { WebsiteSelect } from "./WebsiteSelect";
 
 interface TrialRegistrationSectionProps {
   data: PublicSchoolWebsiteData;
@@ -47,29 +48,25 @@ export const TrialRegistrationSection: React.FC<TrialRegistrationSectionProps> =
       ? [programInterest, ...baseChoices]
       : baseChoices;
 
-  const inputClass = `w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-sm border border-slate-200 bg-[#F7F8FA] text-slate-900 placeholder:text-slate-400 outline-none focus:bg-white focus:ring-2 ${theme.ring}`;
-  const selectClass = `appearance-none w-full h-10 pl-3.5 pr-9 text-xs sm:text-sm rounded-sm border border-slate-200 bg-[#F7F8FA] text-slate-900 outline-none focus:bg-white focus:ring-2 ${theme.ring}`;
+  const inputClass = `w-full h-10 px-3.5 text-xs sm:text-sm rounded-sm border border-slate-200 bg-[#F7F8FA] text-slate-900 placeholder:text-slate-400 outline-none focus:bg-white focus:ring-2 ${theme.ring}`;
+  const textareaClass = `w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-sm border border-slate-200 bg-[#F7F8FA] text-slate-900 placeholder:text-slate-400 outline-none focus:bg-white focus:ring-2 ${theme.ring}`;
+  const selectBtnClass = `w-full h-10 px-3.5 text-xs sm:text-sm rounded-sm border border-slate-200 bg-[#F7F8FA] text-slate-900 outline-none focus:bg-white focus:ring-2 ${theme.ring}`;
 
   const renderProgramField = () => (
     <div>
       <label className="block text-xs font-bold text-slate-700 mb-1">Chương trình quan tâm</label>
       {programChoices.length > 0 ? (
-        <div className="relative">
-          <select
-            value={programInterest}
-            onChange={(e) => setProgramInterest(e.target.value)}
-            className={selectClass}
-          >
-            <option value="">-- Chọn bộ môn / chương trình --</option>
-            {programChoices.map((title) => (
-              <option key={title} value={title}>
-                {title}
-              </option>
-            ))}
-            <option value="Cần tư vấn thêm">Cần tư vấn thêm</option>
-          </select>
-          <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-        </div>
+        <WebsiteSelect
+          value={programInterest}
+          onChange={setProgramInterest}
+          ariaLabel="Chương trình quan tâm"
+          placeholder="-- Chọn bộ môn / chương trình --"
+          options={[
+            ...programChoices.map((title) => ({ value: title, label: title })),
+            { value: "Cần tư vấn thêm", label: "Cần tư vấn thêm" },
+          ]}
+          buttonClassName={selectBtnClass}
+        />
       ) : (
         <input
           type="text"
@@ -272,20 +269,14 @@ export const TrialRegistrationSection: React.FC<TrialRegistrationSectionProps> =
                           <label className="block text-xs font-bold text-slate-700 mb-1">
                             Cơ sở muốn theo học
                           </label>
-                          <div className="relative">
-                            <select
-                              value={branchId}
-                              onChange={(e) => setBranchId(e.target.value)}
-                              className={selectClass}
-                            >
-                              {branches.map((br) => (
-                                <option key={br.id} value={br.id}>
-                                  {br.name}
-                                </option>
-                              ))}
-                            </select>
-                            <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                          </div>
+                          <WebsiteSelect
+                            value={branchId}
+                            onChange={setBranchId}
+                            ariaLabel="Cơ sở muốn theo học"
+                            placeholder=""
+                            options={branches.map((br) => ({ value: br.id, label: br.name }))}
+                            buttonClassName={selectBtnClass}
+                          />
                         </div>
                       ) : (
                         renderProgramField()
@@ -303,7 +294,7 @@ export const TrialRegistrationSection: React.FC<TrialRegistrationSectionProps> =
                         value={note}
                         onChange={(e) => setNote(e.target.value)}
                         placeholder="VD: Muốn học thử tối Thứ 4 hoặc cuối tuần..."
-                        className={inputClass}
+                        className={textareaClass}
                       />
                     </div>
 

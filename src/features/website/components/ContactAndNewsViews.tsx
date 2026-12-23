@@ -209,6 +209,53 @@ export const NewsListPageView: React.FC<SubpageBaseProps> = ({ data, theme, rout
                   ))}
                 </div>
 
+                {/* Lịch trình sự kiện tiêu biểu trong năm (cân bằng bố cục với Sidebar) */}
+                <div className="p-6 rounded-sm border border-slate-200 bg-white space-y-4">
+                  <div>
+                    <div
+                      className={`text-[11px] font-extrabold uppercase tracking-widest ${theme.accentText}`}
+                    >
+                      Nhịp hoạt động thường niên
+                    </div>
+                    <h3 className="text-base font-extrabold text-slate-900 mt-1">
+                      Lộ trình đồng hành &amp; sân khấu biểu diễn qua các học kỳ
+                    </h3>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    {[
+                      {
+                        phase: "Học kỳ I",
+                        title: "Khai giảng & Xây nền tảng",
+                        detail:
+                          "Đánh giá năng lực đầu vào, phân nhóm trình độ và hình thành thói quen luyện tập đều đặn.",
+                      },
+                      {
+                        phase: "Giữa năm",
+                        title: "Giao lưu & Đêm nhạc định kỳ",
+                        detail:
+                          "Sân khấu mini-recital giúp học viên làm quen ánh đèn sân khấu và tăng sự tự tin trước khán giả.",
+                      },
+                      {
+                        phase: "Cuối năm",
+                        title: "Báo cáo tổng kết & Chứng chỉ",
+                        detail:
+                          "Đánh giá tiến bộ toàn diện cùng phụ huynh, trao giấy chứng nhận và định hướng bậc học tiếp theo.",
+                      },
+                    ].map((stage, idx) => (
+                      <div
+                        key={idx}
+                        className="p-4 rounded-sm bg-[#F8F9FA] border border-slate-200/80 space-y-1.5"
+                      >
+                        <div className={`text-[11px] font-extrabold uppercase ${theme.accentText}`}>
+                          {stage.phase}
+                        </div>
+                        <div className="text-xs font-extrabold text-slate-900">{stage.title}</div>
+                        <p className="text-xs text-slate-600 leading-relaxed">{stage.detail}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="p-6 rounded-sm border border-slate-200 bg-[#FCFBF7] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="space-y-1">
                     <div className="text-sm font-extrabold text-slate-900">
