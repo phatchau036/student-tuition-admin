@@ -58,7 +58,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans">
+    <div className="website-commercial min-h-screen flex flex-col bg-white text-slate-900 font-sans">
       <WebsiteHeader data={site} theme={theme} activeSection="news" routeCtx={routeCtx} />
 
       <SubpageHeroBanner
@@ -71,12 +71,12 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
         coverImageUrl={post.cover_image_url || site.profile.hero_image_url}
       />
 
-      <main className="flex-1 py-10 sm:py-14">
+      <main className="flex-1 py-10 sm:py-14 bg-white">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-9 items-start">
           <div className="lg:col-span-8 space-y-8">
-            <article className="bg-white dark:bg-slate-900 rounded-sm border border-slate-200/90 dark:border-slate-800 shadow-2xs overflow-hidden">
+            <article className="bg-white rounded-sm border border-slate-200/90 shadow-2xs overflow-hidden">
               {post.cover_image_url && (
-                <div className="aspect-[16/9] bg-slate-100 dark:bg-slate-800">
+                <div className="aspect-[16/9] bg-slate-100">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={post.cover_image_url}
@@ -91,18 +91,18 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2.5">
                       <span
-                        className={`px-2.5 py-1 rounded-sm text-xs font-bold border ${catMeta.badgeClass}`}
+                        className={`px-2.5 py-1 rounded-sm text-xs font-bold border ${catMeta.publicBadgeClass}`}
                       >
                         {catMeta.label}
                       </span>
                       {post.event_date && (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500">
                           <Calendar className="w-3.5 h-3.5" />
                           {formatPostDateVi(post.event_date)}
                         </span>
                       )}
                       {post.event_location && (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500">
                           <MapPin className="w-3.5 h-3.5" />
                           {post.event_location}
                         </span>
@@ -112,11 +112,11 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                     <button
                       type="button"
                       onClick={handleCopyShare}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm text-xs font-bold border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm text-xs font-bold text-slate-700 border border-slate-200 hover:bg-slate-50 cursor-pointer"
                     >
                       {copied ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-emerald-500" />
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
                           <span>Đã copy link</span>
                         </>
                       ) : (
@@ -128,13 +128,13 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                     </button>
                   </div>
 
-                  <h1 className="font-serif text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white leading-tight">
+                  <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 leading-tight">
                     {post.title}
                   </h1>
 
                   {post.summary && (
                     <p
-                      className={`text-sm sm:text-base font-medium text-slate-600 dark:text-slate-300 leading-relaxed bg-[#FAFBFB] dark:bg-slate-800/50 p-4 border-l-3 ${theme.accentBorder}`}
+                      className={`text-sm sm:text-base font-medium text-slate-700 leading-relaxed bg-[#F8F9FA] p-4 border-l-3 ${theme.accentBorder}`}
                     >
                       {post.summary}
                     </p>
@@ -142,7 +142,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                 </div>
 
                 {youtubeEmbed && (
-                  <div className="rounded-sm overflow-hidden aspect-video border border-slate-200 dark:border-slate-800 bg-black">
+                  <div className="rounded-sm overflow-hidden aspect-video border border-slate-200 bg-black">
                     <iframe
                       src={youtubeEmbed}
                       className="w-full h-full border-0"
@@ -153,14 +153,14 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                   </div>
                 )}
 
-                <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-sm sm:text-[15px] text-slate-700 dark:text-slate-200 leading-8 whitespace-pre-line">
+                <div className="pt-2 border-t border-slate-100 text-sm sm:text-[15px] text-slate-700 leading-8 whitespace-pre-line">
                   {post.content}
                 </div>
 
-                <div className="pt-6 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                <div className="pt-6 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
                   <Link
                     href={newsHref}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 dark:text-slate-300 hover:underline"
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:underline"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
                     <span>Quay lại danh sách Tin tức &amp; Sự kiện</span>
@@ -179,7 +179,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
 
             {relatedPosts.length > 0 && (
               <div className="space-y-4">
-                <h2 className="text-base font-extrabold uppercase tracking-wider text-slate-900 dark:text-white">
+                <h2 className="text-base font-extrabold uppercase tracking-wider text-slate-900">
                   Bài viết &amp; Sự kiện liên quan
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -187,12 +187,12 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                     <Link
                       key={rp.id}
                       href={buildPostHref(rp.slug, routeCtx)}
-                      className="p-4 rounded-sm border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:shadow-sm transition space-y-1.5"
+                      className="p-4 rounded-sm border border-slate-200 bg-white hover:shadow-sm transition space-y-1.5"
                     >
                       <div className={`text-[11px] font-bold ${theme.accentText}`}>
                         {formatPostDateVi(rp.event_date || rp.created_at) || "Tin mới"}
                       </div>
-                      <div className="text-xs font-extrabold text-slate-900 dark:text-white line-clamp-2 leading-snug">
+                      <div className="text-xs font-extrabold text-slate-900 line-clamp-2 leading-snug">
                         {rp.title}
                       </div>
                     </Link>

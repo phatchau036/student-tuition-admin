@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   ArrowUp,
   CheckCircle2,
+  ChevronDown,
   Clock,
   GraduationCap,
   Mail,
@@ -109,10 +110,10 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
     <>
       {/* SHARED HIGH-VISIBILITY CONSULTATION BANNER */}
       {!hideConsultBanner && profile.show_trial_form && (
-        <section className="bg-white dark:bg-slate-950 py-10 border-t border-slate-200/80 dark:border-slate-800">
+        <section className="bg-white py-10 border-t border-slate-200/80">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-4">
             {profile.consult_banner_note && (
-              <p className="text-center text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200">
+              <p className="text-center text-xs sm:text-sm font-bold text-slate-800">
                 {profile.consult_banner_note}
               </p>
             )}
@@ -144,7 +145,7 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
               ) : (
                 <form
                   onSubmit={handleQuickConsult}
-                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-center"
                 >
                   <div className="relative">
                     <User className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -161,6 +162,7 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
                     <Phone className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="tel"
+                      inputMode="numeric"
                       required
                       value={quickPhone}
                       onChange={(e) => setQuickPhone(e.target.value)}
@@ -168,12 +170,12 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
                       className="w-full h-11 pl-9 pr-3 rounded-sm bg-white text-slate-900 placeholder:text-slate-400 text-xs font-medium outline-none focus:ring-2 focus:ring-slate-900/30"
                     />
                   </div>
-                  <div>
+                  <div className="relative">
                     <select
                       value={quickProgram}
                       onChange={(e) => setQuickProgram(e.target.value)}
                       aria-label="Lựa chọn khóa học"
-                      className="w-full h-11 px-3 rounded-sm bg-white text-slate-800 text-xs font-medium outline-none focus:ring-2 focus:ring-slate-900/30"
+                      className="appearance-none w-full h-11 pl-3.5 pr-9 rounded-sm bg-white text-slate-800 text-xs font-medium outline-none focus:ring-2 focus:ring-slate-900/30"
                     >
                       <option value="">-- Lựa chọn khóa học --</option>
                       {programOptions.map((title) => (
@@ -183,11 +185,12 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
                       ))}
                       <option value="Tư vấn lộ trình phù hợp">Tư vấn lộ trình phù hợp</option>
                     </select>
+                    <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
                   <button
                     type="submit"
                     disabled={submitting}
-                    className={`h-11 px-5 rounded-sm text-xs font-extrabold uppercase tracking-wider shadow-sm transition inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 ${theme.ctaBtn}`}
+                    className={`w-full h-11 px-5 rounded-sm text-xs font-extrabold uppercase tracking-wider shadow-sm transition inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 ${theme.ctaBtn}`}
                   >
                     <Send className="w-3.5 h-3.5" />
                     <span>{submitting ? "Đang gửi..." : "Gửi thông tin"}</span>
@@ -228,7 +231,7 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
                 />
               )}
               <div>
-                <div className="font-serif font-bold text-base text-white leading-tight">
+                <div className="font-extrabold text-base text-white tracking-tight leading-tight">
                   {school.name}
                 </div>
                 <div className="text-[11px] text-slate-400">{profile.tagline}</div>
@@ -350,21 +353,21 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
               Triết lý giáo dục
             </h3>
             <blockquote className="space-y-1.5">
-              <p className="font-serif italic text-slate-200 leading-relaxed">
+              <p className="italic text-slate-200 leading-relaxed">
                 &ldquo;{profile.philosophy_quote}&rdquo;
               </p>
-              <footer className={`${theme.darkSurfaceAccent} font-semibold`}>
+              <cite className={`block not-italic ${theme.darkSurfaceAccent} font-semibold`}>
                 — {profile.philosophy_author || school.name}
-              </footer>
+              </cite>
             </blockquote>
             <blockquote className="space-y-1.5 pt-2 border-t border-white/10">
-              <p className="font-serif italic text-slate-300/90 leading-relaxed">
-                &ldquo;Giáo dục không chỉ là truyền đạt kiến thức, mà là thắp sáng ngọn lửa đam mê
-                và sự tự tin trong mỗi học viên.&rdquo;
+              <p className="italic text-slate-300/90 leading-relaxed">
+                &ldquo;Mỗi buổi học chỉn chu là một bước trưởng thành vững vàng trên hành trình nuôi
+                dưỡng đam mê và bản lĩnh sân khấu.&rdquo;
               </p>
-              <footer className={`${theme.darkSurfaceAccent} font-semibold`}>
+              <cite className={`block not-italic ${theme.darkSurfaceAccent} font-semibold`}>
                 — Ban Chuyên Môn
-              </footer>
+              </cite>
             </blockquote>
           </div>
 
@@ -379,17 +382,24 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
                 <span>Hệ thống cơ sở</span>
               </div>
               <div className="space-y-2 text-slate-300">
-                {branches.map((br, idx) => (
-                  <div key={br.id} className="leading-snug">
-                    <span className="font-bold text-white">
-                      {branches.length > 1 ? `CN${idx + 1} — ${br.name}: ` : `${br.name}: `}
-                    </span>
-                    <span>{br.address || "Đang cập nhật địa chỉ"}</span>
-                    {br.phone && (
-                      <div className="text-[11px] text-slate-400 mt-0.5">Hotline: {br.phone}</div>
-                    )}
-                  </div>
-                ))}
+                {branches.map((br, idx) => {
+                  const branchPhone = br.phone || (idx === 0 ? primaryPhone : "");
+                  return (
+                    <div key={br.id} className="leading-snug">
+                      <span className="font-bold text-white">
+                        {branches.length > 1 ? `CS${idx + 1} — ${br.name}: ` : `${br.name}: `}
+                      </span>
+                      <span>
+                        {br.address || "Trụ sở điều hành chính — Tư vấn & ghi danh trực tiếp"}
+                      </span>
+                      {branchPhone && (
+                        <div className="text-[11px] text-slate-400 mt-0.5">
+                          Hotline: {branchPhone}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -406,12 +416,11 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
         </div>
 
         {/* Bottom Copyright & Social Bar */}
-        <div className="bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-400 border-t border-slate-200 dark:border-slate-800">
+        <div className="bg-white text-slate-600 border-t border-slate-200">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
             <p>
-              © {new Date().getFullYear()}{" "}
-              <strong className="text-slate-900 dark:text-white">{school.name}</strong>. Bảo lưu mọi
-              quyền.
+              © {new Date().getFullYear()} <strong className="text-slate-900">{school.name}</strong>
+              . Bảo lưu mọi quyền.
             </p>
             {socialItems.length > 0 && (
               <div className="flex items-center gap-2">
@@ -473,7 +482,7 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
       </div>
 
       {/* MOBILE / TABLET STICKY BOTTOM CONVERSION BAR WITH SAFE-AREA INSET */}
-      <div className="lg:hidden fixed inset-x-0 bottom-0 z-40 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex items-center gap-2 shadow-2xl">
+      <div className="lg:hidden fixed inset-x-0 bottom-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] flex items-center gap-2 shadow-2xl">
         {primaryPhone && (
           <a
             href={`tel:${primaryPhone.replace(/\s+/g, "")}`}

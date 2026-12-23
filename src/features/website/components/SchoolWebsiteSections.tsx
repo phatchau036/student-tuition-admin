@@ -75,10 +75,10 @@ export const SchoolWebsiteSections: React.FC<SchoolWebsiteSectionsProps> = ({
     <>
       {/* 7. SIX ACADEMY DIFFERENTIATORS GRID */}
       {profile.differentiators.length > 0 && (
-        <section className="py-14 bg-white dark:bg-slate-950">
+        <section className="py-14 bg-white">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
             <div className="text-center space-y-2">
-              <h2 className="text-xl sm:text-2xl font-extrabold uppercase tracking-wide text-slate-900 dark:text-white">
+              <h2 className="text-xl sm:text-2xl font-extrabold uppercase tracking-wide text-slate-900">
                 Vì sao phụ huynh tin chọn {school.name}?
               </h2>
               <div className={`w-12 h-0.5 ${theme.accentBg} mx-auto`} />
@@ -88,18 +88,14 @@ export const SchoolWebsiteSections: React.FC<SchoolWebsiteSectionsProps> = ({
               {profile.differentiators.slice(0, 6).map((item, idx) => (
                 <div
                   key={idx}
-                  className="p-6 rounded-sm border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 hover:shadow-md hover:border-slate-300 dark:hover:border-slate-700 transition flex items-start gap-4"
+                  className="p-6 rounded-sm border border-slate-200/90 bg-white hover:shadow-md hover:border-slate-300 transition flex items-start gap-4"
                 >
-                  <div className="text-slate-600 dark:text-slate-300 shrink-0 mt-0.5">
+                  <div className={`shrink-0 mt-0.5 ${theme.accentText}`}>
                     {renderDiffIcon(item.icon)}
                   </div>
                   <div className="space-y-1.5">
-                    <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                      {item.title}
-                    </h3>
-                    <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                      {item.description}
-                    </p>
+                    <h3 className="text-sm font-extrabold text-slate-900">{item.title}</h3>
+                    <p className="text-xs text-slate-600 leading-relaxed">{item.description}</p>
                   </div>
                 </div>
               ))}
@@ -244,12 +240,12 @@ export const SchoolWebsiteSections: React.FC<SchoolWebsiteSectionsProps> = ({
       {profile.show_teachers && teachers.length > 0 && (
         <section
           id="doi-ngu-giao-vien"
-          className="py-14 bg-white dark:bg-slate-950 border-b border-slate-200/80 dark:border-slate-800 scroll-mt-16"
+          className="py-14 bg-white border-b border-slate-200/80 scroll-mt-16"
         >
           <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
-                <h2 className="text-xl sm:text-2xl font-extrabold uppercase tracking-wide text-slate-900 dark:text-white">
+                <h2 className="text-xl sm:text-2xl font-extrabold uppercase tracking-wide text-slate-900">
                   Đội ngũ giảng viên chuyên môn
                 </h2>
                 <div className={`w-12 h-0.5 ${theme.accentBg} mt-2.5`} />
@@ -271,7 +267,7 @@ export const SchoolWebsiteSections: React.FC<SchoolWebsiteSectionsProps> = ({
                       className={`absolute right-0 bottom-0 top-3 left-3 ${theme.portraitOffsetBg} rounded-xs`}
                       aria-hidden="true"
                     />
-                    <div className="relative z-10 aspect-[4/4.2] bg-slate-100 dark:bg-slate-800 overflow-hidden border border-slate-200 dark:border-slate-700">
+                    <div className="relative z-10 aspect-[4/4.2] bg-slate-100 overflow-hidden border border-slate-200">
                       {tc.avatar_url ? (
                         <>
                           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -282,9 +278,9 @@ export const SchoolWebsiteSections: React.FC<SchoolWebsiteSectionsProps> = ({
                           />
                         </>
                       ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200 dark:from-slate-800 dark:to-slate-900 text-slate-500 dark:text-slate-400 gap-2">
+                        <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200 text-slate-500 gap-2">
                           <GraduationCap className="w-10 h-10 opacity-60" />
-                          <span className="font-serif text-xl font-bold text-slate-700 dark:text-slate-200">
+                          <span className="text-xl font-extrabold text-slate-700">
                             {tc.name.trim().charAt(0).toUpperCase()}
                           </span>
                         </div>
@@ -293,14 +289,14 @@ export const SchoolWebsiteSections: React.FC<SchoolWebsiteSectionsProps> = ({
                   </div>
 
                   <div className="space-y-1">
-                    <h3 className="text-sm font-extrabold uppercase tracking-wide text-slate-900 dark:text-white">
+                    <h3 className="text-sm font-extrabold uppercase tracking-wide text-slate-900">
                       {tc.name}
                     </h3>
                     <div className={`text-xs font-bold ${theme.accentText}`}>
                       {tc.public_title || tc.specialty || "Giảng viên chuyên môn"}
                     </div>
                     {tc.public_bio && (
-                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-3 pt-1">
+                      <p className="text-xs text-slate-600 leading-relaxed line-clamp-3 pt-1">
                         {tc.public_bio}
                       </p>
                     )}
@@ -324,16 +320,16 @@ export const SchoolWebsiteSections: React.FC<SchoolWebsiteSectionsProps> = ({
       )}
 
       {profile.show_trial_form && (
-        <section className="py-12 sm:py-14 bg-[#FAFAFA] dark:bg-slate-900/40">
+        <section className="py-12 sm:py-14 bg-[#F8F9FA]">
           <div className="max-w-4xl mx-auto px-4 sm:px-6 text-center space-y-4">
             <div className="flex items-center justify-center gap-4">
-              <span className="hidden sm:block h-px w-20 bg-slate-300 dark:bg-slate-700" />
-              <h2 className="font-serif text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
+              <span className="hidden sm:block h-px w-20 bg-slate-300" />
+              <h2 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight text-slate-900">
                 Hãy tham gia và trải nghiệm buổi học thử miễn phí!
               </h2>
-              <span className="hidden sm:block h-px w-20 bg-slate-300 dark:bg-slate-700" />
+              <span className="hidden sm:block h-px w-20 bg-slate-300" />
             </div>
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 max-w-2xl mx-auto leading-relaxed">
+            <p className="text-xs sm:text-sm text-slate-600 max-w-2xl mx-auto leading-relaxed">
               Nếu Quý phụ huynh cần tư vấn môn học phù hợp với độ tuổi hoặc muốn cho bé trực tiếp
               trải nghiệm phương pháp giảng dạy tại {school.name}, hãy đăng ký ngay hôm nay!
             </p>

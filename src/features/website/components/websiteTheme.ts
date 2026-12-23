@@ -44,6 +44,13 @@ export interface WebsiteThemeMeta {
   ring: string;
 }
 
+export const WEBSITE_PRESET_IMAGES = {
+  hero: "/website-presets/hero-conservatory.webp",
+  subpageBanner: "/website-presets/subpage-banner.webp",
+  aboutMission: "/website-presets/about-mission.webp",
+  aboutStudio: "/website-presets/about-studio.webp",
+} as const;
+
 export const WEBSITE_THEMES: Record<WebsiteThemeColor, WebsiteThemeMeta> = {
   emerald: {
     id: "emerald",
@@ -58,17 +65,16 @@ export const WEBSITE_THEMES: Record<WebsiteThemeColor, WebsiteThemeMeta> = {
     navActiveBg: "bg-[#09533A]",
     primaryBtn: "bg-[#0F7C58] hover:bg-[#0B6346] text-white shadow-[#0F7C58]/25",
     ctaBtn: "bg-[#B81014] hover:bg-[#960D10] text-white shadow-[#B81014]/25",
-    ctaOutline:
-      "border-[#B81014] text-[#B81014] hover:bg-[#B81014] hover:text-white dark:border-rose-400 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white",
+    ctaOutline: "border-[#B81014] text-[#B81014] hover:bg-[#B81014] hover:text-white",
     accentBg: "bg-[#0F7C58]",
-    accentText: "text-[#0D6E4E] dark:text-emerald-400",
+    accentText: "text-[#0D6E4E]",
     accentBorder: "border-[#0F7C58]",
-    headingAccentText: "text-[#B81014] dark:text-rose-400",
-    darkSurfaceAccent: "text-emerald-400",
-    darkSurfaceHover: "hover:text-emerald-300",
-    softBg: "bg-emerald-50 dark:bg-emerald-950/50",
-    softText: "text-[#0D6E4E] dark:text-emerald-300",
-    softBorder: "border-emerald-200 dark:border-emerald-800/80",
+    headingAccentText: "text-[#B81014]",
+    darkSurfaceAccent: "text-emerald-300",
+    darkSurfaceHover: "hover:text-emerald-200",
+    softBg: "bg-emerald-50",
+    softText: "text-[#0D6E4E]",
+    softBorder: "border-emerald-200",
     heroGradient: "from-[#0A3E2D] via-[#0F6146] to-[#1A2430]",
     portraitOffsetBg: "bg-[#1B315E]",
     promoBannerBg: "bg-[#0F7C58]",
@@ -94,17 +100,16 @@ export const WEBSITE_THEMES: Record<WebsiteThemeColor, WebsiteThemeMeta> = {
     navActiveBg: "bg-indigo-950",
     primaryBtn: "bg-indigo-700 hover:bg-indigo-800 text-white shadow-indigo-700/25",
     ctaBtn: "bg-rose-700 hover:bg-rose-800 text-white shadow-rose-700/25",
-    ctaOutline:
-      "border-indigo-700 text-indigo-700 hover:bg-indigo-700 hover:text-white dark:border-indigo-400 dark:text-indigo-300 dark:hover:bg-indigo-600 dark:hover:text-white",
+    ctaOutline: "border-indigo-700 text-indigo-700 hover:bg-indigo-700 hover:text-white",
     accentBg: "bg-indigo-700",
-    accentText: "text-indigo-700 dark:text-indigo-300",
+    accentText: "text-indigo-700",
     accentBorder: "border-indigo-700",
-    headingAccentText: "text-indigo-800 dark:text-indigo-300",
+    headingAccentText: "text-indigo-800",
     darkSurfaceAccent: "text-indigo-300",
     darkSurfaceHover: "hover:text-indigo-200",
-    softBg: "bg-indigo-50 dark:bg-indigo-950/50",
-    softText: "text-indigo-700 dark:text-indigo-300",
-    softBorder: "border-indigo-200 dark:border-indigo-800/80",
+    softBg: "bg-indigo-50",
+    softText: "text-indigo-700",
+    softBorder: "border-indigo-200",
     heroGradient: "from-indigo-950 via-indigo-800 to-slate-900",
     portraitOffsetBg: "bg-indigo-900",
     promoBannerBg: "bg-indigo-800",
@@ -130,17 +135,16 @@ export const WEBSITE_THEMES: Record<WebsiteThemeColor, WebsiteThemeMeta> = {
     navActiveBg: "bg-[#730B1A]",
     primaryBtn: "bg-[#A81228] hover:bg-[#8B0E20] text-white shadow-rose-700/25",
     ctaBtn: "bg-[#1B315E] hover:bg-[#132447] text-white shadow-slate-900/25",
-    ctaOutline:
-      "border-[#A81228] text-[#A81228] hover:bg-[#A81228] hover:text-white dark:border-rose-400 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white",
+    ctaOutline: "border-[#A81228] text-[#A81228] hover:bg-[#A81228] hover:text-white",
     accentBg: "bg-[#A81228]",
-    accentText: "text-[#A81228] dark:text-rose-300",
+    accentText: "text-[#A81228]",
     accentBorder: "border-[#A81228]",
-    headingAccentText: "text-[#A81228] dark:text-rose-400",
+    headingAccentText: "text-[#A81228]",
     darkSurfaceAccent: "text-rose-300",
     darkSurfaceHover: "hover:text-rose-200",
-    softBg: "bg-rose-50 dark:bg-rose-950/50",
-    softText: "text-rose-700 dark:text-rose-300",
-    softBorder: "border-rose-200 dark:border-rose-800/80",
+    softBg: "bg-rose-50",
+    softText: "text-rose-700",
+    softBorder: "border-rose-200",
     heroGradient: "from-[#4A0D18] via-[#881327] to-[#1E222B]",
     portraitOffsetBg: "bg-[#1B315E]",
     promoBannerBg: "bg-[#A81228]",
@@ -166,17 +170,16 @@ export const WEBSITE_THEMES: Record<WebsiteThemeColor, WebsiteThemeMeta> = {
     navActiveBg: "bg-amber-950",
     primaryBtn: "bg-amber-700 hover:bg-amber-800 text-white shadow-amber-700/25",
     ctaBtn: "bg-[#B81014] hover:bg-[#960D10] text-white shadow-rose-700/25",
-    ctaOutline:
-      "border-amber-700 text-amber-800 hover:bg-amber-700 hover:text-white dark:border-amber-400 dark:text-amber-300 dark:hover:bg-amber-600 dark:hover:text-white",
+    ctaOutline: "border-amber-700 text-amber-800 hover:bg-amber-700 hover:text-white",
     accentBg: "bg-amber-700",
-    accentText: "text-amber-800 dark:text-amber-300",
+    accentText: "text-amber-800",
     accentBorder: "border-amber-700",
-    headingAccentText: "text-amber-800 dark:text-amber-300",
+    headingAccentText: "text-amber-800",
     darkSurfaceAccent: "text-amber-300",
     darkSurfaceHover: "hover:text-amber-200",
-    softBg: "bg-amber-50 dark:bg-amber-950/50",
-    softText: "text-amber-800 dark:text-amber-300",
-    softBorder: "border-amber-200 dark:border-amber-800/80",
+    softBg: "bg-amber-50",
+    softText: "text-amber-800",
+    softBorder: "border-amber-200",
     heroGradient: "from-amber-950 via-amber-800 to-stone-900",
     portraitOffsetBg: "bg-stone-800",
     promoBannerBg: "bg-amber-800",
@@ -202,17 +205,16 @@ export const WEBSITE_THEMES: Record<WebsiteThemeColor, WebsiteThemeMeta> = {
     navActiveBg: "bg-sky-900",
     primaryBtn: "bg-sky-700 hover:bg-sky-800 text-white shadow-sky-700/25",
     ctaBtn: "bg-orange-700 hover:bg-orange-800 text-white shadow-orange-700/25",
-    ctaOutline:
-      "border-sky-700 text-sky-700 hover:bg-sky-700 hover:text-white dark:border-sky-400 dark:text-sky-300 dark:hover:bg-sky-600 dark:hover:text-white",
+    ctaOutline: "border-sky-700 text-sky-700 hover:bg-sky-700 hover:text-white",
     accentBg: "bg-sky-700",
-    accentText: "text-sky-700 dark:text-sky-300",
+    accentText: "text-sky-700",
     accentBorder: "border-sky-700",
-    headingAccentText: "text-sky-800 dark:text-sky-300",
+    headingAccentText: "text-sky-800",
     darkSurfaceAccent: "text-sky-300",
     darkSurfaceHover: "hover:text-sky-200",
-    softBg: "bg-sky-50 dark:bg-sky-950/50",
-    softText: "text-sky-700 dark:text-sky-300",
-    softBorder: "border-sky-200 dark:border-sky-800/80",
+    softBg: "bg-sky-50",
+    softText: "text-sky-700",
+    softBorder: "border-sky-200",
     heroGradient: "from-slate-900 via-sky-900 to-sky-700",
     portraitOffsetBg: "bg-sky-900",
     promoBannerBg: "bg-sky-700",
@@ -238,17 +240,16 @@ export const WEBSITE_THEMES: Record<WebsiteThemeColor, WebsiteThemeMeta> = {
     navActiveBg: "bg-violet-900",
     primaryBtn: "bg-violet-700 hover:bg-violet-800 text-white shadow-violet-700/25",
     ctaBtn: "bg-rose-700 hover:bg-rose-800 text-white shadow-rose-700/25",
-    ctaOutline:
-      "border-violet-700 text-violet-700 hover:bg-violet-700 hover:text-white dark:border-violet-400 dark:text-violet-300 dark:hover:bg-violet-600 dark:hover:text-white",
+    ctaOutline: "border-violet-700 text-violet-700 hover:bg-violet-700 hover:text-white",
     accentBg: "bg-violet-700",
-    accentText: "text-violet-700 dark:text-violet-300",
+    accentText: "text-violet-700",
     accentBorder: "border-violet-700",
-    headingAccentText: "text-violet-800 dark:text-violet-300",
+    headingAccentText: "text-violet-800",
     darkSurfaceAccent: "text-violet-300",
     darkSurfaceHover: "hover:text-violet-200",
-    softBg: "bg-violet-50 dark:bg-violet-950/50",
-    softText: "text-violet-700 dark:text-violet-300",
-    softBorder: "border-violet-200 dark:border-violet-800/80",
+    softBg: "bg-violet-50",
+    softText: "text-violet-700",
+    softBorder: "border-violet-200",
     heroGradient: "from-slate-950 via-violet-900 to-indigo-900",
     portraitOffsetBg: "bg-violet-950",
     promoBannerBg: "bg-violet-700",
@@ -274,32 +275,37 @@ export const CORE_VALUE_BADGE_STYLES: Record<WebsiteValueBadgeColor, string> = {
 
 export const POST_CATEGORY_LABELS: Record<
   WebsitePostCategory,
-  { label: string; badgeClass: string }
+  { label: string; badgeClass: string; publicBadgeClass: string }
 > = {
   event: {
     label: "Sự kiện",
     badgeClass:
       "bg-indigo-100 text-indigo-800 dark:bg-indigo-950/70 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800",
+    publicBadgeClass: "bg-indigo-50 text-indigo-800 border-indigo-200",
   },
   enrollment: {
     label: "Tuyển sinh & Khai giảng",
     badgeClass:
       "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800",
+    publicBadgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
   },
   recital: {
     label: "Biểu diễn & Cuộc thi",
     badgeClass:
       "bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300 border-rose-200 dark:border-rose-800",
+    publicBadgeClass: "bg-rose-50 text-rose-800 border-rose-200",
   },
   news: {
     label: "Tin tức & Kiến thức",
     badgeClass:
       "bg-sky-100 text-sky-800 dark:bg-sky-950/70 dark:text-sky-300 border-sky-200 dark:border-sky-800",
+    publicBadgeClass: "bg-sky-50 text-sky-800 border-sky-200",
   },
   notice: {
     label: "Thông báo",
     badgeClass:
       "bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-300 border-amber-200 dark:border-amber-800",
+    publicBadgeClass: "bg-amber-50 text-amber-900 border-amber-200",
   },
 };
 

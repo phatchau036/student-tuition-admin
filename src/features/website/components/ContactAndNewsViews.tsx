@@ -2,9 +2,9 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { Calendar, Clock, Mail, MapPin, Phone } from "lucide-react";
+import { ArrowRight, Calendar, Clock, Mail, MapPin, Music, Phone, Sparkles } from "lucide-react";
 import type { PublicSchoolWebsiteData, WebsitePostCategory } from "@/types/website";
-import { buildPostHref, type SiteRouteContext } from "@/lib/websiteDefaults";
+import { buildPostHref, buildSiteHref, type SiteRouteContext } from "@/lib/websiteDefaults";
 import { POST_CATEGORY_LABELS, splitPostDateBadge, type WebsiteThemeMeta } from "./websiteTheme";
 import { EditorialCardBackdrop } from "./WebsiteArtworks";
 import { SubpageHeroBanner, WebsiteSidebar } from "./WebsiteSubpageChrome";
@@ -45,28 +45,30 @@ export const NewsListPageView: React.FC<SubpageBaseProps> = ({ data, theme, rout
         coverImageUrl={profile.hero_image_url}
       />
 
-      <section className="py-10 sm:py-14 bg-white dark:bg-slate-950">
+      <section className="py-10 sm:py-14 bg-white">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-9 items-start">
           <div className="lg:col-span-8 space-y-6">
-            <div className="flex flex-wrap gap-2 pb-4 border-b border-slate-200 dark:border-slate-800">
-              {filterTabs.map((tab) => {
-                const active = catFilter === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setCatFilter(tab.id)}
-                    className={`px-3.5 py-2 rounded-sm text-xs font-bold transition cursor-pointer ${
-                      active
-                        ? `${theme.accentBg} text-white`
-                        : "bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800"
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
+            {posts.length > 0 && (
+              <div className="flex flex-wrap gap-2 pb-4 border-b border-slate-200">
+                {filterTabs.map((tab) => {
+                  const active = catFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setCatFilter(tab.id)}
+                      className={`px-3.5 py-2 rounded-sm text-xs font-bold transition cursor-pointer ${
+                        active
+                          ? `${theme.accentBg} text-white`
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {filtered.length > 0 ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
@@ -77,9 +79,9 @@ export const NewsListPageView: React.FC<SubpageBaseProps> = ({ data, theme, rout
                     <Link
                       key={post.id}
                       href={buildPostHref(post.slug, routeCtx)}
-                      className="group bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-sm overflow-hidden flex flex-col hover:shadow-md transition"
+                      className="group bg-white border border-slate-200 rounded-sm overflow-hidden flex flex-col hover:shadow-md transition"
                     >
-                      <div className="relative aspect-[16/10] bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                      <div className="relative aspect-[16/10] bg-slate-100 overflow-hidden">
                         {post.cover_image_url ? (
                           <>
                             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -111,22 +113,22 @@ export const NewsListPageView: React.FC<SubpageBaseProps> = ({ data, theme, rout
                       <div className="p-5 flex-1 flex flex-col justify-between gap-3">
                         <div className="space-y-2">
                           <span
-                            className={`inline-block px-2 py-0.5 rounded-sm text-[10px] font-bold border ${catMeta.badgeClass}`}
+                            className={`inline-block px-2 py-0.5 rounded-sm text-[10px] font-bold border ${catMeta.publicBadgeClass}`}
                           >
                             {catMeta.label}
                           </span>
-                          <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white leading-snug line-clamp-2 group-hover:underline">
+                          <h3 className="text-sm sm:text-base font-extrabold text-slate-900 leading-snug line-clamp-2 group-hover:underline">
                             {post.title}
                           </h3>
-                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-3">
+                          <p className="text-xs text-slate-600 leading-relaxed line-clamp-3">
                             {post.summary || post.content}
                           </p>
                         </div>
 
-                        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs font-bold">
+                        <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold">
                           <span className={theme.accentText}>Đọc chi tiết →</span>
                           {post.event_location && (
-                            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate max-w-[140px]">
+                            <span className="text-[11px] font-medium text-slate-500 truncate max-w-[140px]">
                               {post.event_location}
                             </span>
                           )}
@@ -136,20 +138,106 @@ export const NewsListPageView: React.FC<SubpageBaseProps> = ({ data, theme, rout
                   );
                 })}
               </div>
-            ) : (
-              <div className="p-10 rounded-sm border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-3">
+            ) : posts.length > 0 ? (
+              <div className="p-10 rounded-sm border border-dashed border-slate-300 bg-[#FAFAFA] text-center space-y-3">
                 <Calendar className="w-10 h-10 mx-auto text-slate-400" />
-                <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                <p className="text-sm font-bold text-slate-800">
                   Chưa có bài viết nào trong chuyên mục này
                 </p>
-                {catFilter !== "all" && posts.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setCatFilter("all")}
-                    className={`px-4 py-2 rounded-sm text-xs font-bold cursor-pointer ${theme.primaryBtn}`}
+                <button
+                  type="button"
+                  onClick={() => setCatFilter("all")}
+                  className={`px-4 py-2 rounded-sm text-xs font-bold cursor-pointer ${theme.primaryBtn}`}
+                >
+                  Xem tất cả bài viết ({posts.length})
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                <div className="space-y-2 pb-4 border-b border-slate-200">
+                  <h2 className="text-base font-extrabold uppercase tracking-wider text-slate-900">
+                    Hoạt động &amp; Lịch trình định kỳ tại {school.name}
+                  </h2>
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    Bên cạnh các giờ học chính khóa, {school.name} thường xuyên tổ chức các buổi
+                    giao lưu sân khấu, đánh giá năng lực và khai giảng khóa mới hàng tháng.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  {[
+                    {
+                      icon: <Calendar className="w-5 h-5" />,
+                      badge: "Hàng tháng",
+                      title: "Tuyển sinh & Khai giảng",
+                      desc: "Liên tục mở lớp căn bản và nâng cao cho các khung giờ trong tuần & cuối tuần.",
+                    },
+                    {
+                      icon: <Music className="w-5 h-5" />,
+                      badge: "Định kỳ",
+                      title: "Biểu diễn & Báo cáo học kỳ",
+                      desc: "Sân khấu giao lưu giúp học viên rèn bản lĩnh biểu diễn và chia sẻ thành quả cùng gia đình.",
+                    },
+                    {
+                      icon: <Sparkles className="w-5 h-5" />,
+                      badge: "Miễn phí",
+                      title: "Đánh giá năng lực & Học thử",
+                      desc: "Đăng ký 01 buổi trải nghiệm thực tế cùng giảng viên để nhận lộ trình học phù hợp nhất.",
+                    },
+                  ].map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="p-5 rounded-sm border border-slate-200 bg-[#F8F9FA] space-y-2.5 flex flex-col justify-between"
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`w-9 h-9 rounded-sm ${theme.softBg} ${theme.accentText} inline-flex items-center justify-center`}
+                          >
+                            {item.icon}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-sm text-[10px] font-extrabold uppercase ${theme.softBg} ${theme.softText}`}
+                          >
+                            {item.badge}
+                          </span>
+                        </div>
+                        <h3 className="text-sm font-extrabold text-slate-900">{item.title}</h3>
+                        <p className="text-xs text-slate-600 leading-relaxed">{item.desc}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="p-6 rounded-sm border border-slate-200 bg-[#FCFBF7] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="text-sm font-extrabold text-slate-900">
+                      Nhận thông báo lịch khai giảng &amp; sự kiện mới nhất
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      Liên hệ bộ phận giáo vụ {school.name} để cập nhật lịch tuyển sinh và ưu đãi
+                      học phí đang áp dụng.
+                    </p>
+                  </div>
+                  <Link
+                    href={buildSiteHref(
+                      "contact",
+                      routeCtx,
+                      profile.show_trial_form ? "dang-ky-hoc-thu" : undefined
+                    )}
+                    className={`inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-sm text-xs font-extrabold uppercase tracking-wider shrink-0 transition ${theme.ctaBtn}`}
                   >
-                    Xem tất cả bài viết ({posts.length})
-                  </button>
+                    <span>{profile.show_trial_form ? "Đăng ký nhận tin" : "Liên hệ ngay"}</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+
+                {routeCtx.isPreview && (
+                  <div className="p-3.5 rounded-sm bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium">
+                    Mẹo xem trước: Vào{" "}
+                    <strong>Quản trị cơ sở ➔ Website Trung Tâm ➔ Tin tức &amp; Sự kiện</strong> để
+                    đăng bài viết mới hoặc bấm <strong>Khởi tạo mẫu chuẩn thương mại</strong>.
+                  </div>
                 )}
               </div>
             )}
@@ -178,6 +266,7 @@ export const ContactPageView: React.FC<ContactPageViewProps> = ({
   initialProgram = "",
 }) => {
   const { school, branches, profile } = data;
+  const primaryPhone = school.phone || branches.find((b) => b.phone)?.phone || "";
   const showHoursCard = Boolean(profile.working_hours || profile.contact_email);
   const totalCards = branches.length + (showHoursCard ? 1 : 0);
   const gridCols = totalCards <= 2 ? "md:grid-cols-2" : "md:grid-cols-3";
@@ -193,49 +282,51 @@ export const ContactPageView: React.FC<ContactPageViewProps> = ({
         coverImageUrl={profile.hero_image_url}
       />
 
-      <section className="py-10 sm:py-12 bg-[#F8F9FA] dark:bg-slate-900/40">
+      <section className="py-10 sm:py-12 bg-[#F7F8FA]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
           <div className={`grid grid-cols-1 ${gridCols} gap-5`}>
-            {branches.map((br, idx) => (
-              <div
-                key={br.id}
-                className="p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-sm space-y-3 shadow-2xs"
-              >
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`px-2 py-0.5 rounded-sm text-[10px] font-extrabold uppercase text-white ${theme.accentBg}`}
-                  >
-                    {branches.length > 1 ? `Cơ sở ${idx + 1}` : "Trụ sở chính"}
-                  </span>
-                  <h2 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                    {br.name}
-                  </h2>
-                </div>
-                {br.address && (
-                  <div className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                    <MapPin className="w-4 h-4 mt-0.5 shrink-0 text-slate-400" />
-                    <span>{br.address}</span>
+            {branches.map((br, idx) => {
+              const branchPhone = br.phone || primaryPhone;
+              return (
+                <div
+                  key={br.id}
+                  className="p-6 bg-white border border-slate-200 rounded-sm space-y-3 shadow-2xs"
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-2 py-0.5 rounded-sm text-[10px] font-extrabold uppercase text-white shrink-0 ${theme.accentBg}`}
+                    >
+                      {branches.length > 1 ? `Cơ sở ${idx + 1}` : "Trụ sở chính"}
+                    </span>
+                    <h2 className="text-sm font-extrabold text-slate-900 truncate">{br.name}</h2>
                   </div>
-                )}
-                {br.phone && (
-                  <a
-                    href={`tel:${br.phone.replace(/\s+/g, "")}`}
-                    className={`flex items-center gap-2 text-xs font-extrabold ${theme.accentText} hover:underline`}
-                  >
-                    <Phone className="w-4 h-4 shrink-0" />
-                    <span>{br.phone}</span>
-                  </a>
-                )}
-              </div>
-            ))}
+                  <div className="flex items-start gap-2 text-xs text-slate-600 leading-relaxed">
+                    <MapPin className="w-4 h-4 mt-0.5 shrink-0 text-slate-400" />
+                    <span>
+                      {br.address ||
+                        "Trụ sở điều hành chính — Liên hệ hotline để được hướng dẫn cơ sở gần nhất"}
+                    </span>
+                  </div>
+                  {branchPhone && (
+                    <a
+                      href={`tel:${branchPhone.replace(/\s+/g, "")}`}
+                      className={`flex items-center gap-2 text-xs font-extrabold ${theme.accentText} hover:underline`}
+                    >
+                      <Phone className="w-4 h-4 shrink-0" />
+                      <span>{branchPhone}</span>
+                    </a>
+                  )}
+                </div>
+              );
+            })}
 
             {showHoursCard && (
-              <div className="p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-sm space-y-3 shadow-2xs">
-                <div className="text-xs font-extrabold uppercase tracking-wider text-slate-900 dark:text-white">
+              <div className="p-6 bg-white border border-slate-200 rounded-sm space-y-3 shadow-2xs">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
                   Giờ làm việc &amp; Hỗ trợ
                 </div>
                 {profile.working_hours && (
-                  <div className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300">
+                  <div className="flex items-start gap-2 text-xs text-slate-600">
                     <Clock className={`w-4 h-4 shrink-0 mt-0.5 ${theme.accentText}`} />
                     <span>{profile.working_hours}</span>
                   </div>
@@ -243,7 +334,7 @@ export const ContactPageView: React.FC<ContactPageViewProps> = ({
                 {profile.contact_email && (
                   <a
                     href={`mailto:${profile.contact_email}`}
-                    className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:underline"
+                    className="flex items-center gap-2 text-xs font-semibold text-slate-700 hover:underline"
                   >
                     <Mail className={`w-4 h-4 shrink-0 ${theme.accentText}`} />
                     <span>{profile.contact_email}</span>
@@ -254,7 +345,7 @@ export const ContactPageView: React.FC<ContactPageViewProps> = ({
           </div>
 
           {profile.map_embed_url && (
-            <div className="rounded-sm overflow-hidden border border-slate-200 dark:border-slate-800 h-72 sm:h-80 bg-slate-100 dark:bg-slate-900">
+            <div className="rounded-sm overflow-hidden border border-slate-200 h-72 sm:h-80 bg-slate-100">
               <iframe
                 src={profile.map_embed_url}
                 className="w-full h-full border-0"

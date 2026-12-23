@@ -77,7 +77,7 @@ export default function EventDetailPage({ params, searchParams }: PageProps) {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-xs font-semibold text-slate-500">
+        <div className="website-commercial min-h-screen flex items-center justify-center bg-white text-xs font-semibold text-slate-500">
           Đang tải bài viết...
         </div>
       }

@@ -112,8 +112,8 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
         </div>
       </div>
 
-      {/* 2. UTILITY BRAND HEADER */}
-      <div className="bg-white dark:bg-slate-950 border-b border-slate-200/80 dark:border-slate-800">
+      {/* 2. UTILITY BRAND HEADER (STRICT LIGHT COMMERCIAL) */}
+      <div className="bg-white border-b border-slate-200/90 text-slate-900">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4">
           <Link href={hrefFor("home")} className="flex items-center gap-3 min-w-0 group">
             {profile.logo_url ? (
@@ -122,7 +122,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                 <img
                   src={profile.logo_url}
                   alt={school.name}
-                  className="w-12 h-12 sm:w-14 sm:h-14 rounded-sm object-contain bg-white/95 p-0.5 border border-slate-200 dark:border-slate-700 shrink-0 shadow-xs"
+                  className="w-12 h-12 sm:w-14 sm:h-14 rounded-sm object-contain bg-white p-0.5 border border-slate-200 shrink-0 shadow-xs"
                 />
               </>
             ) : (
@@ -133,11 +133,14 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
               />
             )}
             <div className="min-w-0">
-              <div className="font-serif font-bold text-base sm:text-lg text-slate-900 dark:text-white tracking-tight truncate leading-tight group-hover:opacity-85 transition">
+              <div className="font-extrabold text-base sm:text-lg text-slate-900 tracking-tight truncate leading-tight group-hover:opacity-85 transition">
                 {school.name}
               </div>
               {profile.tagline && (
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5 max-w-[220px] sm:max-w-[280px]">
+                <div
+                  title={profile.tagline}
+                  className="text-[11px] text-slate-500 leading-snug line-clamp-1 mt-0.5 max-w-[230px] sm:max-w-[300px] xl:max-w-[245px]"
+                >
                   {profile.tagline}
                 </div>
               )}
@@ -145,9 +148,9 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
           </Link>
 
           {/* 3 Icon-Paired Commercial Contact Info Blocks (Desktop) */}
-          <div className="hidden xl:flex items-center gap-6 text-xs text-slate-600 dark:text-slate-300">
+          <div className="hidden xl:flex items-center gap-5 text-xs text-slate-600">
             {primaryPhone && (
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2.5 shrink-0">
                 <span
                   className={`w-8 h-8 rounded-full ${theme.softBg} ${theme.accentText} flex items-center justify-center shrink-0`}
                 >
@@ -156,11 +159,11 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                 <div className="leading-tight">
                   <a
                     href={`tel:${primaryPhone.replace(/\s+/g, "")}`}
-                    className="font-extrabold text-slate-900 dark:text-white hover:underline block"
+                    className="font-extrabold text-slate-900 hover:underline block whitespace-nowrap"
                   >
                     {primaryPhone}
                   </a>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[175px] block">
+                  <span className="text-[11px] text-slate-500 truncate max-w-[155px] block">
                     {profile.contact_email || "Tư vấn ghi danh trực tiếp"}
                   </span>
                 </div>
@@ -173,11 +176,9 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
               >
                 <MapPin className="w-4 h-4" />
               </span>
-              <div className="leading-tight max-w-[210px]">
-                <div className="font-bold text-slate-900 dark:text-white truncate">
-                  {primaryAddress}
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              <div className="leading-tight max-w-[260px]" title={primaryAddress}>
+                <div className="font-bold text-slate-900 line-clamp-1">{primaryAddress}</div>
+                <div className="text-[11px] text-slate-500 truncate">
                   {branches.length > 1
                     ? `Hệ thống ${branches.length} cơ sở đào tạo`
                     : "Cơ sở đào tạo chính quy"}
@@ -185,17 +186,15 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5 shrink-0">
               <span
                 className={`w-8 h-8 rounded-full ${theme.softBg} ${theme.accentText} flex items-center justify-center shrink-0`}
               >
                 <Clock className="w-4 h-4" />
               </span>
-              <div className="leading-tight max-w-[185px]">
-                <div className="font-bold text-slate-900 dark:text-white truncate">
-                  Giờ hoạt động
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              <div className="leading-tight max-w-[180px]">
+                <div className="font-bold text-slate-900 truncate">Giờ hoạt động</div>
+                <div className="text-[11px] text-slate-500 truncate">
                   {profile.working_hours || "Thứ 2 - CN: 08:00 - 20:30"}
                 </div>
               </div>
@@ -205,7 +204,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             <Link
               href={ctaHref}
-              className={`hidden sm:inline-flex items-center justify-center px-5 py-2.5 rounded-sm text-xs font-extrabold uppercase tracking-wider shadow-sm transition ${theme.ctaBtn}`}
+              className={`hidden sm:inline-flex items-center justify-center px-5 py-2.5 rounded-sm text-xs font-extrabold uppercase tracking-wider shadow-sm transition whitespace-nowrap ${theme.ctaBtn}`}
             >
               {ctaText}
             </Link>
@@ -240,7 +239,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                     >
                       <Link
                         href={item.href}
-                        className={`h-full pl-3.5 pr-1.5 inline-flex items-center text-[12px] font-bold tracking-wide whitespace-nowrap transition ${
+                        className={`h-full pl-3.5 pr-1.5 inline-flex items-center text-[12px] font-bold tracking-wide whitespace-nowrap transition focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset ${
                           isActive ? theme.navActiveBg : theme.navHoverBg
                         }`}
                       >
@@ -252,7 +251,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                         aria-expanded={aboutMenuOpen}
                         aria-haspopup="menu"
                         aria-label="Mở menu con Giới thiệu"
-                        className={`h-full pr-2.5 pl-1 inline-flex items-center cursor-pointer transition ${
+                        className={`h-full pr-2.5 pl-1 inline-flex items-center cursor-pointer transition focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:ring-inset ${
                           isActive ? theme.navActiveBg : theme.navHoverBg
                         }`}
                       >
@@ -357,19 +356,17 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
           </div>
         </div>
 
-        {/* Mobile Dropdown Navigation Drawer (Scrollable inside viewport) */}
+        {/* Mobile Dropdown Navigation Drawer (Scrollable inside viewport, Light Commercial) */}
         {mobileMenuOpen && (
-          <div className="lg:hidden max-h-[calc(100dvh-3rem)] overflow-y-auto bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border-b border-slate-200 dark:border-slate-800 px-4 py-4 space-y-3 shadow-xl">
-            <div className="flex flex-col divide-y divide-slate-100 dark:divide-slate-800">
+          <div className="lg:hidden max-h-[calc(100dvh-3rem)] overflow-y-auto bg-white text-slate-900 border-b border-slate-200 px-4 py-4 space-y-3 shadow-xl">
+            <div className="flex flex-col divide-y divide-slate-100">
               {navItems.map((item) => (
                 <Link
                   key={item.id}
                   href={item.href}
                   onClick={() => setMobileMenuOpen(false)}
                   className={`py-2.5 text-xs font-extrabold tracking-wide ${
-                    activeSection === item.id
-                      ? theme.accentText
-                      : "text-slate-700 dark:text-slate-200"
+                    activeSection === item.id ? theme.accentText : "text-slate-700"
                   }`}
                 >
                   {item.label}
@@ -377,22 +374,22 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
               ))}
             </div>
 
-            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
               <Link
                 href="/phu-huynh"
-                className="px-2.5 py-2 rounded-sm text-[11px] font-bold text-center border border-slate-200 dark:border-slate-700 flex items-center justify-center gap-1"
+                className="px-2.5 py-2 rounded-sm text-[11px] font-bold text-slate-700 text-center border border-slate-200 hover:bg-slate-50 flex items-center justify-center gap-1"
               >
                 <UserCheck className="w-3.5 h-3.5" /> Phụ huynh
               </Link>
               <Link
                 href="/giao-vien"
-                className="px-2.5 py-2 rounded-sm text-[11px] font-bold text-center border border-slate-200 dark:border-slate-700 flex items-center justify-center gap-1"
+                className="px-2.5 py-2 rounded-sm text-[11px] font-bold text-slate-700 text-center border border-slate-200 hover:bg-slate-50 flex items-center justify-center gap-1"
               >
                 <GraduationCap className="w-3.5 h-3.5" /> Giáo viên
               </Link>
               <Link
                 href="/admin"
-                className="px-2.5 py-2 rounded-sm text-[11px] font-bold text-center border border-slate-200 dark:border-slate-700 flex items-center justify-center gap-1"
+                className="px-2.5 py-2 rounded-sm text-[11px] font-bold text-slate-700 text-center border border-slate-200 hover:bg-slate-50 flex items-center justify-center gap-1"
               >
                 <ShieldCheck className="w-3.5 h-3.5" /> Quản trị
               </Link>

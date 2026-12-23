@@ -5,7 +5,11 @@ import Link from "next/link";
 import { Building2, Lightbulb, MapPin, Phone } from "lucide-react";
 import type { PublicSchoolWebsiteData } from "@/types/website";
 import { buildSiteHref, type SiteRouteContext } from "@/lib/websiteDefaults";
-import { CORE_VALUE_BADGE_STYLES, type WebsiteThemeMeta } from "./websiteTheme";
+import {
+  CORE_VALUE_BADGE_STYLES,
+  WEBSITE_PRESET_IMAGES,
+  type WebsiteThemeMeta,
+} from "./websiteTheme";
 import { AcademyCrestLogo, SheetMusicWatermark } from "./WebsiteArtworks";
 import { SubpageHeroBanner, WebsiteSidebar } from "./WebsiteSubpageChrome";
 
@@ -22,9 +26,16 @@ interface AboutUsPageViewProps {
 export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, routeCtx }) => {
   const { school, branches, profile } = data;
   const primaryPhoto =
-    profile.about_image_url || profile.hero_image_url || profile.gallery[0]?.url || "";
+    profile.about_image_url ||
+    profile.hero_image_url ||
+    profile.gallery[0]?.url ||
+    WEBSITE_PRESET_IMAGES.aboutMission;
   const secondaryPhoto =
-    profile.about_secondary_image_url || profile.gallery[1]?.url || profile.gallery[0]?.url || "";
+    profile.about_secondary_image_url ||
+    profile.gallery[1]?.url ||
+    profile.gallery[0]?.url ||
+    WEBSITE_PRESET_IMAGES.aboutStudio;
+  const primaryPhone = school.phone || branches.find((b) => b.phone)?.phone || "";
   const aboutParagraphs = profile.about_content
     .split(/\n+/)
     .map((p) => p.trim())
@@ -41,22 +52,18 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
         coverImageUrl={profile.hero_image_url}
       />
 
-      <section className="py-10 sm:py-14 bg-white dark:bg-slate-950">
+      <section className="py-10 sm:py-14 bg-white">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-9 items-start">
           {/* LEFT MAIN EDITORIAL COLUMN */}
           <div className="lg:col-span-8 space-y-7">
             {/* PANEL 1: EDITORIAL COVER BANNER */}
             <div className="relative overflow-hidden rounded-sm min-h-[280px] sm:min-h-[330px] bg-slate-900 text-white flex flex-col items-center justify-center p-8 sm:p-12 text-center shadow-md">
-              {primaryPhoto && (
-                <>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={primaryPhoto}
-                    alt={school.name}
-                    className="absolute inset-0 w-full h-full object-cover opacity-25 mix-blend-luminosity"
-                  />
-                </>
-              )}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={primaryPhoto}
+                alt={school.name}
+                className="absolute inset-0 w-full h-full object-cover opacity-30 mix-blend-luminosity"
+              />
               <div className={`absolute inset-0 bg-gradient-to-br ${theme.aboutCoverBg}`} />
 
               <svg
@@ -115,15 +122,17 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
                 </div>
 
                 <div className="space-y-1.5">
-                  <h2 className="font-serif text-3xl sm:text-4xl font-bold tracking-tight">
+                  <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
                     Về chúng tôi
                   </h2>
-                  <p className="font-serif text-xl sm:text-2xl text-white/95">Sứ mệnh – Tầm Nhìn</p>
+                  <p className="text-lg sm:text-xl font-semibold text-white/95 tracking-wide">
+                    Sứ mệnh — Tầm nhìn
+                  </p>
                   <div className="flex items-center justify-center gap-2.5 pt-1">
                     <span className="px-2.5 py-0.5 rounded-full bg-amber-300 text-slate-950 text-[11px] font-black uppercase tracking-wider">
                       và
                     </span>
-                    <span className="font-serif text-2xl sm:text-3xl font-bold">
+                    <span className="text-2xl sm:text-3xl font-extrabold tracking-tight">
                       Giá trị cốt lõi
                     </span>
                   </div>
@@ -140,7 +149,7 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
                   className={`md:col-span-5 ${theme.aboutMissionBg} rounded-[28px] p-6 shadow-lg space-y-3 border border-white/15`}
                 >
                   <div className="text-center space-y-1.5">
-                    <h3 className="font-serif text-2xl font-bold uppercase tracking-wide">
+                    <h3 className="text-xl sm:text-2xl font-extrabold uppercase tracking-wide">
                       Sứ mệnh
                     </h3>
                     <div className="flex items-center justify-center gap-1.5" aria-hidden="true">
@@ -158,22 +167,12 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
                 {/* Center Medallions + Lightbulb Badge */}
                 <div className="md:col-span-2 flex md:flex-col items-center justify-center gap-3 py-1">
                   <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-white overflow-hidden shadow-lg bg-slate-900 shrink-0">
-                    {primaryPhoto ? (
-                      <>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={primaryPhoto}
-                          alt="Học viên thực hành"
-                          className="w-full h-full object-cover"
-                        />
-                      </>
-                    ) : (
-                      <div
-                        className={`w-full h-full flex items-center justify-center bg-gradient-to-br ${theme.heroGradient} font-serif text-2xl font-bold`}
-                      >
-                        {school.name.charAt(0).toUpperCase()}
-                      </div>
-                    )}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={primaryPhoto}
+                      alt="Học viên thực hành"
+                      className="w-full h-full object-cover"
+                    />
                   </div>
 
                   <div className="w-11 h-11 rounded-full bg-[#F8E24B] text-slate-950 flex items-center justify-center shadow-md border-2 border-white -my-4 z-10 shrink-0">
@@ -181,22 +180,12 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
                   </div>
 
                   <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-white overflow-hidden shadow-lg bg-slate-900 shrink-0">
-                    {secondaryPhoto ? (
-                      <>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={secondaryPhoto}
-                          alt="Không gian học tập"
-                          className="w-full h-full object-cover"
-                        />
-                      </>
-                    ) : (
-                      <div
-                        className={`w-full h-full flex items-center justify-center ${theme.crestBg} font-serif text-xs font-bold uppercase tracking-widest px-2 text-center`}
-                      >
-                        {school.code || "ACADEMY"}
-                      </div>
-                    )}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={secondaryPhoto}
+                      alt="Không gian học tập"
+                      className="w-full h-full object-cover"
+                    />
                   </div>
                 </div>
 
@@ -204,7 +193,7 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
                   className={`md:col-span-5 ${theme.aboutVisionBg} rounded-[28px] p-6 shadow-lg space-y-3 border border-white/15`}
                 >
                   <div className="text-center space-y-1.5">
-                    <h3 className="font-serif text-2xl font-bold uppercase tracking-wide">
+                    <h3 className="text-xl sm:text-2xl font-extrabold uppercase tracking-wide">
                       Tầm nhìn
                     </h3>
                     <div className="flex items-center justify-center gap-1.5" aria-hidden="true">
@@ -232,24 +221,12 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
                   <div className="md:col-span-4 flex flex-col items-center">
                     <div className="relative">
                       <div className="w-40 h-40 sm:w-44 sm:h-44 rounded-full border-4 border-white/90 overflow-hidden shadow-xl bg-slate-900">
-                        {primaryPhoto ? (
-                          <>
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={primaryPhoto}
-                              alt={`Đội ngũ ${school.name}`}
-                              className="w-full h-full object-cover grayscale contrast-110"
-                            />
-                          </>
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center bg-slate-900/70">
-                            <AcademyCrestLogo
-                              name={school.name}
-                              sizeClass="w-20 h-20"
-                              bgClass={theme.crestBg}
-                            />
-                          </div>
-                        )}
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={primaryPhoto}
+                          alt={`Đội ngũ ${school.name}`}
+                          className="w-full h-full object-cover grayscale contrast-110"
+                        />
                       </div>
                       <div className="w-10 h-10 rounded-full bg-[#F8E24B] text-slate-950 flex items-center justify-center shadow-md border-2 border-white absolute -top-1 left-2">
                         <Lightbulb className="w-5 h-5" />
@@ -259,7 +236,7 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
 
                   <div className="md:col-span-8 space-y-4">
                     <div className="space-y-1.5">
-                      <h3 className="font-serif text-2xl sm:text-3xl font-bold uppercase tracking-wide">
+                      <h3 className="text-2xl sm:text-3xl font-extrabold uppercase tracking-wide">
                         Giá trị cốt lõi
                       </h3>
                       <div className="flex gap-1" aria-hidden="true">
@@ -299,25 +276,25 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
 
             {/* PANEL 4: CÂU CHUYỆN TRUNG TÂM (WARM IVORY DROP-CAP EDITORIAL STORY) */}
             {aboutParagraphs.length > 0 && (
-              <div className="p-6 sm:p-8 rounded-sm bg-[#FCFBF7] dark:bg-slate-900 border border-[#EAE5D8] dark:border-slate-800 space-y-5">
+              <div className="p-6 sm:p-8 rounded-sm bg-[#FCFBF7] border border-[#EAE5D8] space-y-5">
                 <div className="space-y-2">
                   <div
                     className={`text-[11px] font-bold uppercase tracking-[0.2em] ${theme.accentText}`}
                   >
                     Câu chuyện &amp; Triết lý đào tạo
                   </div>
-                  <h3 className="font-serif text-2xl font-bold text-slate-900 dark:text-white">
+                  <h3 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">
                     {profile.about_title || `Hành trình của ${school.name}`}
                   </h3>
                 </div>
 
-                <div className="space-y-4 text-sm text-slate-700 dark:text-slate-300 leading-7">
+                <div className="space-y-4 text-sm text-slate-700 leading-7">
                   {aboutParagraphs.map((para, idx) => (
                     <p
                       key={idx}
                       className={
                         idx === 0
-                          ? "first-letter:float-left first-letter:font-serif first-letter:text-5xl first-letter:font-bold first-letter:mr-3 first-letter:leading-none first-letter:text-slate-900 dark:first-letter:text-white"
+                          ? "first-letter:float-left first-letter:text-5xl first-letter:font-extrabold first-letter:mr-3 first-letter:leading-none first-letter:text-slate-900"
                           : ""
                       }
                     >
@@ -327,16 +304,18 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
                 </div>
 
                 {profile.stats.length > 0 && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-[#E8E2D4] dark:border-slate-800">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-[#E8E2D4]">
                     {profile.stats.map((st, idx) => (
                       <div
                         key={idx}
-                        className="text-center p-3 bg-white dark:bg-slate-950 rounded-sm border border-slate-200/70 dark:border-slate-800"
+                        className="text-center p-3 bg-white rounded-sm border border-slate-200/80"
                       >
-                        <div className={`font-serif text-2xl font-bold ${theme.accentText}`}>
+                        <div
+                          className={`text-2xl font-extrabold tracking-tight ${theme.accentText}`}
+                        >
                           {st.value}
                         </div>
-                        <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 mt-0.5">
+                        <div className="text-[11px] font-semibold text-slate-600 mt-0.5">
                           {st.label}
                         </div>
                       </div>
@@ -347,11 +326,11 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
             )}
 
             {/* HỆ THỐNG CƠ SỞ ĐÀO TẠO */}
-            <div className="p-6 rounded-sm border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+            <div className="p-6 rounded-sm border border-slate-200 bg-white space-y-4">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <div className="flex items-center gap-2">
                   <Building2 className={`w-5 h-5 ${theme.accentText}`} />
-                  <h3 className="text-base font-extrabold uppercase tracking-wide text-slate-900 dark:text-white">
+                  <h3 className="text-base font-extrabold uppercase tracking-wide text-slate-900">
                     Hệ thống cơ sở đào tạo ({branches.length})
                   </h3>
                 </div>
@@ -367,31 +346,35 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
                 </Link>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {branches.map((br, idx) => (
-                  <div
-                    key={br.id}
-                    className="p-4 rounded-sm bg-[#F8F9FA] dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 space-y-1.5"
-                  >
-                    <div className="text-xs font-extrabold text-slate-900 dark:text-white">
-                      {branches.length > 1 ? `Cơ sở ${idx + 1} — ${br.name}` : br.name}
-                    </div>
-                    {br.address && (
-                      <div className="flex items-start gap-1.5 text-xs text-slate-600 dark:text-slate-300">
-                        <MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-400" />
-                        <span>{br.address}</span>
+                {branches.map((br, idx) => {
+                  const branchPhone = br.phone || primaryPhone;
+                  return (
+                    <div
+                      key={br.id}
+                      className="p-4 rounded-sm bg-[#F8F9FA] border border-slate-200/90 space-y-1.5"
+                    >
+                      <div className="text-xs font-extrabold text-slate-900">
+                        {branches.length > 1 ? `Cơ sở ${idx + 1} — ${br.name}` : br.name}
                       </div>
-                    )}
-                    {br.phone && (
-                      <a
-                        href={`tel:${br.phone.replace(/\s+/g, "")}`}
-                        className={`inline-flex items-center gap-1.5 text-xs font-bold ${theme.accentText} hover:underline`}
-                      >
-                        <Phone className="w-3.5 h-3.5" />
-                        <span>{br.phone}</span>
-                      </a>
-                    )}
-                  </div>
-                ))}
+                      <div className="flex items-start gap-1.5 text-xs text-slate-600 leading-relaxed">
+                        <MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-400" />
+                        <span>
+                          {br.address ||
+                            "Trụ sở điều hành chính — Liên hệ hotline để được hướng dẫn cơ sở gần nhất"}
+                        </span>
+                      </div>
+                      {branchPhone && (
+                        <a
+                          href={`tel:${branchPhone.replace(/\s+/g, "")}`}
+                          className={`inline-flex items-center gap-1.5 text-xs font-bold ${theme.accentText} hover:underline`}
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                          <span>{branchPhone}</span>
+                        </a>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>

@@ -3,6 +3,7 @@
  * khi trung tâm chưa tải ảnh riêng (100% offline, sắc nét ở mọi độ phân giải).
  */
 import React from "react";
+import { WEBSITE_PRESET_IMAGES } from "./websiteTheme";
 
 export const AcademyCrestLogo: React.FC<{
   name: string;
@@ -27,7 +28,7 @@ export const AcademyCrestLogo: React.FC<{
         <circle cx="32" cy="32" r="26" fill="none" stroke="currentColor" strokeWidth="1.2" />
         <path d="M16 42 C24 22, 40 22, 48 42" fill="none" stroke="currentColor" strokeWidth="1.2" />
       </svg>
-      <span className="font-serif font-bold text-lg leading-none tracking-tight relative z-10">
+      <span className="font-extrabold text-base sm:text-lg leading-none tracking-tight relative z-10">
         {monogram}
       </span>
       <span className="text-[7px] uppercase tracking-[0.22em] opacity-85 mt-0.5 relative z-10 font-semibold">
@@ -36,137 +37,6 @@ export const AcademyCrestLogo: React.FC<{
     </div>
   );
 };
-
-/** Họa tiết khuông nhạc + phím đàn nghệ thuật phủ mờ trên Hero Banner khi chưa upload ảnh bìa */
-export const ConservatoryHeroArtwork: React.FC = () => (
-  <svg
-    viewBox="0 0 1440 540"
-    preserveAspectRatio="xMidYMid slice"
-    className="absolute inset-0 w-full h-full pointer-events-none select-none"
-    aria-hidden="true"
-  >
-    <defs>
-      <radialGradient id="heroWarmGlow" cx="76%" cy="38%" r="52%">
-        <stop offset="0%" stopColor="#F5C451" stopOpacity="0.24" />
-        <stop offset="55%" stopColor="#15966B" stopOpacity="0.1" />
-        <stop offset="100%" stopColor="#0F172A" stopOpacity="0" />
-      </radialGradient>
-      <linearGradient id="pianoFade" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.16" />
-        <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.03" />
-      </linearGradient>
-    </defs>
-
-    <rect width="1440" height="540" fill="url(#heroWarmGlow)" />
-
-    {/* Sweeping acoustic staff waves */}
-    <g stroke="#FFFFFF" strokeOpacity="0.11" fill="none" strokeWidth="1.2">
-      {[0, 14, 28, 42, 56].map((dy) => (
-        <path
-          key={dy}
-          d={`M -40 ${310 + dy} C 320 ${190 + dy}, 720 ${440 + dy}, 1480 ${220 + dy}`}
-        />
-      ))}
-    </g>
-
-    {/* Stylized grand piano keys silhouette on the right */}
-    <g transform="translate(860, 70) rotate(-14)">
-      <rect
-        x="0"
-        y="0"
-        width="540"
-        height="340"
-        rx="14"
-        fill="url(#pianoFade)"
-        stroke="#FFFFFF"
-        strokeOpacity="0.14"
-      />
-      {Array.from({ length: 12 }).map((_, i) => (
-        <rect
-          key={`w-${i}`}
-          x={24 + i * 41}
-          y="24"
-          width="36"
-          height="290"
-          rx="4"
-          fill="#FFFFFF"
-          fillOpacity="0.12"
-        />
-      ))}
-      {[0, 1, 3, 4, 5, 7, 8, 10].map((i) => (
-        <rect
-          key={`b-${i}`}
-          x={48 + i * 41}
-          y="24"
-          width="24"
-          height="176"
-          rx="3"
-          fill="#0B1220"
-          fillOpacity="0.65"
-          stroke="#F5C451"
-          strokeOpacity="0.22"
-        />
-      ))}
-    </g>
-
-    {/* Subtle golden rings & treble accent */}
-    <circle cx="1220" cy="110" r="140" fill="none" stroke="#F5C451" strokeOpacity="0.12" />
-    <circle cx="1220" cy="110" r="92" fill="none" stroke="#FFFFFF" strokeOpacity="0.08" />
-  </svg>
-);
-
-/** Họa tiết tinh tế cho Subpage Breadcrumb Hero Banner (gợi cảm hứng phím đàn & đường cong violin) */
-export const SubpageHeaderArtwork: React.FC = () => (
-  <svg
-    viewBox="0 0 1200 220"
-    preserveAspectRatio="xMaxYMid slice"
-    className="absolute inset-0 w-full h-full pointer-events-none select-none"
-    aria-hidden="true"
-  >
-    <defs>
-      <linearGradient id="subHeroWarm" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0%" stopColor="#1E2329" stopOpacity="1" />
-        <stop offset="52%" stopColor="#262C34" stopOpacity="0.82" />
-        <stop offset="100%" stopColor="#5C3B22" stopOpacity="0.35" />
-      </linearGradient>
-    </defs>
-    <rect width="1200" height="220" fill="url(#subHeroWarm)" />
-
-    {/* Curved acoustic instrument silhouette + staff lines on the right */}
-    <g transform="translate(650, -35) rotate(12)" opacity="0.22">
-      {Array.from({ length: 11 }).map((_, idx) => (
-        <rect
-          key={idx}
-          x={idx * 42}
-          y="30"
-          width="36"
-          height="230"
-          rx="3"
-          fill="#FFFFFF"
-          fillOpacity="0.22"
-        />
-      ))}
-      {[0, 1, 3, 4, 5, 7, 8].map((idx) => (
-        <rect
-          key={`bk-${idx}`}
-          x={25 + idx * 42}
-          y="30"
-          width="22"
-          height="135"
-          rx="2"
-          fill="#0F172A"
-          fillOpacity="0.85"
-        />
-      ))}
-    </g>
-
-    <g stroke="#F5C451" strokeOpacity="0.22" fill="none" strokeWidth="1.5">
-      <path d="M520 190 C 700 40, 920 200, 1220 55" />
-      <path d="M540 205 C 720 60, 940 215, 1220 75" />
-      <ellipse cx="860" cy="115" rx="150" ry="62" transform="rotate(-15 860 115)" />
-    </g>
-  </svg>
-);
 
 /** Họa tiết khuông nhạc chìm trên các panel biên tập Về Chúng Tôi */
 export const SheetMusicWatermark: React.FC<{ className?: string }> = ({
@@ -197,7 +67,7 @@ export const SheetMusicWatermark: React.FC<{ className?: string }> = ({
   </svg>
 );
 
-/** Nền minh họa nghệ thuật cho thẻ Chương trình / Bài viết khi chưa upload ảnh */
+/** Nền nhiếp ảnh học viện phủ màu thương hiệu cho thẻ Chương trình / Bài viết khi chưa upload ảnh */
 export const EditorialCardBackdrop: React.FC<{
   title: string;
   accentGradient: string;
@@ -206,14 +76,21 @@ export const EditorialCardBackdrop: React.FC<{
   <div
     className={`w-full h-full bg-gradient-to-br ${accentGradient} relative overflow-hidden flex flex-col justify-end p-5 text-white`}
   >
-    <SheetMusicWatermark className="text-white opacity-15" />
+    {/* eslint-disable-next-line @next/next/no-img-element */}
+    <img
+      src={WEBSITE_PRESET_IMAGES.aboutStudio}
+      alt=""
+      aria-hidden="true"
+      className="absolute inset-0 w-full h-full object-cover opacity-25 mix-blend-luminosity"
+    />
+    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/35 to-transparent" />
     <div className="relative z-10 space-y-1">
       {subtitle && (
-        <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/80">
+        <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-300/95">
           {subtitle}
         </div>
       )}
-      <div className="font-serif text-xl font-bold leading-snug line-clamp-2 drop-shadow-xs">
+      <div className="text-lg sm:text-xl font-extrabold leading-snug line-clamp-2 tracking-tight drop-shadow-xs">
         {title}
       </div>
     </div>

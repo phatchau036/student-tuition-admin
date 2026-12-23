@@ -12,7 +12,11 @@
   --font-geist-mono:
     ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
     monospace;
-  --font-editorial-serif: Georgia, Cambria, "Times New Roman", Times, serif;
+  --font-editorial-serif: "Cambria", "Times New Roman", "Noto Serif", "Liberation Serif", serif;
+}
+
+.website-commercial {
+  color-scheme: light;
 }
 
 .dark {
