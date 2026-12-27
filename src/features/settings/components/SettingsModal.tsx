@@ -146,6 +146,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = (props) => {
         <div className="p-5 sm:p-6 overflow-y-auto flex-1">
           {s.activeTab === "training" && (
             <TrainingScheduleTab
+              schoolId={props.schoolId}
+              branches={props.branches}
+              onEditBranch={props.onEditBranch}
+              onCreateBranch={props.onCreateBranch}
               subjects={s.catalog.subjects}
               newSubjectName={s.catalog.newSubjectName}
               newSubjectColor={s.catalog.newSubjectColor}

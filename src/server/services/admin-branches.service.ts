@@ -8,7 +8,7 @@
  */
 import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
-import { getAdminFromRequest } from "@/lib/authHelper";
+import { clearDomainCache, getAdminFromRequest } from "@/lib/authHelper";
 import { seedNewBranchCatalogs } from "@/server/settings/schoolCatalogSync";
 import { createLogger } from "@/lib/logger";
 
@@ -150,12 +150,20 @@ export async function handleAdminBranchesPost(req: Request) {
       );
     }
 
-    // Kiểm tra trùng tên trong cùng tổ chức
-    const checkName = await db.execute({
-      sql: "SELECT id FROM schools WHERE LOWER(name) = ? AND (id = ? OR parent_school_id = ?)",
-      args: [cleanName.toLowerCase(), rootSchoolId, rootSchoolId],
+    // Kiểm tra trùng tên trong cùng tổ chức (so sánh bằng JS vì LOWER() của SQLite không hạ chữ hoa tiếng Việt có dấu)
+    const orgSchoolsForPost = await db.execute({
+      sql: "SELECT id, name FROM schools WHERE id = ? OR parent_school_id = ?",
+      args: [rootSchoolId, rootSchoolId],
     });
-    if (checkName.rows.length > 0) {
+    const cleanNameLower = cleanName.toLocaleLowerCase("vi");
+    if (
+      orgSchoolsForPost.rows.some(
+        (r) =>
+          String(r.name || "")
+            .trim()
+            .toLocaleLowerCase("vi") === cleanNameLower
+      )
+    ) {
       return NextResponse.json(
         {
           success: false,
@@ -265,6 +273,184 @@ export async function handleAdminBranchesPost(req: Request) {
     });
   } catch (error: unknown) {
     log.error("Branches POST Error:", { error: error });
+    return NextResponse.json(
+      { success: false, message: (error as Error).message || "Internal Server Error" },
+      { status: 500 }
+    );
+  }
+}
+
+// PATCH /api/admin/branches - Đổi tên, mã, địa chỉ & hotline cơ sở/chi nhánh trong cùng tổ chức
+export async function handleAdminBranchesPatch(req: Request) {
+  try {
+    await initDb();
+    const db = getDb();
+    const admin = await getAdminFromRequest(req);
+
+    if (!admin) {
+      return NextResponse.json(
+        { success: false, message: "Phiên đăng nhập không hợp lệ!" },
+        { status: 401 }
+      );
+    }
+
+    if (
+      admin.is_owner !== 1 &&
+      !admin.permissions.includes("*") &&
+      !admin.permissions.includes("settings.manage")
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Chỉ Chủ Cơ Sở hoặc tài khoản có quyền cài đặt mới được sửa thông tin cơ sở!",
+        },
+        { status: 403 }
+      );
+    }
+
+    const body = await req.json();
+    const targetId = String(body?.id || "").trim();
+    const rawName = String(body?.name ?? "").trim();
+    const rawCode = String(body?.code ?? "")
+      .trim()
+      .toUpperCase();
+    const cleanAddress = String(body?.address ?? "")
+      .trim()
+      .slice(0, 300);
+    const cleanPhone = String(body?.phone ?? "")
+      .trim()
+      .slice(0, 30);
+
+    if (!targetId) {
+      return NextResponse.json(
+        { success: false, message: "Thiếu mã định danh cơ sở cần cập nhật!" },
+        { status: 400 }
+      );
+    }
+
+    if (!rawName) {
+      return NextResponse.json(
+        { success: false, message: "Vui lòng nhập tên cơ sở / chi nhánh!" },
+        { status: 400 }
+      );
+    }
+
+    if (rawName.length > 120) {
+      return NextResponse.json(
+        { success: false, message: "Tên cơ sở quá dài (tối đa 120 ký tự)!" },
+        { status: 400 }
+      );
+    }
+
+    if (cleanPhone && !/^[0-9+\-().\s]{6,30}$/.test(cleanPhone)) {
+      return NextResponse.json(
+        { success: false, message: "Số điện thoại / hotline không hợp lệ!" },
+        { status: 400 }
+      );
+    }
+
+    // Xác định phạm vi tổ chức của admin hiện tại (chống sửa chéo trung tâm khác)
+    const adminSchoolRes = await db.execute({
+      sql: "SELECT id, parent_school_id FROM schools WHERE id = ?",
+      args: [admin.school_id],
+    });
+    const rootSchoolId = adminSchoolRes.rows[0]?.parent_school_id
+      ? String(adminSchoolRes.rows[0].parent_school_id)
+      : String(admin.school_id);
+
+    const targetRes = await db.execute({
+      sql: `SELECT id, name, code, address, phone,
+                   (SELECT COUNT(*) FROM students st
+                    WHERE (st.school_id = s.id OR (s.id = 'school-default' AND (st.school_id IS NULL OR st.school_id = '' OR st.school_id = 'school-default')))
+                      AND (st.status = 'studying' OR st.status IS NULL OR st.status = '')) as active_student_count,
+                   (SELECT COUNT(*) FROM teachers tc
+                    WHERE tc.school_id = s.id OR (s.id = 'school-default' AND (tc.school_id IS NULL OR tc.school_id = '' OR tc.school_id = 'school-default'))) as teacher_count
+            FROM schools s
+            WHERE s.id = ? AND (s.id = ? OR s.parent_school_id = ? OR (s.id = ? AND s.parent_school_id IS NULL))
+            LIMIT 1`,
+      args: [targetId, rootSchoolId, rootSchoolId, admin.school_id],
+    });
+
+    if (targetRes.rows.length === 0) {
+      return NextResponse.json(
+        { success: false, message: "Không tìm thấy cơ sở này trong phạm vi tổ chức của bạn!" },
+        { status: 403 }
+      );
+    }
+
+    const existing = targetRes.rows[0];
+    const cleanCode = rawCode || String(existing.code || "").toUpperCase();
+
+    if (!/^[A-Z0-9_-]{2,32}$/.test(cleanCode)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Mã cơ sở chỉ gồm chữ không dấu, số, dấu gạch ngang/gạch dưới (2–32 ký tự)!",
+        },
+        { status: 400 }
+      );
+    }
+
+    // Kiểm tra trùng mã code trên toàn hệ thống
+    const dupCode = await db.execute({
+      sql: "SELECT id FROM schools WHERE UPPER(code) = ? AND id != ? LIMIT 1",
+      args: [cleanCode, targetId],
+    });
+    if (dupCode.rows.length > 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: `Mã chi nhánh "${cleanCode}" đã tồn tại! Vui lòng chọn mã khác.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    // Kiểm tra trùng tên trong cùng tổ chức (so sánh bằng JS vì LOWER() của SQLite không hạ chữ hoa tiếng Việt có dấu)
+    const orgSchoolsForPatch = await db.execute({
+      sql: "SELECT id, name FROM schools WHERE id != ? AND (id = ? OR parent_school_id = ?)",
+      args: [targetId, rootSchoolId, rootSchoolId],
+    });
+    const rawNameLower = rawName.toLocaleLowerCase("vi");
+    if (
+      orgSchoolsForPatch.rows.some(
+        (r) =>
+          String(r.name || "")
+            .trim()
+            .toLocaleLowerCase("vi") === rawNameLower
+      )
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: `Tên chi nhánh "${rawName}" đã tồn tại trong tổ chức! Vui lòng chọn tên khác.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    await db.execute({
+      sql: "UPDATE schools SET name = ?, code = ?, address = ?, phone = ? WHERE id = ?",
+      args: [rawName, cleanCode, cleanAddress, cleanPhone, targetId],
+    });
+
+    clearDomainCache();
+
+    return NextResponse.json({
+      success: true,
+      message: `Đã cập nhật thông tin cơ sở "${rawName}" (${cleanCode}) thành công!`,
+      branch: {
+        id: targetId,
+        name: rawName,
+        code: cleanCode,
+        address: cleanAddress,
+        phone: cleanPhone,
+        active_student_count: Number(existing.active_student_count || 0),
+        teacher_count: Number(existing.teacher_count || 0),
+      },
+    });
+  } catch (error: unknown) {
+    log.error("Branches PATCH Error:", { error: error });
     return NextResponse.json(
       { success: false, message: (error as Error).message || "Internal Server Error" },
       { status: 500 }

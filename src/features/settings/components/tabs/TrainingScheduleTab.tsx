@@ -7,8 +7,15 @@ import { DAYS_OF_WEEK } from "@/lib/types";
 import { Calendar, ChevronDown, Clock, Edit2, Plus, Trash2, Users, X } from "lucide-react";
 import { SubjectCatalogSection } from "./SubjectCatalogSection";
 import { OperatingHoursSection } from "./OperatingHoursSection";
+import { BranchInfoSection } from "./BranchInfoSection";
+import type { SchoolBranchSummary } from "../../types";
 
 interface TrainingScheduleTabProps {
+  schoolId?: string;
+  branches?: SchoolBranchSummary[];
+  onEditBranch?: (branch: SchoolBranchSummary) => void;
+  onCreateBranch?: () => void;
+
   subjects: Subject[];
   newSubjectName: string;
   newSubjectColor: string;
@@ -81,6 +88,16 @@ export function TrainingScheduleTab(props: TrainingScheduleTabProps) {
 
   return (
     <div className="space-y-5 w-full">
+      {/* Card 0: Thông tin cơ sở & Chi nhánh (Đổi tên, mã, địa chỉ, hotline) */}
+      {props.branches && props.branches.length > 0 && props.onEditBranch && (
+        <BranchInfoSection
+          branches={props.branches}
+          currentSchoolId={props.schoolId}
+          onEditBranch={props.onEditBranch}
+          onCreateBranch={props.onCreateBranch}
+        />
+      )}
+
       {/* Card 1: Danh mục Môn học */}
       <SubjectCatalogSection
         subjects={props.subjects}

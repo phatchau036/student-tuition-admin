@@ -33,6 +33,7 @@ import { QuickAuditModal } from "@/features/tuition/components/QuickAuditModal";
 import { ClassroomScheduleMatrix } from "@/features/schedule/components/ClassroomScheduleMatrix";
 import { AdminAiAssistantModal } from "@/features/ai/components/AdminAiAssistantModal";
 import { CreateBranchModal } from "@/features/dashboard/components/CreateBranchModal";
+import { EditBranchModal } from "@/features/dashboard/components/EditBranchModal";
 import { ParentFeedbackInboxModal } from "@/features/dashboard/components/ParentFeedbackInboxModal";
 import { DashboardSidebar, AdminSection } from "@/features/dashboard/components/DashboardSidebar";
 import {
@@ -141,6 +142,7 @@ export default function Dashboard() {
   const [isAppInfoModalOpen, setIsAppInfoModalOpen] = useState(false);
   const [isExcelImportModalOpen, setIsExcelImportModalOpen] = useState(false);
   const [isCreateBranchModalOpen, setIsCreateBranchModalOpen] = useState(false);
+  const [branchToEdit, setBranchToEdit] = useState<DashboardSchoolBranch | null>(null);
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
   const [isParentInboxOpen, setIsParentInboxOpen] = useState(false);
   const [parentFeedbackUnreadCount, setParentFeedbackUnreadCount] = useState(0);
@@ -498,6 +500,16 @@ export default function Dashboard() {
       return [...prev, newBranch];
     });
     handleSwitchBranch(newBranch);
+  };
+
+  const handleBranchUpdated = (updated: DashboardSchoolBranch) => {
+    setAvailableSchools((prev) =>
+      prev.map((s) => (s.id === updated.id ? { ...s, ...updated } : s))
+    );
+    if (currentSchool?.id === updated.id) {
+      setCurrentSchool((prev) => (prev ? { ...prev, ...updated } : updated));
+    }
+    setSettingsSyncVersion((v) => v + 1);
   };
 
   const handleAdminLogout = async () => {
@@ -1162,6 +1174,7 @@ export default function Dashboard() {
         availableSchools={availableSchools}
         onSwitchBranch={handleSwitchBranch}
         onOpenCreateBranch={() => setIsCreateBranchModalOpen(true)}
+        onOpenEditBranch={(sch) => setBranchToEdit(sch)}
         onOpenAppInfoModal={() => setIsAppInfoModalOpen(true)}
         hasPerm={hasPerm}
         isOwner={adminUser?.is_owner === 1}
@@ -1401,6 +1414,9 @@ export default function Dashboard() {
             sidebarUnpaidCount={sidebarUnpaidCount}
             selectedMonth={selectedMonth}
             currentSchool={currentSchool}
+            availableSchools={availableSchools}
+            onOpenEditBranch={(sch) => setBranchToEdit(sch)}
+            onOpenCreateBranch={() => setIsCreateBranchModalOpen(true)}
             adminUser={adminUser}
             hasPerm={hasPerm}
             students={students}
@@ -1673,6 +1689,15 @@ export default function Dashboard() {
         isOpen={isCreateBranchModalOpen}
         onClose={() => setIsCreateBranchModalOpen(false)}
         onCreated={handleBranchCreated}
+      />
+
+      {/* Edit Branch Modal */}
+      <EditBranchModal
+        key={`edit-branch-${branchToEdit?.id || "closed"}-${branchToEdit?.name || ""}-${branchToEdit?.code || ""}-${branchToEdit?.address || ""}-${branchToEdit?.phone || ""}`}
+        isOpen={Boolean(branchToEdit)}
+        branch={branchToEdit}
+        onClose={() => setBranchToEdit(null)}
+        onUpdated={handleBranchUpdated}
       />
     </div>
   );

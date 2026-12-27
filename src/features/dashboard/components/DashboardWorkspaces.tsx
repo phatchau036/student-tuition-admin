@@ -102,6 +102,9 @@ interface DashboardWorkspacesProps {
   sidebarUnpaidCount: number;
   selectedMonth: string;
   currentSchool: DashboardSchoolBranch | null;
+  availableSchools?: DashboardSchoolBranch[];
+  onOpenEditBranch?: (branch: DashboardSchoolBranch) => void;
+  onOpenCreateBranch?: () => void;
   adminUser: SchoolAdmin | null;
   hasPerm: (permKey: string) => boolean;
   students: Student[];
@@ -131,6 +134,9 @@ export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
   sidebarUnpaidCount,
   selectedMonth,
   currentSchool,
+  availableSchools = [],
+  onOpenEditBranch,
+  onOpenCreateBranch,
   adminUser,
   hasPerm,
   students,
@@ -399,6 +405,9 @@ export const DashboardWorkspaces: React.FC<DashboardWorkspacesProps> = ({
               initialSubjects={schoolSettings.subjects}
               initialSchedulePresets={schoolSettings.schedulePresets}
               schoolId={currentSchool?.id}
+              branches={availableSchools}
+              onEditBranch={onOpenEditBranch}
+              onCreateBranch={onOpenCreateBranch}
             />
           ))}
 

@@ -18,9 +18,10 @@ import {
 } from "lucide-react";
 import type { PublicSchoolWebsiteData, WebsiteSiteSection } from "@/types/website";
 import { buildSiteHref, type SiteRouteContext } from "@/lib/websiteDefaults";
-import type { WebsiteThemeMeta } from "./websiteTheme";
+import { stripOuterQuotes, type WebsiteThemeMeta } from "./websiteTheme";
 import { AcademyCrestLogo } from "./WebsiteArtworks";
 import { WebsiteSelect } from "./WebsiteSelect";
+import { buildWebsiteSocialChannels, WebsiteSocialLogoList } from "./WebsiteSocialIcons";
 
 interface WebsiteFooterAndDockProps {
   data: PublicSchoolWebsiteData;
@@ -99,12 +100,8 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
     }
   };
 
-  const socialItems = [
-    profile.facebook_url ? { label: "Facebook", href: profile.facebook_url, short: "FB" } : null,
-    profile.zalo_url ? { label: "Zalo OA", href: profile.zalo_url, short: "Zalo" } : null,
-    profile.youtube_url ? { label: "YouTube", href: profile.youtube_url, short: "YT" } : null,
-    profile.tiktok_url ? { label: "TikTok", href: profile.tiktok_url, short: "TT" } : null,
-  ].filter((x): x is { label: string; href: string; short: string } => x !== null);
+  const socialChannels = buildWebsiteSocialChannels(profile);
+  const cleanPhilosophyQuote = stripOuterQuotes(profile.philosophy_quote);
 
   return (
     <>
@@ -348,7 +345,7 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
             </h3>
             <blockquote className="space-y-1.5">
               <p className="italic text-slate-200 leading-relaxed">
-                &ldquo;{profile.philosophy_quote}&rdquo;
+                &ldquo;{cleanPhilosophyQuote}&rdquo;
               </p>
               <cite className={`block not-italic ${theme.darkSurfaceAccent} font-semibold`}>
                 — {profile.philosophy_author || school.name}
@@ -406,69 +403,67 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
                 <p className="text-slate-300">{profile.working_hours}</p>
               </div>
             )}
+
+            {socialChannels.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-white/10">
+                <div className={`font-bold ${theme.darkSurfaceAccent}`}>Kênh kết nối</div>
+                <WebsiteSocialLogoList channels={socialChannels} variant="compact" />
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Bottom Copyright & Social Bar */}
+        {/* Bottom Copyright Bar */}
         <div className="bg-white text-slate-600 border-t border-slate-200">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
             <p>
               © {new Date().getFullYear()} <strong className="text-slate-900">{school.name}</strong>
               . Bảo lưu mọi quyền.
             </p>
-            {socialItems.length > 0 && (
-              <div className="flex items-center gap-2">
-                {socialItems.map((s) => (
-                  <a
-                    key={s.label}
-                    href={s.href}
-                    target="_blank"
-                    rel="noreferrer"
-                    title={s.label}
-                    className={`px-2.5 py-1 rounded-sm text-[11px] font-bold text-white transition ${theme.accentBg} hover:opacity-90`}
-                  >
-                    {s.short}
-                  </a>
-                ))}
-              </div>
+            {primaryPhone && (
+              <a
+                href={`tel:${primaryPhone.replace(/\s+/g, "")}`}
+                className="font-semibold text-slate-700 hover:underline xl:pr-14"
+              >
+                Hotline tư vấn: {primaryPhone}
+              </a>
             )}
           </div>
         </div>
       </footer>
 
-      {/* DESKTOP FLOATING CONVERSION DOCK (xl+ only so it never covers CTAs inside 1152px container) */}
+      {/* DESKTOP FLOATING CONVERSION & SOCIAL DOCK (xl+ only so it never covers CTAs inside 1152px container) */}
       <div className="hidden xl:flex fixed right-4 bottom-6 z-40 flex-col items-center gap-2.5">
         {primaryPhone && (
           <a
             href={`tel:${primaryPhone.replace(/\s+/g, "")}`}
             title={`Gọi Hotline: ${primaryPhone}`}
-            className="w-11 h-11 rounded-full bg-[#D62828] hover:bg-[#B21F1F] text-white shadow-lg flex items-center justify-center transition hover:scale-105"
+            aria-label={`Gọi Hotline: ${primaryPhone}`}
+            className="group relative w-11 h-11 rounded-full bg-[#D62828] hover:bg-[#B21F1F] text-white shadow-lg flex items-center justify-center transition duration-150 hover:scale-105 ring-2 ring-white/25"
           >
             <Phone className="w-5 h-5" />
+            <span className="pointer-events-none opacity-0 group-hover:opacity-100 -translate-x-1 group-hover:translate-x-0 transition absolute right-full mr-2.5 px-2.5 py-1 rounded-sm bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-md">
+              Hotline: {primaryPhone}
+            </span>
           </a>
         )}
-        {profile.zalo_url && (
-          <a
-            href={profile.zalo_url}
-            target="_blank"
-            rel="noreferrer"
-            title="Nhắn tin Zalo tư vấn"
-            className="w-11 h-11 rounded-full bg-[#0068FF] hover:bg-[#0055D4] text-white shadow-lg flex items-center justify-center text-[11px] font-black transition hover:scale-105"
-          >
-            Zalo
-          </a>
-        )}
+        <WebsiteSocialLogoList channels={socialChannels} variant="dock" />
         <Link
           href={ctaHref}
           title={ctaLabel}
-          className={`w-11 h-11 rounded-full ${theme.accentBg} text-white shadow-lg flex items-center justify-center transition hover:scale-105`}
+          aria-label={ctaLabel}
+          className={`group relative w-11 h-11 rounded-full ${theme.accentBg} text-white shadow-lg flex items-center justify-center transition duration-150 hover:scale-105 ring-2 ring-white/25`}
         >
           <MessageCircle className="w-5 h-5" />
+          <span className="pointer-events-none opacity-0 group-hover:opacity-100 -translate-x-1 group-hover:translate-x-0 transition absolute right-full mr-2.5 px-2.5 py-1 rounded-sm bg-slate-900 text-white text-[11px] font-bold whitespace-nowrap shadow-md">
+            {ctaLabel}
+          </span>
         </Link>
         <button
           type="button"
           onClick={scrollToTop}
           title="Lên đầu trang"
+          aria-label="Lên đầu trang"
           className="w-10 h-10 rounded-full bg-slate-700/90 hover:bg-slate-800 text-white shadow-md flex items-center justify-center transition cursor-pointer"
         >
           <ArrowUp className="w-4 h-4" />

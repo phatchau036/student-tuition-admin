@@ -24,7 +24,7 @@
 | Endpoint | Methods | Xác thực & Quyền tối thiểu | Mô tả |
 |---|---|---|---|
 | `/api/admin/auth` | `GET`, `POST` | Public (`POST` login) / Admin (`GET` check & refresh perms) | Đăng nhập `/admin`, kiểm tra phiên & đồng bộ quyền RBAC mới nhất |
-| `/api/admin/branches` | `GET`, `POST` | Admin (`GET`: cùng tổ chức; `POST`: tạo chi nhánh) | Liệt kê & tạo chi nhánh dưới cùng `parent_school_id` |
+| `/api/admin/branches` | `GET`, `POST`, `PATCH` | Admin (`GET`: cùng tổ chức; `POST`/`PATCH`: Chủ cơ sở hoặc `settings.manage`) | Liệt kê, tạo & sửa thông tin (tên, mã, địa chỉ, hotline) chi nhánh trong cùng `parent_school_id` |
 | `/api/admin/change-password` | `POST` | School Admin | Đổi mật khẩu tài khoản Admin (hủy mọi token cũ do đổi `pwdHash`) |
 | `/api/admin/check-ip` | `GET` | Public | Kiểm tra IP client so với `allowed_ips` của cơ sở |
 | `/api/admin/roles` | `GET`, `POST`, `DELETE` | `staff.manage` | Quản lý nhóm quyền & ma trận phân quyền RBAC |
@@ -121,3 +121,4 @@
 | 2026-12-01 | Bổ sung `POST /api/reconciliation/summary` (gán thủ công/bỏ qua/khôi phục giao dịch SePay) & cập nhật hợp đồng Fail-Closed / Dry-Run cho `/api/sepay/webhook` | Main Agent |
 | 2026-12-05 | Bổ sung `GET /api/tuition-override`, mở quyền đọc `GET /api/teachers` cho các vai trò tác nghiệp (`/admin`), trả đủ `receipt_number`, `school_id`, `class_name` (makeups) & bảo toàn trường ẩn khi cập nhật | Main Agent |
 | 2026-12-23 | Bổ sung 5 endpoint Website Giới Thiệu Trung Tâm (`/api/site/public`, `/api/site/leads`, `/api/site/media/[schoolId]/[filename]`, `/api/admin/site`, `/api/admin/site/upload`), mở rộng `/api/resolve-domain?ask=` cho Caddy On-Demand TLS & siết cô lập tên miền theo tổ chức trên toàn bộ API | Main Agent |
+| 2026-12-27 | Bổ sung `PATCH /api/admin/branches` (đổi tên, mã, địa chỉ & hotline cơ sở/chi nhánh kèm kiểm tra quyền `settings.manage`, cô lập tổ chức `parent_school_id`, chống trùng tên/mã & xóa cache tên miền) | Main Agent |

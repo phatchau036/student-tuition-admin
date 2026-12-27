@@ -20,7 +20,7 @@ import {
   resolveSlideHref,
   type SiteRouteContext,
 } from "@/lib/websiteDefaults";
-import { WEBSITE_PRESET_IMAGES, type WebsiteThemeMeta } from "./websiteTheme";
+import { stripOuterQuotes, WEBSITE_PRESET_IMAGES, type WebsiteThemeMeta } from "./websiteTheme";
 import { EditorialCardBackdrop } from "./WebsiteArtworks";
 import { WebsiteGalleryLightbox } from "./WebsiteGalleryLightbox";
 
@@ -331,7 +331,7 @@ export const SchoolWebsiteHome: React.FC<SchoolWebsiteHomeProps> = ({
             <div className="pt-6 border-t border-slate-200/80 text-center max-w-3xl mx-auto space-y-3.5">
               <div className={`w-10 h-0.5 ${theme.accentBg} mx-auto`} />
               <h2 className="text-xl sm:text-2xl lg:text-[28px] font-extrabold tracking-tight text-slate-900 leading-snug">
-                &ldquo;{profile.philosophy_quote}&rdquo;
+                &ldquo;{stripOuterQuotes(profile.philosophy_quote)}&rdquo;
               </h2>
               <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
                 {profile.tagline} — Đồng hành khơi mở tư duy sáng tạo, bản lĩnh sân khấu và niềm vui

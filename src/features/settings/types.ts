@@ -13,6 +13,16 @@ import type {
 
 export type SettingsTabId = "training" | "tuition" | "payment" | "zalo";
 
+export interface SchoolBranchSummary {
+  id: string;
+  name: string;
+  code: string;
+  address?: string;
+  phone?: string;
+  active_student_count?: number;
+  teacher_count?: number;
+}
+
 export interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -51,6 +61,9 @@ export interface SettingsModalProps {
   initialSubjects?: Subject[];
   initialSchedulePresets?: SchedulePreset[];
   schoolId?: string;
+  branches?: SchoolBranchSummary[];
+  onEditBranch?: (branch: SchoolBranchSummary) => void;
+  onCreateBranch?: () => void;
   syncVersion?: number;
 }
 

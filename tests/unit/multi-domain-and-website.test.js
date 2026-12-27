@@ -105,6 +105,7 @@ const { POST: parentPost } = require("../../src/app/api/parent/route.ts");
 const { GET: sitePublicGet } = require("../../src/app/api/site/public/route.ts");
 const { POST: siteLeadsPost } = require("../../src/app/api/site/leads/route.ts");
 const { GET: adminSiteGet, POST: adminSitePost } = require("../../src/app/api/admin/site/route.ts");
+const { PATCH: adminBranchesPatch } = require("../../src/app/api/admin/branches/route.ts");
 const {
   POST: adminSiteUploadPost,
   DELETE: adminSiteUploadDelete,
@@ -805,4 +806,142 @@ test("websiteDefaults & URL sanitizers: chuẩn hóa URL đa trang, chặn open-
     cleanMapEmbedUrl('<iframe src="https://www.google.com/maps/embed?pb=!1m18"></iframe>'),
     "https://www.google.com/maps/embed?pb=!1m18"
   );
+});
+
+test("Real-SQLite E2E: PATCH /api/admin/branches edits name/code/address/phone with strict org isolation & validation", async () => {
+  const ctx = await createIsolatedDbContext();
+  try {
+    const { db } = ctx;
+    await db.execute({
+      sql: `INSERT INTO schools (id, name, code, address, phone, parent_school_id)
+            VALUES ('org-a1', 'Hồng Ân', 'TT-HA', '', '0939488539', NULL),
+                   ('org-a2', 'Hồng Ân Bến Tre', 'CN-02', '251 Nguyễn Văn Tư', '0939488539', 'org-a1'),
+                   ('org-b1', 'Trung Tâm Khác', 'TT-KH', '99 Trần Phú', '0901222333', NULL)`,
+      args: [],
+    });
+    await db.execute({
+      sql: `INSERT INTO admin_roles (id, school_id, name, description, permissions_json)
+            VALUES ('role-view', 'org-a1', 'Chỉ xem', '', '["students.view"]')`,
+      args: [],
+    });
+    await db.execute({
+      sql: `INSERT INTO school_admins (id, school_id, username, password, full_name, is_owner, is_active, role_id)
+            VALUES ('adm-owner-a', 'org-a1', 'owner_a', 'OwnerPass1!', 'Chủ A', 1, 1, NULL),
+                   ('adm-staff-a', 'org-a1', 'staff_a', 'StaffPass1!', 'NV A', 0, 1, 'role-view')`,
+      args: [],
+    });
+
+    const loginRes = async (username, password) => {
+      const r = await adminAuthPost(
+        new Request("http://localhost/api/admin/auth", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username, password }),
+        })
+      );
+      const j = await r.json();
+      assert.equal(r.status, 200);
+      return j.token;
+    };
+
+    const ownerToken = await loginRes("owner_a", "OwnerPass1!");
+    const staffToken = await loginRes("staff_a", "StaffPass1!");
+
+    const patchBranch = (token, payload) =>
+      adminBranchesPatch(
+        new Request("http://localhost/api/admin/branches", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(payload),
+        })
+      );
+
+    // 1) Staff without settings.manage -> 403
+    const deniedStaff = await patchBranch(staffToken, {
+      id: "org-a1",
+      name: "Hack Name",
+      code: "TT-HA",
+    });
+    assert.equal(deniedStaff.status, 403);
+
+    // 2) Cross-org isolation: owner of Org A cannot edit Org B branch -> 403
+    const deniedCrossOrg = await patchBranch(ownerToken, {
+      id: "org-b1",
+      name: "Hacked B",
+      code: "TT-KH",
+    });
+    assert.equal(deniedCrossOrg.status, 403);
+
+    // 3) Duplicate code -> 400
+    const dupCode = await patchBranch(ownerToken, {
+      id: "org-a1",
+      name: "Hồng Ân Trụ Sở",
+      code: "CN-02",
+    });
+    assert.equal(dupCode.status, 400);
+
+    // 4) Duplicate name within org -> 400
+    const dupName = await patchBranch(ownerToken, {
+      id: "org-a1",
+      name: "Hồng Ân Bến Tre",
+      code: "TT-HA",
+    });
+    assert.equal(dupName.status, 400);
+
+    // 5) Valid root branch rename + address + phone update -> 200
+    const okRoot = await patchBranch(ownerToken, {
+      id: "org-a1",
+      name: "Hồng Ân Music - CS1",
+      code: "TT-HA1",
+      address: "100 Lê Lợi, Q.1, TP.HCM",
+      phone: "0939488539",
+    });
+    assert.equal(okRoot.status, 200);
+    const okRootJson = await okRoot.json();
+    assert.equal(okRootJson.branch.name, "Hồng Ân Music - CS1");
+    assert.equal(okRootJson.branch.code, "TT-HA1");
+    assert.equal(okRootJson.branch.address, "100 Lê Lợi, Q.1, TP.HCM");
+
+    // 6) Valid child branch edit -> 200 and persisted in DB
+    const okChild = await patchBranch(ownerToken, {
+      id: "org-a2",
+      name: "Hồng Ân Bến Tre - CS2",
+      code: "CN-BT2",
+      address: "251 Nguyễn Văn Tư, P. Bến Tre, Vĩnh Long",
+      phone: "0939488540",
+    });
+    assert.equal(okChild.status, 200);
+    const row = (
+      await db.execute({
+        sql: "SELECT name, code, address, phone FROM schools WHERE id = 'org-a2'",
+        args: [],
+      })
+    ).rows[0];
+    assert.equal(String(row.name), "Hồng Ân Bến Tre - CS2");
+    assert.equal(String(row.code), "CN-BT2");
+    assert.equal(String(row.address), "251 Nguyễn Văn Tư, P. Bến Tre, Vĩnh Long");
+    assert.equal(String(row.phone), "0939488540");
+
+    // 7) Invalid phone / blank name -> 400
+    assert.equal(
+      (await patchBranch(ownerToken, { id: "org-a1", name: "  ", code: "TT-HA1" })).status,
+      400
+    );
+    assert.equal(
+      (
+        await patchBranch(ownerToken, {
+          id: "org-a1",
+          name: "Hồng Ân",
+          code: "TT-HA1",
+          phone: "<script>alert(1)</script>",
+        })
+      ).status,
+      400
+    );
+  } finally {
+    await ctx.cleanup();
+  }
 });

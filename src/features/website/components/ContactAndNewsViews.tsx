@@ -9,6 +9,7 @@ import { POST_CATEGORY_LABELS, splitPostDateBadge, type WebsiteThemeMeta } from 
 import { EditorialCardBackdrop } from "./WebsiteArtworks";
 import { SubpageHeroBanner, WebsiteSidebar } from "./WebsiteSubpageChrome";
 import { TrialRegistrationSection } from "./TrialRegistrationSection";
+import { buildWebsiteSocialChannels, WebsiteSocialLogoList } from "./WebsiteSocialIcons";
 
 interface SubpageBaseProps {
   data: PublicSchoolWebsiteData;
@@ -314,7 +315,10 @@ export const ContactPageView: React.FC<ContactPageViewProps> = ({
 }) => {
   const { school, branches, profile } = data;
   const primaryPhone = school.phone || branches.find((b) => b.phone)?.phone || "";
-  const showHoursCard = Boolean(profile.working_hours || profile.contact_email);
+  const socialChannels = buildWebsiteSocialChannels(profile);
+  const showHoursCard = Boolean(
+    profile.working_hours || profile.contact_email || socialChannels.length > 0
+  );
   const totalCards = branches.length + (showHoursCard ? 1 : 0);
   const gridCols = totalCards <= 2 ? "md:grid-cols-2" : "md:grid-cols-3";
 
@@ -386,6 +390,12 @@ export const ContactPageView: React.FC<ContactPageViewProps> = ({
                     <Mail className={`w-4 h-4 shrink-0 ${theme.accentText}`} />
                     <span>{profile.contact_email}</span>
                   </a>
+                )}
+                {socialChannels.length > 0 && (
+                  <div className="pt-2 border-t border-slate-100 space-y-2">
+                    <div className="text-[11px] font-bold text-slate-500">Kênh kết nối</div>
+                    <WebsiteSocialLogoList channels={socialChannels} variant="compact" />
+                  </div>
                 )}
               </div>
             )}

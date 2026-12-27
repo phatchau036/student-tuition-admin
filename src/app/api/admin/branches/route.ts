@@ -4,6 +4,7 @@
  */
 import {
   handleAdminBranchesGet,
+  handleAdminBranchesPatch,
   handleAdminBranchesPost,
 } from "@/server/services/admin-branches.service";
 
@@ -13,4 +14,8 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   return handleAdminBranchesPost(req);
+}
+
+export async function PATCH(req: Request) {
+  return handleAdminBranchesPatch(req);
 }

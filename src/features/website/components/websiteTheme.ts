@@ -370,3 +370,11 @@ export function splitPostDateBadge(raw?: string): { monthLabel: string; dayLabel
   }
   return { monthLabel: "TIN MỚI", dayLabel: "★" };
 }
+
+/** Gỡ dấu ngoặc kép thừa ở hai đầu câu trích dẫn để tránh hiển thị lặp (""...""). */
+export function stripOuterQuotes(raw?: string): string {
+  return String(raw || "")
+    .trim()
+    .replace(/^["'“”‘’«»]+|["'“”‘’«»]+$/g, "")
+    .trim();
+}

@@ -13,6 +13,7 @@ import {
   HelpCircle,
   PanelLeftClose,
   PanelLeftOpen,
+  Pencil,
   Plus,
   Settings2,
   Users,
@@ -34,6 +35,7 @@ interface DashboardSidebarProps {
   availableSchools: DashboardSchoolBranch[];
   onSwitchBranch: (school: DashboardSchoolBranch) => void;
   onOpenCreateBranch: () => void;
+  onOpenEditBranch?: (school: DashboardSchoolBranch) => void;
   onOpenAppInfoModal: () => void;
   hasPerm: (permKey: string) => boolean;
   isOwner: boolean;
@@ -55,6 +57,7 @@ export const DashboardSidebar: React.FC<DashboardSidebarProps> = ({
   availableSchools,
   onSwitchBranch,
   onOpenCreateBranch,
+  onOpenEditBranch,
   onOpenAppInfoModal,
   hasPerm,
   isOwner,
@@ -217,23 +220,45 @@ export const DashboardSidebar: React.FC<DashboardSidebarProps> = ({
               <div className="max-h-52 overflow-y-auto space-y-0.5">
                 {availableSchools.map((sch) => {
                   const isActive = currentSchool?.id === sch.id;
+                  const canManageBranches = isOwner || hasPerm("settings.manage");
                   return (
-                    <button
+                    <div
                       key={sch.id}
-                      type="button"
-                      onClick={() => {
-                        setBranchMenuOpen(false);
-                        onSwitchBranch(sch);
-                      }}
-                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition cursor-pointer ${
+                      className={`flex items-center gap-1 rounded-xl transition ${
                         isActive
-                          ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 font-semibold"
+                          ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"
                           : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                       }`}
                     >
-                      <span className="truncate">{sch.name}</span>
-                      {isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBranchMenuOpen(false);
+                          onSwitchBranch(sch);
+                        }}
+                        className={`flex-1 min-w-0 flex items-center justify-between gap-2 px-2.5 py-2 text-xs text-left cursor-pointer ${
+                          isActive ? "font-semibold" : ""
+                        }`}
+                      >
+                        <span className="truncate">{sch.name}</span>
+                        {isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                      {canManageBranches && onOpenEditBranch && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setBranchMenuOpen(false);
+                            onOpenEditBranch(sch);
+                          }}
+                          title={`Đổi tên & sửa địa chỉ "${sch.name}"`}
+                          aria-label={`Sửa thông tin ${sch.name}`}
+                          className="p-1.5 mr-1 rounded-lg text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-white/80 dark:hover:bg-slate-700/70 transition cursor-pointer shrink-0"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>
