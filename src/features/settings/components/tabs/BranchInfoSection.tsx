@@ -1,7 +1,8 @@
 "use client";
 
 import React from "react";
-import { Building2, MapPin, Pencil, Phone, Plus } from "lucide-react";
+import { Building2, MapPin, Navigation, Pencil, Phone, Plus } from "lucide-react";
+import { buildBranchDirectionsUrl } from "@/lib/websiteDefaults";
 import type { SchoolBranchSummary } from "../../types";
 
 interface BranchInfoSectionProps {
@@ -103,15 +104,32 @@ export const BranchInfoSection: React.FC<BranchInfoSectionProps> = ({
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-2">
-                    <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    {br.phone ? (
-                      <span className="font-mono text-slate-600 dark:text-slate-300">
-                        {br.phone}
-                      </span>
-                    ) : (
-                      <span className="text-slate-400">Chưa nhập hotline</span>
-                    )}
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      {br.phone ? (
+                        <span className="font-mono text-slate-600 dark:text-slate-300">
+                          {br.phone}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">Chưa nhập hotline</span>
+                      )}
+                    </div>
+                    {(() => {
+                      const dirUrl = buildBranchDirectionsUrl(br);
+                      if (!dirUrl) return null;
+                      return (
+                        <a
+                          href={dirUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                        >
+                          <Navigation className="w-3 h-3" />
+                          <span>{br.map_embed_url ? "Bản đồ tùy chỉnh" : "Xem Google Maps"}</span>
+                        </a>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>

@@ -19,6 +19,13 @@
   color-scheme: light;
 }
 
+html:has(.website-commercial),
+body:has(.website-commercial) {
+  color-scheme: light;
+  background: #ffffff;
+  color: #0f172a;
+}
+
 .dark {
   color-scheme: dark;
   --background: #020617;

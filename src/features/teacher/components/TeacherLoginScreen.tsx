@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { GraduationCap, Phone, Lock, Eye, EyeOff, ArrowRight } from "lucide-react";
 
 interface TeacherLoginScreenProps {
@@ -105,9 +106,24 @@ export const TeacherLoginScreen: React.FC<TeacherLoginScreenProps> = ({
         </button>
       </form>
 
-      <p className="pt-1 text-center text-[11px] text-slate-400 dark:text-slate-500">
-        Nếu số điện thoại chưa có tài khoản, vui lòng liên hệ Quản trị cơ sở để được cấp quyền.
-      </p>
+      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-center space-y-2">
+        <p className="text-[11px] text-slate-400 dark:text-slate-500">
+          Nếu số điện thoại chưa có tài khoản, vui lòng liên hệ Quản trị cơ sở để được cấp quyền.
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs font-medium text-indigo-600 dark:text-indigo-400">
+          <Link href="/" className="hover:underline">
+            ← Trang chủ
+          </Link>
+          <span className="text-slate-300 dark:text-slate-700">·</span>
+          <Link href="/phu-huynh" className="hover:underline">
+            Cổng Phụ huynh
+          </Link>
+          <span className="text-slate-300 dark:text-slate-700">·</span>
+          <Link href="/admin" className="hover:underline">
+            Quản trị
+          </Link>
+        </div>
+      </div>
     </div>
   );
 };

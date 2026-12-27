@@ -279,3 +279,93 @@ export function buildDisciplinesTicker(
           ];
   return source.map((s) => s.trim().toUpperCase()).join("  ·  ");
 }
+
+function isSafeGoogleMapsHttpsUrl(raw?: string | null): string {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol !== "https:") return "";
+    if (parsed.username || parsed.password) return "";
+    const host = parsed.hostname.toLowerCase();
+    const isGoogleMaps =
+      host === "maps.google.com" ||
+      ((host === "google.com" || host === "www.google.com") &&
+        parsed.pathname.toLowerCase().startsWith("/maps"));
+    return isGoogleMaps ? parsed.toString() : "";
+  } catch {
+    return "";
+  }
+}
+
+export interface BranchMapSource {
+  address?: string;
+  map_embed_url?: string;
+  is_root?: boolean;
+}
+
+/** Trả về URL nhúng iframe Google Maps an toàn cho chi nhánh (ưu tiên URL riêng → URL dự phòng tổ chức ở cơ sở gốc → tự định vị theo địa chỉ). */
+export function buildBranchMapEmbedUrl(
+  branch: BranchMapSource,
+  orgFallbackMapUrl?: string
+): string {
+  const custom = isSafeGoogleMapsHttpsUrl(branch.map_embed_url);
+  if (custom) return custom;
+  if (branch.is_root && orgFallbackMapUrl) {
+    const fallback = isSafeGoogleMapsHttpsUrl(orgFallbackMapUrl);
+    if (fallback) return fallback;
+  }
+  const addr = String(branch.address || "").trim();
+  if (!addr) return "";
+  return `https://maps.google.com/maps?q=${encodeURIComponent(addr)}&t=&z=16&ie=UTF8&iwloc=&output=embed`;
+}
+
+/** Trả về link mở trực tiếp Google Maps để chỉ đường tới chi nhánh. */
+export function buildBranchDirectionsUrl(branch: BranchMapSource): string {
+  const addr = String(branch.address || "").trim();
+  if (addr) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`;
+  }
+  const custom = isSafeGoogleMapsHttpsUrl(branch.map_embed_url);
+  if (custom) {
+    try {
+      const parsed = new URL(custom);
+      const q = parsed.searchParams.get("q") || parsed.searchParams.get("query");
+      if (q && q.trim()) {
+        return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q.trim())}`;
+      }
+      if (!parsed.pathname.toLowerCase().includes("/embed")) {
+        return custom;
+      }
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+/**
+ * Gỡ ký hiệu Markdown cơ bản (`##`, `###`, `**`, `*`, `- `) để hiển thị gọn trên card tóm tắt,
+ * footer và thẻ `<meta description>` (thuần JS, dùng chung cho cả Server & Client Component).
+ */
+export function stripMarkdownForPreview(raw?: string | null): string {
+  if (!raw) return "";
+  return String(raw)
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) =>
+      line
+        .trim()
+        .replace(/^#{1,6}\s+/, "")
+        .replace(/^[-*•]\s+/, "")
+        .replace(/^\d+[.)]\s+/, "")
+    )
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/(^|\s)\*([^*\n]+)\*(?=\s|[.,!?;:]|$)/g, "$1$2")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}

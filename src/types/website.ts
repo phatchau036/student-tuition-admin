@@ -175,6 +175,7 @@ export interface PublicSchoolBranch {
   code: string;
   address: string;
   phone: string;
+  map_embed_url?: string;
   is_root: boolean;
 }
 

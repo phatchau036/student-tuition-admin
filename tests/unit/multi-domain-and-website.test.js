@@ -85,11 +85,14 @@ const {
   slugifyVi,
 } = require("../../src/lib/domainScope.ts");
 const {
+  buildBranchDirectionsUrl,
+  buildBranchMapEmbedUrl,
   buildDisciplinesTicker,
   buildPostHref,
   buildSiteHref,
   normalizeWebsiteSectionSlug,
   resolveSlideHref,
+  stripMarkdownForPreview,
 } = require("../../src/lib/websiteDefaults.ts");
 const {
   cleanExternalUrl,
@@ -925,7 +928,7 @@ test("Real-SQLite E2E: PATCH /api/admin/branches edits name/code/address/phone w
     assert.equal(String(row.address), "251 Nguyễn Văn Tư, P. Bến Tre, Vĩnh Long");
     assert.equal(String(row.phone), "0939488540");
 
-    // 7) Invalid phone / blank name -> 400
+    // 7) Invalid phone / blank name / malicious Google Maps URL -> 400
     assert.equal(
       (await patchBranch(ownerToken, { id: "org-a1", name: "  ", code: "TT-HA1" })).status,
       400
@@ -941,7 +944,120 @@ test("Real-SQLite E2E: PATCH /api/admin/branches edits name/code/address/phone w
       ).status,
       400
     );
+    assert.equal(
+      (
+        await patchBranch(ownerToken, {
+          id: "org-a2",
+          name: "Hồng Ân Bến Tre - CS2",
+          code: "CN-BT2",
+          address: "251 Nguyễn Văn Tư, P. Bến Tre, Vĩnh Long",
+          phone: "0939488540",
+          map_embed_url: "https://maps.google.com.evil.com/phish",
+        })
+      ).status,
+      400
+    );
+
+    // 8) Valid Google Maps iframe snippet saved & returned via /api/site/public
+    const withMap = await patchBranch(ownerToken, {
+      id: "org-a2",
+      name: "Hồng Ân Bến Tre - CS2",
+      code: "CN-BT2",
+      address: "251 Nguyễn Văn Tư, P. Bến Tre, Vĩnh Long",
+      phone: "0939488540",
+      map_embed_url: '<iframe src="https://www.google.com/maps/embed?pb=!1m18"></iframe>',
+    });
+    assert.equal(withMap.status, 200);
+    const withMapJson = await withMap.json();
+    assert.equal(withMapJson.branch.map_embed_url, "https://www.google.com/maps/embed?pb=!1m18");
+
+    // Omitting map_embed_url preserves stored value
+    const omitMap = await patchBranch(ownerToken, {
+      id: "org-a2",
+      name: "Hồng Ân Bến Tre - CS2",
+      code: "CN-BT2",
+      address: "251 Nguyễn Văn Tư, P. Bến Tre, Vĩnh Long",
+      phone: "0939488540",
+    });
+    assert.equal(omitMap.status, 200);
+    assert.equal(
+      (await omitMap.json()).branch.map_embed_url,
+      "https://www.google.com/maps/embed?pb=!1m18"
+    );
+
+    // Public API exposes branches[].map_embed_url
+    const pubRes = await sitePublicGet(
+      new Request("http://localhost/api/site/public?school_id=org-a1&preview=1")
+    );
+    const pubJson = await pubRes.json();
+    assert.equal(pubRes.status, 200);
+    const pubCs2 = pubJson.data.branches.find((b) => b.id === "org-a2");
+    assert.equal(pubCs2.map_embed_url, "https://www.google.com/maps/embed?pb=!1m18");
+
+    // Empty string clears map_embed_url
+    const clearMap = await patchBranch(ownerToken, {
+      id: "org-a2",
+      name: "Hồng Ân Bến Tre - CS2",
+      code: "CN-BT2",
+      address: "251 Nguyễn Văn Tư, P. Bến Tre, Vĩnh Long",
+      phone: "0939488540",
+      map_embed_url: "",
+    });
+    assert.equal(clearMap.status, 200);
+    assert.equal((await clearMap.json()).branch.map_embed_url, "");
   } finally {
     await ctx.cleanup();
   }
+});
+
+test("buildBranchMapEmbedUrl & buildBranchDirectionsUrl: ưu tiên URL riêng, dự phòng trụ sở chính và tự định vị theo địa chỉ", () => {
+  const custom = "https://www.google.com/maps/embed?pb=!1m18";
+  const orgFallback = "https://www.google.com/maps/embed?pb=!1m99";
+
+  // 1) Custom URL always wins
+  assert.equal(
+    buildBranchMapEmbedUrl(
+      { address: "123 Lê Lợi", map_embed_url: custom, is_root: true },
+      orgFallback
+    ),
+    custom
+  );
+  // 2) Root falls back to org map URL when branch map is blank
+  assert.equal(
+    buildBranchMapEmbedUrl({ address: "", map_embed_url: "", is_root: true }, orgFallback),
+    orgFallback
+  );
+  // 3) Child branch ignores org fallback and auto-generates from address
+  assert.equal(
+    buildBranchMapEmbedUrl(
+      { address: "251 Nguyễn Văn Tư, Bến Tre", map_embed_url: "", is_root: false },
+      orgFallback
+    ),
+    "https://maps.google.com/maps?q=251%20Nguy%E1%BB%85n%20V%C4%83n%20T%C6%B0%2C%20B%E1%BA%BFn%20Tre&t=&z=16&ie=UTF8&iwloc=&output=embed"
+  );
+  // 4) Malicious URL is ignored cleanly
+  assert.equal(
+    buildBranchMapEmbedUrl({
+      address: "",
+      map_embed_url: "https://maps.google.com.evil.com/phish",
+      is_root: false,
+    }),
+    ""
+  );
+  // 5) Directions URL prioritizes address or ?q= param
+  assert.equal(
+    buildBranchDirectionsUrl({ address: "251 Nguyễn Văn Tư" }),
+    "https://www.google.com/maps/search/?api=1&query=251%20Nguy%E1%BB%85n%20V%C4%83n%20T%C6%B0"
+  );
+  assert.equal(buildBranchDirectionsUrl({ address: "", map_embed_url: custom }), "");
+});
+
+test("stripMarkdownForPreview gỡ sạch ##, ###, **bold**, *italic* và dấu gạch đầu dòng", () => {
+  const sample =
+    "## GIỚI THIỆU TRUNG TÂM\n\n- Giảm đến **20% học phí** khi đăng ký\n*Học thử* miễn phí!\n\n1. Bước một";
+  assert.equal(
+    stripMarkdownForPreview(sample),
+    "GIỚI THIỆU TRUNG TÂM Giảm đến 20% học phí khi đăng ký Học thử miễn phí! Bước một"
+  );
+  assert.equal(stripMarkdownForPreview(""), "");
 });

@@ -116,7 +116,7 @@ export const WebsiteSelect: React.FC<WebsiteSelectProps> = ({
                       : "text-slate-700 hover:bg-slate-50"
                   }`}
                 >
-                  <span className="truncate">{opt.label}</span>
+                  <span className="leading-snug text-left">{opt.label}</span>
                   {selected && <Check className="w-3.5 h-3.5 text-slate-700 shrink-0" />}
                 </button>
               </li>

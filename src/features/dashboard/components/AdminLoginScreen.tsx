@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import Link from "next/link";
 import { ArrowRight, BookOpen, Eye, EyeOff, Lock, User } from "lucide-react";
 
 interface AdminLoginScreenProps {
@@ -101,10 +102,23 @@ export function AdminLoginScreen({
           </button>
         </form>
 
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 text-center">
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 text-center space-y-2.5">
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Chưa có tài khoản? Liên hệ Chủ cơ sở để được cấp quyền truy cập.
           </p>
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs font-medium text-indigo-600 dark:text-indigo-400">
+            <Link href="/" className="hover:underline">
+              ← Trang chủ
+            </Link>
+            <span className="text-slate-300 dark:text-slate-700">·</span>
+            <Link href="/phu-huynh" className="hover:underline">
+              Cổng Phụ huynh
+            </Link>
+            <span className="text-slate-300 dark:text-slate-700">·</span>
+            <Link href="/giao-vien" className="hover:underline">
+              Cổng Giáo viên
+            </Link>
+          </div>
         </div>
       </div>
     </div>

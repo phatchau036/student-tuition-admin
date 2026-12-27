@@ -19,6 +19,7 @@ export interface SchoolBranchSummary {
   code: string;
   address?: string;
   phone?: string;
+  map_embed_url?: string;
   active_student_count?: number;
   teacher_count?: number;
 }

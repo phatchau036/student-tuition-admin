@@ -141,7 +141,7 @@ export async function loadPublicSchoolWebsite(
   const placeholders = org.schoolIds.map(() => "?").join(",");
 
   const branchesRes = await db.execute({
-    sql: `SELECT id, name, code, address, phone, domain, subdomain, parent_school_id,
+    sql: `SELECT id, name, code, address, phone, COALESCE(map_embed_url, '') as map_embed_url, domain, subdomain, parent_school_id,
                  COALESCE(website_enabled, 0) as website_enabled
           FROM schools
           WHERE id IN (${placeholders})
@@ -158,6 +158,7 @@ export async function loadPublicSchoolWebsite(
     code: String(r.code || ""),
     address: String(r.address || ""),
     phone: String(r.phone || ""),
+    map_embed_url: String(r.map_embed_url || ""),
     is_root: String(r.id) === rootId,
   }));
 

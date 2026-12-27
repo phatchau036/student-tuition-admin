@@ -17,7 +17,12 @@ import {
   UserCheck,
 } from "lucide-react";
 import type { PublicSchoolWebsiteData, WebsiteSiteSection } from "@/types/website";
-import { buildSiteHref, type SiteRouteContext } from "@/lib/websiteDefaults";
+import {
+  buildBranchDirectionsUrl,
+  buildSiteHref,
+  stripMarkdownForPreview,
+  type SiteRouteContext,
+} from "@/lib/websiteDefaults";
 import { stripOuterQuotes, type WebsiteThemeMeta } from "./websiteTheme";
 import { AcademyCrestLogo } from "./WebsiteArtworks";
 import { WebsiteSelect } from "./WebsiteSelect";
@@ -199,8 +204,8 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
         </section>
       )}
 
-      {/* 4-COLUMN DARK CHARCOAL COMMERCIAL FOOTER (pb-24 clears mobile/tablet sticky bar) */}
-      <footer className="mt-auto bg-[#2B2F36] text-slate-300 border-t border-slate-700/80 pb-24 lg:pb-0">
+      {/* 4-COLUMN DARK CHARCOAL COMMERCIAL FOOTER */}
+      <footer className="mt-auto bg-[#2B2F36] text-slate-300 border-t border-slate-700/80">
         {/* Top Footer Utility Strip */}
         <div className="border-b border-white/10">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-4">
@@ -211,7 +216,7 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
                   <img
                     src={profile.logo_url}
                     alt={school.name}
-                    className="w-11 h-11 rounded-sm object-contain bg-white/95 p-0.5 border border-white/20"
+                    className="w-11 h-11 rounded-sm object-contain bg-white/95 p-1 border border-white/20 shrink-0"
                   />
                 </>
               ) : (
@@ -270,7 +275,7 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
               Giới thiệu
             </h3>
             <p className="text-slate-300/90 line-clamp-5">
-              {profile.hero_subtitle || profile.about_content}
+              {stripMarkdownForPreview(profile.hero_subtitle || profile.about_content)}
             </p>
             <Link
               href={hrefFor("about")}
@@ -375,6 +380,7 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
               <div className="space-y-2 text-slate-300">
                 {branches.map((br, idx) => {
                   const branchPhone = br.phone || (idx === 0 ? primaryPhone : "");
+                  const directionsUrl = buildBranchDirectionsUrl(br);
                   return (
                     <div key={br.id} className="leading-snug">
                       <span className="font-bold text-white">
@@ -383,9 +389,19 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
                       <span>
                         {br.address || "Trụ sở điều hành chính — Tư vấn & ghi danh trực tiếp"}
                       </span>
-                      {branchPhone && (
-                        <div className="text-[11px] text-slate-400 mt-0.5">
-                          Hotline: {branchPhone}
+                      {(branchPhone || directionsUrl) && (
+                        <div className="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                          {branchPhone && <span>Hotline: {branchPhone}</span>}
+                          {directionsUrl && (
+                            <a
+                              href={directionsUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className={`${theme.darkSurfaceAccent} ${theme.darkSurfaceHover} font-semibold hover:underline`}
+                            >
+                              Chỉ đường ↗
+                            </a>
+                          )}
                         </div>
                       )}
                     </div>
@@ -413,8 +429,8 @@ export const WebsiteFooterAndDock: React.FC<WebsiteFooterAndDockProps> = ({
           </div>
         </div>
 
-        {/* Bottom Copyright Bar */}
-        <div className="bg-white text-slate-600 border-t border-slate-200">
+        {/* Bottom Copyright Bar (extra bottom padding clears mobile/tablet sticky bar seamlessly in white) */}
+        <div className="bg-white text-slate-600 border-t border-slate-200 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-0">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
             <p>
               © {new Date().getFullYear()} <strong className="text-slate-900">{school.name}</strong>

@@ -16,7 +16,12 @@ import {
   Users,
 } from "lucide-react";
 import type { PublicSchoolWebsiteData } from "@/types/website";
-import { buildPostHref, buildSiteHref, type SiteRouteContext } from "@/lib/websiteDefaults";
+import {
+  buildPostHref,
+  buildSiteHref,
+  stripMarkdownForPreview,
+  type SiteRouteContext,
+} from "@/lib/websiteDefaults";
 import { POST_CATEGORY_LABELS, splitPostDateBadge, type WebsiteThemeMeta } from "./websiteTheme";
 import { EditorialCardBackdrop } from "./WebsiteArtworks";
 
@@ -62,7 +67,11 @@ export const SchoolWebsiteSections: React.FC<SchoolWebsiteSectionsProps> = ({
   const pinnedOrNoticePosts = posts.filter(
     (p) => p.is_pinned || p.category === "notice" || p.category === "enrollment"
   );
-  const sidebarEvents = (pinnedOrNoticePosts.length > 0 ? pinnedOrNoticePosts : posts).slice(0, 4);
+  const pinnedIds = new Set(pinnedOrNoticePosts.map((p) => p.id));
+  const sidebarEvents = [
+    ...pinnedOrNoticePosts,
+    ...posts.filter((p) => !pinnedIds.has(p.id)),
+  ].slice(0, 4);
   const articleCards = posts.slice(0, 3);
   const articleGridCls =
     articleCards.length === 1
@@ -168,7 +177,7 @@ export const SchoolWebsiteSections: React.FC<SchoolWebsiteSectionsProps> = ({
                             {cat.label} • {school.name}
                           </div>
                           <p className="text-xs text-slate-300/90 leading-relaxed line-clamp-3">
-                            {post.summary || post.content}
+                            {stripMarkdownForPreview(post.summary || post.content)}
                           </p>
                         </div>
                         <span

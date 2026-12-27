@@ -1,6 +1,12 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useSyncExternalStore,
+} from "react";
 
 type Theme = "light" | "dark";
 
@@ -17,6 +23,11 @@ const ThemeContext = createContext<ThemeContextType>({
 });
 
 const STORAGE_KEY = "app_theme";
+const themeListeners = new Set<() => void>();
+
+function notifyThemeListeners(): void {
+  themeListeners.forEach((listener) => listener());
+}
 
 function applyThemeToDoc(theme: Theme): void {
   if (typeof document === "undefined") return;
@@ -25,33 +36,75 @@ function applyThemeToDoc(theme: Theme): void {
   else root.classList.remove("dark");
 }
 
-/** Đọc theme đã lưu hoặc suy ra từ cài đặt hệ thống (chỉ chạy phía client). */
-function resolveInitialTheme(): Theme {
+function readClientTheme(): Theme {
   if (typeof window === "undefined") return "light";
-  const saved = localStorage.getItem(STORAGE_KEY);
-  if (saved === "light" || saved === "dark") return saved;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (saved === "light" || saved === "dark") return saved;
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  } catch {
+    return "light";
+  }
+}
+
+function getServerTheme(): Theme {
+  return "light";
+}
+
+function subscribeTheme(listener: () => void): () => void {
+  themeListeners.add(listener);
+  if (typeof window === "undefined") {
+    return () => {
+      themeListeners.delete(listener);
+    };
+  }
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === STORAGE_KEY || e.key === null) listener();
+  };
+  const mq = window.matchMedia("(prefers-color-scheme: dark)");
+  const onMediaChange = () => {
+    try {
+      if (!window.localStorage.getItem(STORAGE_KEY)) listener();
+    } catch {
+      listener();
+    }
+  };
+  window.addEventListener("storage", onStorage);
+  mq.addEventListener?.("change", onMediaChange);
+  return () => {
+    themeListeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+    mq.removeEventListener?.("change", onMediaChange);
+  };
 }
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Khởi tạo trực tiếp từ localStorage: tránh setState trong effect và cascading render.
-  const [theme, setThemeState] = useState<Theme>(resolveInitialTheme);
+  // useSyncExternalStore đảm bảo SSR & lần hydrate đầu luôn là "light" (chống React error #418)
+  const theme = useSyncExternalStore(subscribeTheme, readClientTheme, getServerTheme);
 
   useEffect(() => {
     applyThemeToDoc(theme);
   }, [theme]);
 
   const setTheme = useCallback((newTheme: Theme) => {
-    setThemeState(newTheme);
-    localStorage.setItem(STORAGE_KEY, newTheme);
+    try {
+      window.localStorage.setItem(STORAGE_KEY, newTheme);
+    } catch {
+      /* Bỏ qua nếu trình duyệt chặn localStorage */
+    }
+    applyThemeToDoc(newTheme);
+    notifyThemeListeners();
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setThemeState((current) => {
-      const next: Theme = current === "dark" ? "light" : "dark";
-      localStorage.setItem(STORAGE_KEY, next);
-      return next;
-    });
+    const next: Theme = readClientTheme() === "dark" ? "light" : "dark";
+    try {
+      window.localStorage.setItem(STORAGE_KEY, next);
+    } catch {
+      /* Bỏ qua nếu trình duyệt chặn localStorage */
+    }
+    applyThemeToDoc(next);
+    notifyThemeListeners();
   }, []);
 
   return (

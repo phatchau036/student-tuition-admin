@@ -424,7 +424,7 @@ export const WebsiteProfileTab: React.FC<WebsiteProfileTabProps> = ({
 
         <div>
           <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-            Link nhúng Google Maps (dán URL embed hoặc nguyên thẻ &lt;iframe&gt;)
+            Link nhúng Google Maps dự phòng cho Trụ sở chính (dán URL embed hoặc thẻ &lt;iframe&gt;)
           </label>
           <input
             type="text"
@@ -433,6 +433,11 @@ export const WebsiteProfileTab: React.FC<WebsiteProfileTabProps> = ({
             placeholder="https://www.google.com/maps/embed?pb=..."
             className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
           />
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+            Để gắn bản đồ riêng cho từng chi nhánh, vào{" "}
+            <strong>Cài đặt cơ sở ➔ Sửa từng chi nhánh</strong> (nếu để trống, Website tự động định
+            vị Google Maps theo địa chỉ của từng chi nhánh).
+          </p>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-2">

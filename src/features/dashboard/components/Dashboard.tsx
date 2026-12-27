@@ -643,7 +643,8 @@ export default function Dashboard() {
             currentSchool.name !== json.data.current_school.name ||
             currentSchool.code !== json.data.current_school.code ||
             currentSchool.address !== json.data.current_school.address ||
-            currentSchool.phone !== json.data.current_school.phone)
+            currentSchool.phone !== json.data.current_school.phone ||
+            (currentSchool.map_embed_url || "") !== (json.data.current_school.map_embed_url || ""))
         ) {
           setCurrentSchool(json.data.current_school);
         }

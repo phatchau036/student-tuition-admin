@@ -5,8 +5,9 @@ import type { Client } from "@libsql/client";
 import { safeMigration } from "./client";
 
 export async function ensureWebsiteSchema(db: Client): Promise<void> {
-  // 1. Cờ bật/tắt Website công khai trên bảng schools
+  // 1. Cờ bật/tắt Website công khai & link bản đồ Google Maps riêng từng chi nhánh trên bảng schools
   await safeMigration(db, "ALTER TABLE schools ADD COLUMN website_enabled INTEGER DEFAULT 0");
+  await safeMigration(db, "ALTER TABLE schools ADD COLUMN map_embed_url TEXT DEFAULT ''");
 
   // 2. Trường giới thiệu công khai trên bảng teachers (tận dụng trực tiếp danh sách GV hiện có)
   await safeMigration(db, "ALTER TABLE teachers ADD COLUMN avatar_url TEXT DEFAULT ''");

@@ -2,9 +2,13 @@
 
 import React from "react";
 import Link from "next/link";
-import { Building2, Lightbulb, MapPin, Phone } from "lucide-react";
+import { Building2, Lightbulb, MapPin, Navigation, Phone } from "lucide-react";
 import type { PublicSchoolWebsiteData } from "@/types/website";
-import { buildSiteHref, type SiteRouteContext } from "@/lib/websiteDefaults";
+import {
+  buildBranchDirectionsUrl,
+  buildSiteHref,
+  type SiteRouteContext,
+} from "@/lib/websiteDefaults";
 import {
   CORE_VALUE_BADGE_STYLES,
   WEBSITE_PRESET_IMAGES,
@@ -12,6 +16,7 @@ import {
 } from "./websiteTheme";
 import { AcademyCrestLogo, SheetMusicWatermark } from "./WebsiteArtworks";
 import { SubpageHeroBanner, WebsiteSidebar } from "./WebsiteSubpageChrome";
+import { WebsiteRichText } from "./WebsiteRichText";
 
 interface AboutUsPageViewProps {
   data: PublicSchoolWebsiteData;
@@ -36,10 +41,7 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
     profile.gallery[0]?.url ||
     WEBSITE_PRESET_IMAGES.aboutStudio;
   const primaryPhone = school.phone || branches.find((b) => b.phone)?.phone || "";
-  const aboutParagraphs = profile.about_content
-    .split(/\n+/)
-    .map((p) => p.trim())
-    .filter(Boolean);
+  const hasAboutContent = Boolean(profile.about_content && profile.about_content.trim());
 
   return (
     <>
@@ -228,7 +230,7 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
                           className="w-full h-full object-cover grayscale contrast-110"
                         />
                       </div>
-                      <div className="w-10 h-10 rounded-full bg-[#F8E24B] text-slate-950 flex items-center justify-center shadow-md border-2 border-white absolute -top-1 left-2">
+                      <div className="w-10 h-10 rounded-full bg-[#F8E24B] text-slate-950 flex items-center justify-center shadow-md border-2 border-white absolute -top-2 -left-1">
                         <Lightbulb className="w-5 h-5" />
                       </div>
                     </div>
@@ -246,11 +248,11 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap gap-1.5">
                       {profile.core_values.map((cv, idx) => (
                         <span
                           key={idx}
-                          className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold uppercase tracking-wider shadow-sm ${
+                          className={`px-3 py-1.5 rounded-full text-[11px] font-extrabold uppercase tracking-wide whitespace-nowrap shadow-sm ${
                             CORE_VALUE_BADGE_STYLES[cv.color] || CORE_VALUE_BADGE_STYLES.crimson
                           }`}
                         >
@@ -275,7 +277,7 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
             )}
 
             {/* PANEL 4: CÂU CHUYỆN TRUNG TÂM (WARM IVORY DROP-CAP EDITORIAL STORY) */}
-            {aboutParagraphs.length > 0 && (
+            {hasAboutContent && (
               <div className="p-6 sm:p-8 rounded-sm bg-[#FCFBF7] border border-[#EAE5D8] space-y-5">
                 <div className="space-y-2">
                   <div
@@ -288,20 +290,12 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
                   </h3>
                 </div>
 
-                <div className="space-y-4 text-sm text-slate-700 leading-7">
-                  {aboutParagraphs.map((para, idx) => (
-                    <p
-                      key={idx}
-                      className={
-                        idx === 0
-                          ? "first-letter:float-left first-letter:text-5xl first-letter:font-extrabold first-letter:mr-3 first-letter:leading-none first-letter:text-slate-900"
-                          : ""
-                      }
-                    >
-                      {para}
-                    </p>
-                  ))}
-                </div>
+                <WebsiteRichText
+                  content={profile.about_content}
+                  theme={theme}
+                  dropCap
+                  className="space-y-4 text-sm text-slate-700 leading-7"
+                />
 
                 {profile.stats.length > 0 && (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-[#E8E2D4]">
@@ -348,30 +342,48 @@ export const AboutUsPageView: React.FC<AboutUsPageViewProps> = ({ data, theme, r
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 {branches.map((br, idx) => {
                   const branchPhone = br.phone || primaryPhone;
+                  const directionsUrl = buildBranchDirectionsUrl(br);
                   return (
                     <div
                       key={br.id}
-                      className="p-4 rounded-sm bg-[#F8F9FA] border border-slate-200/90 space-y-1.5"
+                      className="p-4 rounded-sm bg-[#F8F9FA] border border-slate-200/90 space-y-2 flex flex-col justify-between"
                     >
-                      <div className="text-xs font-extrabold text-slate-900">
-                        {branches.length > 1 ? `Cơ sở ${idx + 1} — ${br.name}` : br.name}
+                      <div className="space-y-1.5">
+                        <div className="text-xs font-extrabold text-slate-900">
+                          {branches.length > 1 ? `Cơ sở ${idx + 1} — ${br.name}` : br.name}
+                        </div>
+                        <div className="flex items-start gap-1.5 text-xs text-slate-600 leading-relaxed">
+                          <MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-400" />
+                          <span>
+                            {br.address ||
+                              "Trụ sở điều hành chính — Liên hệ hotline để được hướng dẫn cơ sở gần nhất"}
+                          </span>
+                        </div>
                       </div>
-                      <div className="flex items-start gap-1.5 text-xs text-slate-600 leading-relaxed">
-                        <MapPin className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-400" />
-                        <span>
-                          {br.address ||
-                            "Trụ sở điều hành chính — Liên hệ hotline để được hướng dẫn cơ sở gần nhất"}
-                        </span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70">
+                        {branchPhone ? (
+                          <a
+                            href={`tel:${branchPhone.replace(/\s+/g, "")}`}
+                            className={`inline-flex items-center gap-1.5 text-xs font-bold ${theme.accentText} hover:underline`}
+                          >
+                            <Phone className="w-3.5 h-3.5" />
+                            <span>{branchPhone}</span>
+                          </a>
+                        ) : (
+                          <span />
+                        )}
+                        {directionsUrl && (
+                          <a
+                            href={directionsUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={`inline-flex items-center gap-1 text-xs font-bold ${theme.accentText} hover:underline`}
+                          >
+                            <Navigation className="w-3.5 h-3.5" />
+                            <span>Chỉ đường</span>
+                          </a>
+                        )}
                       </div>
-                      {branchPhone && (
-                        <a
-                          href={`tel:${branchPhone.replace(/\s+/g, "")}`}
-                          className={`inline-flex items-center gap-1.5 text-xs font-bold ${theme.accentText} hover:underline`}
-                        >
-                          <Phone className="w-3.5 h-3.5" />
-                          <span>{branchPhone}</span>
-                        </a>
-                      )}
                     </div>
                   );
                 })}

@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { EventDetailView } from "@/features/website/components/EventDetailView";
 import { isRootPortalHost, resolveSchoolIdByHost } from "@/lib/authHelper";
-import { buildSiteHref } from "@/lib/websiteDefaults";
+import { buildSiteHref, stripMarkdownForPreview } from "@/lib/websiteDefaults";
 import { loadPublicPostDetail } from "@/server/services/site-public.service";
 
 type PageProps = {
@@ -26,7 +26,10 @@ export async function generateMetadata({ params, searchParams }: PageProps): Pro
       return { title: "Tin tức & Sự kiện" };
     }
     const title = `${detail.post.title} | ${detail.site.school.name}`;
-    const description = detail.post.summary || detail.post.content.slice(0, 160);
+    const description = stripMarkdownForPreview(detail.post.summary || detail.post.content).slice(
+      0,
+      160
+    );
     const ogImg = detail.post.cover_image_url || detail.site.profile.hero_image_url;
     return {
       title,

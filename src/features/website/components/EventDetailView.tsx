@@ -14,6 +14,7 @@ import {
 import { WebsiteHeader } from "./WebsiteHeader";
 import { WebsiteFooterAndDock } from "./WebsiteFooterAndDock";
 import { SubpageHeroBanner, WebsiteSidebar } from "./WebsiteSubpageChrome";
+import { WebsiteRichText } from "./WebsiteRichText";
 
 interface EventDetailViewProps {
   site: PublicSchoolWebsiteData;
@@ -33,7 +34,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
   const theme = getWebsiteTheme(site.profile.theme_color);
   const catMeta = POST_CATEGORY_LABELS[post.category] || POST_CATEGORY_LABELS.event;
   const youtubeEmbed = extractYouTubeEmbedUrl(post.video_url);
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "error">("idle");
 
   const routeCtx: SiteRouteContext = {
     isSlugRoute,
@@ -48,17 +49,37 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
   const relatedPosts = site.posts.filter((p) => p.id !== post.id).slice(0, 3);
 
   const handleCopyShare = async () => {
+    const url = typeof window !== "undefined" ? window.location.href : "";
+    let ok = false;
     try {
-      await navigator.clipboard.writeText(window.location.href);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        ok = true;
+      }
     } catch {
-      /* Bỏ qua nếu trình duyệt chặn clipboard */
+      ok = false;
     }
+    if (!ok && typeof document !== "undefined") {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = url;
+        ta.setAttribute("readonly", "true");
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    setCopyStatus(ok ? "copied" : "error");
+    setTimeout(() => setCopyStatus("idle"), 2400);
   };
 
   return (
-    <div className="website-commercial min-h-screen flex flex-col bg-white text-slate-900 font-sans">
+    <div className="website-commercial min-h-screen flex flex-col bg-white text-slate-900 font-sans overflow-x-clip">
       <WebsiteHeader data={site} theme={theme} activeSection="news" routeCtx={routeCtx} />
 
       <SubpageHeroBanner
@@ -114,10 +135,15 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                       onClick={handleCopyShare}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm text-xs font-bold text-slate-700 border border-slate-200 hover:bg-slate-50 cursor-pointer"
                     >
-                      {copied ? (
+                      {copyStatus === "copied" ? (
                         <>
                           <Check className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>Đã copy link</span>
+                          <span className="text-emerald-700">Đã copy link</span>
+                        </>
+                      ) : copyStatus === "error" ? (
+                        <>
+                          <Share2 className="w-3.5 h-3.5 text-rose-600" />
+                          <span className="text-rose-700">Copy thủ công</span>
                         </>
                       ) : (
                         <>
@@ -153,8 +179,8 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                   </div>
                 )}
 
-                <div className="pt-2 border-t border-slate-100 text-sm sm:text-[15px] text-slate-700 leading-8 whitespace-pre-line">
-                  {post.content}
+                <div className="pt-2 border-t border-slate-100">
+                  <WebsiteRichText content={post.content} theme={theme} />
                 </div>
 
                 <div className="pt-6 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">

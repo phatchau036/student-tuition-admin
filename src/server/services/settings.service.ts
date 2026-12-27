@@ -299,6 +299,7 @@ export async function handleSettingsGet(req: Request) {
       code: String(s.code),
       address: String(s.address || ""),
       phone: String(s.phone || ""),
+      map_embed_url: String(s.map_embed_url || ""),
     }));
 
     const matchedSchool = schools.find((s) => s.id === schoolId) || schools[0] || null;

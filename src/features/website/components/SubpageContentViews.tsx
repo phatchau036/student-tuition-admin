@@ -18,6 +18,7 @@ import { buildFallbackSubjects, buildSiteHref, type SiteRouteContext } from "@/l
 import type { WebsiteThemeMeta } from "./websiteTheme";
 import { EditorialCardBackdrop } from "./WebsiteArtworks";
 import { SubpageHeroBanner, WebsiteSidebar } from "./WebsiteSubpageChrome";
+import { WebsiteRichText } from "./WebsiteRichText";
 
 interface SubpageProps {
   data: PublicSchoolWebsiteData;
@@ -71,7 +72,7 @@ export const ProgramsPageView: React.FC<SubpageProps> = ({ data, theme, routeCtx
                   <a
                     key={item.anchorId}
                     href={`#${item.anchorId}`}
-                    className={`px-4 py-2 rounded-full text-xs font-extrabold uppercase tracking-wide border transition ${theme.softBg} ${theme.softText} ${theme.softBorder} hover:shadow-xs`}
+                    className={`px-3.5 py-1.5 rounded-2xl max-w-full text-center text-[11px] sm:text-xs font-extrabold uppercase tracking-wide leading-snug border transition ${theme.softBg} ${theme.softText} ${theme.softBorder} hover:shadow-xs`}
                   >
                     {item.name}
                   </a>
@@ -136,9 +137,11 @@ export const ProgramsPageView: React.FC<SubpageProps> = ({ data, theme, routeCtx
                           {prog.subtitle}
                         </p>
                       )}
-                      <p className="text-xs sm:text-sm text-slate-600 leading-7 whitespace-pre-line">
-                        {prog.description}
-                      </p>
+                      <WebsiteRichText
+                        content={prog.description}
+                        theme={theme}
+                        className="space-y-2 text-xs sm:text-sm text-slate-600 leading-7"
+                      />
 
                       <div className="flex flex-wrap gap-2 text-xs font-semibold text-slate-600">
                         {prog.target_audience && (

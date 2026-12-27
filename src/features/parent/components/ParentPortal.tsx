@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import Link from "next/link";
 import {
   Phone,
   User,
@@ -748,9 +749,24 @@ export default function ParentPortal() {
               </button>
             </form>
 
-            <p className="text-[11px] text-center text-slate-400 dark:text-slate-500">
-              Nếu cần hỗ trợ tra cứu, vui lòng liên hệ trực tiếp với văn phòng trung tâm.
-            </p>
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-center space-y-2">
+              <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                Nếu cần hỗ trợ tra cứu, vui lòng liên hệ trực tiếp với văn phòng trung tâm.
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                <Link href="/" className="hover:underline">
+                  ← Trang chủ
+                </Link>
+                <span className="text-slate-300 dark:text-slate-700">·</span>
+                <Link href="/giao-vien" className="hover:underline">
+                  Cổng Giáo viên
+                </Link>
+                <span className="text-slate-300 dark:text-slate-700">·</span>
+                <Link href="/admin" className="hover:underline">
+                  Quản trị
+                </Link>
+              </div>
+            </div>
           </div>
         ) : (
           <div className="space-y-4 ui-fade-in">

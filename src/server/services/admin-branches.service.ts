@@ -10,6 +10,7 @@ import { NextResponse } from "next/server";
 import { getDb, initDb } from "@/lib/db";
 import { clearDomainCache, getAdminFromRequest } from "@/lib/authHelper";
 import { seedNewBranchCatalogs } from "@/server/settings/schoolCatalogSync";
+import { cleanMapEmbedUrl } from "./admin-site-helpers";
 import { createLogger } from "@/lib/logger";
 
 const log = createLogger("api/admin/branches");
@@ -42,7 +43,7 @@ export async function handleAdminBranchesGet(req: Request) {
     // Chỉ lấy cơ sở gốc và các chi nhánh trực thuộc cùng tổ chức
     const schoolsRes = await db.execute({
       sql: `
-        SELECT s.id, s.name, s.code, s.address, s.phone, s.created_at,
+        SELECT s.id, s.name, s.code, s.address, s.phone, COALESCE(s.map_embed_url, '') as map_embed_url, s.created_at,
                (SELECT COUNT(*) FROM students st 
                 WHERE (st.school_id = s.id OR (s.id = 'school-default' AND (st.school_id IS NULL OR st.school_id = '' OR st.school_id = 'school-default'))) 
                   AND (st.status = 'studying' OR st.status IS NULL OR st.status = '')) as active_student_count,
@@ -61,6 +62,7 @@ export async function handleAdminBranchesGet(req: Request) {
       code: String(row.code),
       address: String(row.address || ""),
       phone: String(row.phone || ""),
+      map_embed_url: String(row.map_embed_url || ""),
       active_student_count: Number(row.active_student_count || 0),
       teacher_count: Number(row.teacher_count || 0),
       created_at: String(row.created_at || ""),
@@ -103,7 +105,19 @@ export async function handleAdminBranchesPost(req: Request) {
     }
 
     const body = await req.json();
-    const { name, code, address, phone } = body;
+    const { name, code, address, phone, map_embed_url } = body;
+    const rawMapEmbedUrl = String(map_embed_url ?? "").trim();
+    const cleanMapUrl = rawMapEmbedUrl ? cleanMapEmbedUrl(rawMapEmbedUrl) : "";
+    if (rawMapEmbedUrl && !cleanMapUrl) {
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            "Link nhúng Google Maps không hợp lệ! Vui lòng dán link https://www.google.com/maps/... hoặc nguyên thẻ <iframe> từ Google Maps.",
+        },
+        { status: 400 }
+      );
+    }
 
     if (!name || !name.trim()) {
       return NextResponse.json(
@@ -175,14 +189,15 @@ export async function handleAdminBranchesPost(req: Request) {
 
     const newSchoolId = `school-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
     await db.execute({
-      sql: `INSERT INTO schools (id, name, code, address, phone, parent_school_id)
-            VALUES (?, ?, ?, ?, ?, ?)`,
+      sql: `INSERT INTO schools (id, name, code, address, phone, map_embed_url, parent_school_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?)`,
       args: [
         newSchoolId,
         cleanName,
         cleanCode,
         address?.trim() || "",
         phone?.trim() || "",
+        cleanMapUrl,
         rootSchoolId,
       ],
     });
@@ -262,6 +277,7 @@ export async function handleAdminBranchesPost(req: Request) {
       code: cleanCode,
       address: address?.trim() || "",
       phone: phone?.trim() || "",
+      map_embed_url: cleanMapUrl,
       active_student_count: 0,
       teacher_count: 0,
     };
@@ -320,6 +336,19 @@ export async function handleAdminBranchesPatch(req: Request) {
     const cleanPhone = String(body?.phone ?? "")
       .trim()
       .slice(0, 30);
+    const hasMapField = Object.prototype.hasOwnProperty.call(body ?? {}, "map_embed_url");
+    const rawMapEmbedUrl = hasMapField ? String(body?.map_embed_url ?? "").trim() : "";
+    const cleanedMapUrl = rawMapEmbedUrl ? cleanMapEmbedUrl(rawMapEmbedUrl) : "";
+    if (hasMapField && rawMapEmbedUrl && !cleanedMapUrl) {
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            "Link nhúng Google Maps không hợp lệ! Vui lòng dán link https://www.google.com/maps/... hoặc nguyên thẻ <iframe> từ Google Maps.",
+        },
+        { status: 400 }
+      );
+    }
 
     if (!targetId) {
       return NextResponse.json(
@@ -359,7 +388,7 @@ export async function handleAdminBranchesPatch(req: Request) {
       : String(admin.school_id);
 
     const targetRes = await db.execute({
-      sql: `SELECT id, name, code, address, phone,
+      sql: `SELECT id, name, code, address, phone, COALESCE(map_embed_url, '') as map_embed_url,
                    (SELECT COUNT(*) FROM students st
                     WHERE (st.school_id = s.id OR (s.id = 'school-default' AND (st.school_id IS NULL OR st.school_id = '' OR st.school_id = 'school-default')))
                       AND (st.status = 'studying' OR st.status IS NULL OR st.status = '')) as active_student_count,
@@ -429,9 +458,11 @@ export async function handleAdminBranchesPatch(req: Request) {
       );
     }
 
+    const finalMapEmbedUrl = hasMapField ? cleanedMapUrl : String(existing.map_embed_url || "");
+
     await db.execute({
-      sql: "UPDATE schools SET name = ?, code = ?, address = ?, phone = ? WHERE id = ?",
-      args: [rawName, cleanCode, cleanAddress, cleanPhone, targetId],
+      sql: "UPDATE schools SET name = ?, code = ?, address = ?, phone = ?, map_embed_url = ? WHERE id = ?",
+      args: [rawName, cleanCode, cleanAddress, cleanPhone, finalMapEmbedUrl, targetId],
     });
 
     clearDomainCache();
@@ -445,6 +476,7 @@ export async function handleAdminBranchesPatch(req: Request) {
         code: cleanCode,
         address: cleanAddress,
         phone: cleanPhone,
+        map_embed_url: finalMapEmbedUrl,
         active_student_count: Number(existing.active_student_count || 0),
         teacher_count: Number(existing.teacher_count || 0),
       },

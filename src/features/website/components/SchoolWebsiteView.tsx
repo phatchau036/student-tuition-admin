@@ -46,7 +46,7 @@ export const SchoolWebsiteView: React.FC<SchoolWebsiteViewProps> = ({
   return (
     <div
       id="top"
-      className="website-commercial min-h-screen flex flex-col bg-white text-slate-900 font-sans"
+      className="website-commercial min-h-screen flex flex-col bg-white text-slate-900 font-sans overflow-x-clip"
     >
       <WebsiteHeader data={data} theme={theme} activeSection={section} routeCtx={routeCtx} />
 

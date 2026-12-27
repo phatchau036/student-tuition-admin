@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Building2, MapPin, Phone, Save, Tag, X } from "lucide-react";
+import { Building2, Map as MapIcon, MapPin, Phone, Save, Tag, X } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
 import type { DashboardSchoolBranch } from "./DashboardHeader";
 
@@ -24,6 +24,7 @@ export const EditBranchModal: React.FC<EditBranchModalProps> = ({
   const [code, setCode] = useState(branch?.code || "");
   const [address, setAddress] = useState(branch?.address || "");
   const [phone, setPhone] = useState(branch?.phone || "");
+  const [mapEmbedUrl, setMapEmbedUrl] = useState(branch?.map_embed_url || "");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!isOpen || !branch) return null;
@@ -53,6 +54,7 @@ export const EditBranchModal: React.FC<EditBranchModalProps> = ({
           code: code.trim().toUpperCase(),
           address: address.trim(),
           phone: phone.trim(),
+          map_embed_url: mapEmbedUrl.trim(),
         }),
       });
 
@@ -78,7 +80,7 @@ export const EditBranchModal: React.FC<EditBranchModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden ui-scale-in">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden ui-scale-in">
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-950/40">
           <div className="flex items-center gap-3 min-w-0">
@@ -105,7 +107,7 @@ export const EditBranchModal: React.FC<EditBranchModalProps> = ({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
               Tên cơ sở / chi nhánh *
@@ -171,6 +173,29 @@ export const EditBranchModal: React.FC<EditBranchModalProps> = ({
                 className="w-full pl-10 pr-4 py-2.5 text-base sm:text-sm font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none transition"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              Link nhúng Google Maps riêng (tùy chọn)
+            </label>
+            <div className="relative">
+              <MapIcon className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={mapEmbedUrl}
+                onChange={(e) => setMapEmbedUrl(e.target.value)}
+                placeholder="https://www.google.com/maps/embed?pb=... hoặc thẻ <iframe>"
+                className="w-full pl-10 pr-4 py-2.5 text-base sm:text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none transition"
+              />
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+              Để trống hệ thống sẽ tự định vị bản đồ Google Maps theo{" "}
+              <strong className="font-semibold text-slate-700 dark:text-slate-300">
+                Địa chỉ đầy đủ
+              </strong>{" "}
+              ở trên. Chỉ dán link này nếu bạn muốn ghim tọa độ chính xác hơn.
+            </p>
           </div>
 
           <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">

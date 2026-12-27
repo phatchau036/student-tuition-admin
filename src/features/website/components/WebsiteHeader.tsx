@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ChevronDown,
@@ -38,7 +38,9 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
 }) => {
   const { school, branches, subjects, profile, programs } = data;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileAboutOpen, setMobileAboutOpen] = useState(false);
   const [aboutMenuOpen, setAboutMenuOpen] = useState(false);
+  const aboutOpenedByHoverRef = useRef(false);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -122,7 +124,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                 <img
                   src={profile.logo_url}
                   alt={school.name}
-                  className="w-12 h-12 sm:w-14 sm:h-14 rounded-sm object-contain bg-white p-0.5 border border-slate-200 shrink-0 shadow-xs"
+                  className="w-12 h-12 sm:w-14 sm:h-14 rounded-sm object-contain bg-white p-1 border border-slate-200 shrink-0 shadow-xs"
                 />
               </>
             ) : (
@@ -231,10 +233,17 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                   {item.hasDropdown ? (
                     <div
                       className="relative h-full flex items-center"
-                      onMouseEnter={() => setAboutMenuOpen(true)}
-                      onMouseLeave={() => setAboutMenuOpen(false)}
+                      onMouseEnter={() => {
+                        if (!aboutMenuOpen) aboutOpenedByHoverRef.current = true;
+                        setAboutMenuOpen(true);
+                      }}
+                      onMouseLeave={() => {
+                        aboutOpenedByHoverRef.current = false;
+                        setAboutMenuOpen(false);
+                      }}
                       onBlur={(e) => {
                         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                          aboutOpenedByHoverRef.current = false;
                           setAboutMenuOpen(false);
                         }
                       }}
@@ -249,7 +258,14 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                       </Link>
                       <button
                         type="button"
-                        onClick={() => setAboutMenuOpen((v) => !v)}
+                        onClick={() => {
+                          if (aboutMenuOpen && aboutOpenedByHoverRef.current) {
+                            aboutOpenedByHoverRef.current = false;
+                            return;
+                          }
+                          aboutOpenedByHoverRef.current = false;
+                          setAboutMenuOpen((v) => !v);
+                        }}
                         aria-expanded={aboutMenuOpen}
                         aria-haspopup="menu"
                         aria-label="Mở menu con Giới thiệu"
@@ -362,18 +378,72 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
         {mobileMenuOpen && (
           <div className="lg:hidden max-h-[calc(100dvh-3rem)] overflow-y-auto bg-white text-slate-900 border-b border-slate-200 px-4 py-4 space-y-3 shadow-xl">
             <div className="flex flex-col divide-y divide-slate-100">
-              {navItems.map((item) => (
-                <Link
-                  key={item.id}
-                  href={item.href}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={`py-2.5 text-xs font-extrabold tracking-wide ${
-                    activeSection === item.id ? theme.accentText : "text-slate-700"
-                  }`}
-                >
-                  {item.label}
-                </Link>
-              ))}
+              {navItems.map((item) =>
+                item.hasDropdown ? (
+                  <div key={item.id} className="py-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <Link
+                        href={item.href}
+                        onClick={() => setMobileMenuOpen(false)}
+                        className={`py-1.5 flex-1 text-xs font-extrabold tracking-wide ${
+                          activeSection === item.id ? theme.accentText : "text-slate-700"
+                        }`}
+                      >
+                        {item.label}
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => setMobileAboutOpen((v) => !v)}
+                        aria-expanded={mobileAboutOpen}
+                        aria-label="Mở rộng menu con Giới thiệu"
+                        className="p-1.5 rounded-sm text-slate-500 hover:bg-slate-100 cursor-pointer"
+                      >
+                        <ChevronDown
+                          className={`w-4 h-4 transition-transform ${
+                            mobileAboutOpen ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+                    </div>
+                    {mobileAboutOpen && (
+                      <div className="pl-3 pb-1.5 flex flex-col gap-1 border-l-2 border-slate-200 ml-1">
+                        <Link
+                          href={hrefFor("about")}
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900"
+                        >
+                          Về chúng tôi (Sứ mệnh &amp; Tầm nhìn)
+                        </Link>
+                        <Link
+                          href={hrefFor("teachers")}
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900"
+                        >
+                          Đội ngũ giảng viên
+                        </Link>
+                        <Link
+                          href={hrefFor("programs")}
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900"
+                        >
+                          Chương trình đào tạo
+                        </Link>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <Link
+                    key={item.id}
+                    href={item.href}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={`py-2.5 text-xs font-extrabold tracking-wide ${
+                      activeSection === item.id ? theme.accentText : "text-slate-700"
+                    }`}
+                  >
+                    {item.label}
+                  </Link>
+                )
+              )}
             </div>
 
             <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">

@@ -18,6 +18,7 @@ import {
   buildPostHref,
   buildSiteHref,
   resolveSlideHref,
+  stripMarkdownForPreview,
   type SiteRouteContext,
 } from "@/lib/websiteDefaults";
 import { stripOuterQuotes, WEBSITE_PRESET_IMAGES, type WebsiteThemeMeta } from "./websiteTheme";
@@ -68,11 +69,16 @@ export const SchoolWebsiteHome: React.FC<SchoolWebsiteHomeProps> = ({
   const currentSlide = slides[slideIdx % slides.length];
   const slideImage = currentSlide.image_url || profile.hero_image_url || WEBSITE_PRESET_IMAGES.hero;
   const resolvedCta = resolveSlideHref(currentSlide.cta_href, routeCtx, profile.show_trial_form);
-  const aboutSummaryParagraphs = profile.about_content
-    .split(/\n+/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  const aboutSpotlightText = aboutSummaryParagraphs[0] || profile.about_content;
+  const aboutSpotlightText = stripMarkdownForPreview(profile.about_content)
+    .split(/(?<=[.!?])\s+/)
+    .slice(0, 3)
+    .join(" ");
+  const programGridCols =
+    programs.length === 1
+      ? "grid-cols-1 max-w-lg"
+      : programs.length === 2 || programs.length === 4
+        ? "grid-cols-1 md:grid-cols-2"
+        : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3";
   const hrefFor = (
     sec: "home" | "about" | "programs" | "teachers" | "news" | "contact",
     hash?: string,
@@ -119,7 +125,7 @@ export const SchoolWebsiteHome: React.FC<SchoolWebsiteHomeProps> = ({
           <div className={`absolute inset-0 bg-gradient-to-br ${theme.heroGradient} opacity-45`} />
           <div className="absolute inset-0 bg-gradient-to-r from-[#0F1622]/90 via-[#0F1622]/68 to-[#0F1622]/25" />
 
-          <div className="relative z-10 max-w-6xl mx-auto w-full px-4 sm:px-6 py-16 sm:py-20">
+          <div className="relative z-10 max-w-6xl mx-auto w-full px-4 sm:px-14 pt-12 pb-16 sm:py-20">
             <div className="max-w-2xl space-y-5">
               {profile.tagline && (
                 <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-amber-300">
@@ -175,14 +181,14 @@ export const SchoolWebsiteHome: React.FC<SchoolWebsiteHomeProps> = ({
             </div>
           </div>
 
-          {/* Slider Controls (accessible tap targets on mobile & desktop) */}
+          {/* Slider Controls: Desktop side arrows, Mobile bottom-row flanking dots so hero text is never overlapped */}
           {slides.length > 1 && (
             <>
               <button
                 type="button"
                 onClick={() => setSlideIdx((i) => (i - 1 + slides.length) % slides.length)}
                 aria-label="Slide trước"
-                className="flex absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 z-20 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-black/40 hover:bg-black/65 text-white items-center justify-center transition cursor-pointer"
+                className="hidden sm:flex absolute left-3 lg:left-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/40 hover:bg-black/65 text-white items-center justify-center transition cursor-pointer"
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
@@ -190,23 +196,31 @@ export const SchoolWebsiteHome: React.FC<SchoolWebsiteHomeProps> = ({
                 type="button"
                 onClick={() => setSlideIdx((i) => (i + 1) % slides.length)}
                 aria-label="Slide tiếp theo"
-                className="flex absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-20 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-black/40 hover:bg-black/65 text-white items-center justify-center transition cursor-pointer"
+                className="hidden sm:flex absolute right-3 lg:right-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/40 hover:bg-black/65 text-white items-center justify-center transition cursor-pointer"
               >
                 <ChevronRight className="w-5 h-5" />
               </button>
-              <div className="absolute bottom-3 inset-x-0 z-20 flex items-center justify-center gap-1">
+              <div className="absolute bottom-3 inset-x-0 z-20 flex items-center justify-center gap-0.5 sm:gap-1">
+                <button
+                  type="button"
+                  onClick={() => setSlideIdx((i) => (i - 1 + slides.length) % slides.length)}
+                  aria-label="Slide trước"
+                  className="sm:hidden mr-1 w-8 h-8 rounded-full bg-black/45 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
                 {slides.map((_, idx) => (
                   <button
                     key={idx}
                     type="button"
                     onClick={() => setSlideIdx(idx)}
                     aria-label={`Chọn slide ${idx + 1}`}
-                    className="p-2 cursor-pointer"
+                    className="p-1.5 sm:p-2 cursor-pointer"
                   >
                     <span
                       className={`block h-2 rounded-full transition-all ${
                         idx === slideIdx % slides.length
-                          ? "w-7 bg-white"
+                          ? "w-6 sm:w-7 bg-white"
                           : "w-2 bg-white/50 hover:bg-white/80"
                       }`}
                     />
@@ -214,9 +228,17 @@ export const SchoolWebsiteHome: React.FC<SchoolWebsiteHomeProps> = ({
                 ))}
                 <button
                   type="button"
+                  onClick={() => setSlideIdx((i) => (i + 1) % slides.length)}
+                  aria-label="Slide tiếp theo"
+                  className="sm:hidden ml-1 w-8 h-8 rounded-full bg-black/45 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => setPaused((p) => !p)}
                   aria-label={paused ? "Tiếp tục chuyển ảnh" : "Tạm dừng chuyển ảnh"}
-                  className="ml-1 w-7 h-7 rounded-full bg-black/45 text-white flex items-center justify-center cursor-pointer"
+                  className="ml-1.5 w-8 h-8 sm:w-7 sm:h-7 rounded-full bg-black/45 text-white flex items-center justify-center cursor-pointer"
                 >
                   {paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
                 </button>
@@ -277,7 +299,7 @@ export const SchoolWebsiteHome: React.FC<SchoolWebsiteHomeProps> = ({
                           {post.title}
                         </h3>
                         <p className="text-xs text-slate-500 line-clamp-2 leading-relaxed">
-                          {post.summary || post.content}
+                          {stripMarkdownForPreview(post.summary || post.content)}
                         </p>
                       </div>
                     </Link>
@@ -411,11 +433,11 @@ export const SchoolWebsiteHome: React.FC<SchoolWebsiteHomeProps> = ({
             </div>
 
             {programs.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              <div className={`grid ${programGridCols} gap-6 items-stretch`}>
                 {programs.slice(0, 6).map((prog) => (
                   <article
                     key={prog.id}
-                    className="group bg-white border border-slate-200/90 rounded-sm overflow-hidden flex flex-col hover:shadow-lg transition"
+                    className="group bg-white border border-slate-200/90 rounded-sm overflow-hidden flex flex-col h-full hover:shadow-lg transition"
                   >
                     <div className="relative aspect-[16/10] bg-slate-100 overflow-hidden">
                       {prog.image_url ? (
